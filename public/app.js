@@ -237,7 +237,7 @@ function tabWho(t) {
 }
 function realConsent(t) {
   const k = (f) => `consent:${t.id}:${f}`;
-  const provs = ui[k("providers")] ||= new Set(["anthropic", "openai"]);
+  const provs = ui[k("providers")] ||= new Set(["anthropic", "openai", "higgsfield"]);
   return h("div", { class: "stack", style: "margin-top:12px" },
     h("label", { class: "inline" }, h("input", { type: "checkbox", checked: !!t.rights_held, onchange: (e) => act(() => api("PATCH", `/api/talents/${t.id}`, { rights_held: e.target.checked })) }), h("strong", {}, "I hold the image rights")),
     h("h3", { style: "margin-top:14px" }, "Consent records"),

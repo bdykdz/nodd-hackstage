@@ -24,6 +24,9 @@ export const PROVIDERS = {
   higgsfield: "Higgsfield (Seedance video)",
   elevenlabs: "ElevenLabs (voice)",
 };
+// Ticked by default on a new consent record (the user's decision, 2026-12-12): Claude, Codex and Higgsfield. Still a record
+// of what the person agreed to: untick what they didn't; Google (Nano Banana) and ElevenLabs are added when they agree to them.
+export const DEFAULT_CONSENT_PROVIDERS = ["anthropic", "openai", "higgsfield"];
 export const CONSENT_LEVELS = {
   1: "Ideas and scripts only — no generated picture or voice",
   2: "Clips, each one approved by the talent",

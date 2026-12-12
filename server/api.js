@@ -8,7 +8,7 @@ import { agyStatus } from "./agy.js";
 import { execFile } from "node:child_process";
 import {
   CONSENT_LEVELS, PROVIDERS, SECTIONS, assertOrigin, assertPictureAllowed, assertUnlocked,
-  consentsOf, gate, loadTalent, readiness,
+  consentsOf, gate, loadTalent, readiness, DEFAULT_CONSENT_PROVIDERS,
 } from "./talents.js";
 
 export const ANTI_PRETTIFY =
@@ -142,7 +142,7 @@ on("POST", "/api/talents/:id/consents", ({ params, body }) => {
   const t = loadTalent(params.id);
   if (t.origin !== "real") throw httpError(400, "Consent records are for real talents.");
   if (!t.rights_held) throw httpError(403, "Tick “I hold the image rights” first.");
-  const providers = (body.providers || []).filter((p) => PROVIDERS[p]);
+  const providers = (Array.isArray(body.providers) ? body.providers : DEFAULT_CONSENT_PROVIDERS).filter((p) => PROVIDERS[p]);
   const c = {
     id: newId("con"), talent_id: t.id, granted_by: str(body.granted_by, 200), purpose: str(body.purpose, 1000),
     providers: JSON.stringify(providers), until: str(body.until, 10), document: str(body.document, 4000), created_at: now(),
