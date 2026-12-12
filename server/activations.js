@@ -70,7 +70,7 @@ function checkBasis(brief, talents) {
 }
 
 /** Plain, fixed comparisons (no model): banned brand names and same-category exclusivities. */
-function plainConflicts(brand, talents) {
+export function plainConflicts(brand, talents) {
   const stops = [], notices = [], info = [];
   for (const t of talents) {
     for (const b of all("SELECT * FROM banned WHERE talent_id=? AND kind='brand' AND deleted_at IS NULL", t.id)) {
@@ -95,7 +95,7 @@ export function brandText(brand) {
     brand.restrictions && `The brand's restrictions:\n${brand.restrictions}`].filter(Boolean).join("\n");
 }
 /** The brief block every model gets: verbatim brief, then the three lists exactly as typed. */
-function briefText(b) {
+export function briefText(b) {
   const bv = briefView(b);
   const list = (xs) => (xs.length ? xs.map((x) => `- ${x}`).join("\n") : "(none)");
   return [
@@ -198,7 +198,7 @@ export function newBrief(activationId, body, brand) {
   startCheck(b);
   return b;
 }
-function startCheck(b) {
+export function startCheck(b) {
   update("briefs", b.id, { check_status: "running", check_result: null });
   enqueue("check_brief", null, { briefId: b.id }, b.activation_id);
 }

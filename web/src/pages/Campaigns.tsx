@@ -1,10 +1,10 @@
 // 1.04 list view · 1.05 empty · 1.06 board view (?view=board). Same data; the List / Board switch changes the view.
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import * as ToggleGroup from "@radix-ui/react-toggle-group";
 import { motion } from "motion/react";
 import { Check, Clock, Kanban, ListBullets, Plus } from "@phosphor-icons/react";
-import { api, type Campaign, type Campaigns as Data } from "../api";
+import { api, campaignHref, type Campaign, type Campaigns as Data } from "../api";
 import { TopNav } from "../components/TopNav";
 import { Logo } from "../components/Logo";
 
@@ -50,6 +50,7 @@ export function Campaigns() {
 }
 
 function List({ campaigns }: { campaigns: Campaign[] }) {
+  const nav = useNavigate();
   if (!campaigns.length) return <div className="nd-card p-8"><p className="body m-0 text-ink-muted">Nothing here yet.</p></div>;
   return (
     <div className="nd-card overflow-x-auto px-4 py-2">
@@ -62,8 +63,8 @@ function List({ campaigns }: { campaigns: Campaign[] }) {
         </thead>
         <tbody>
           {campaigns.map((c) => (
-            <motion.tr key={c.id} {...rise} className="row-link border-t border-line">
-              <td className="px-3 py-3.5"><span className="flex items-center gap-3"><Logo name={c.brand} size={36} /><span className="label">{c.name}</span></span></td>
+            <motion.tr key={c.id} {...rise} className="row-link cursor-pointer border-t border-line" onClick={() => nav(campaignHref(c))}>
+              <td className="px-3 py-3.5"><span className="flex items-center gap-3"><Logo name={c.brand} size={36} /><Link to={campaignHref(c)} className="label no-underline" onClick={(e) => e.stopPropagation()}>{c.name}</Link></span></td>
               <td className="px-3 py-3.5"><Creator c={c} size={28} /></td>
               <td className="body-s px-3 py-3.5">{c.stage}<br /><span className="text-ink-muted">{c.detail}</span></td>
               <td className="body-s px-3 py-3.5">{due(c)}</td>
@@ -77,6 +78,7 @@ function List({ campaigns }: { campaigns: Campaign[] }) {
 }
 
 function Board({ campaigns, stages }: { campaigns: Campaign[]; stages: string[] }) {
+  const nav = useNavigate();
   return (
     <div className="grid items-start gap-3 overflow-x-auto" style={{ gridTemplateColumns: `repeat(${stages.length}, minmax(190px, 1fr))` }}>
       {stages.map((s) => {
@@ -85,9 +87,9 @@ function Board({ campaigns, stages }: { campaigns: Campaign[]; stages: string[] 
           <section key={s} aria-label={s} className="corner-l flex min-w-[190px] flex-col gap-3 bg-surface-sunk p-3">
             <div className="flex justify-between px-1 pt-1"><span className="overline">{s.toUpperCase()}</span><span className="caption text-ink-muted">{cs.length}</span></div>
             {cs.map((c) => (
-              <motion.div key={c.id} layout layoutId={c.id} {...rise} transition={{ duration: 0.32 }}
-                className="corner-m card-link flex flex-col gap-2.5 bg-surface p-4 shadow-hairline">
-                <span className="flex items-center gap-2.5"><Logo name={c.brand} size={32} /><span className="label">{c.name}</span></span>
+              <motion.div key={c.id} layout layoutId={c.id} {...rise} transition={{ duration: 0.32 }} onClick={() => nav(campaignHref(c))}
+                className="corner-m card-link flex cursor-pointer flex-col gap-2.5 bg-surface p-4 shadow-hairline">
+                <span className="flex items-center gap-2.5"><Logo name={c.brand} size={32} /><Link to={campaignHref(c)} className="label no-underline" onClick={(e) => e.stopPropagation()}>{c.name}</Link></span>
                 <Creator c={c} size={22} />
                 <span className="body-s text-ink-muted">{c.detail}</span>
                 <span className="caption text-ink-muted">{c.due ? `Due ${due(c)}` : "No deadline"}</span>

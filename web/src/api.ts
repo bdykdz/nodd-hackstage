@@ -25,3 +25,12 @@ export type Campaigns = { campaigns: Campaign[]; stages: Stage[]; review: number
 export type Review = { items: Campaign[]; campaigns: Campaign[]; review: number };
 export type BriefRead = { brand: string; product: string; category: string; goal: string; placement: string; title: string; summary: string };
 export type Creator = { id: string; name: string; handle: string | null; photo: string | null };
+/** Where a campaign opens: matching while it has no creator, otherwise its own page. */
+export const campaignHref = (c: { id: string; stage: Stage }) => (c.stage === "Match" ? `/campaigns/${c.id}/match` : `/campaigns/${c.id}`);
+export type Step = { text: string; state: "done" | "now" | "todo" };
+export type Pick = { id: string; name: string; handle: string | null; photo: string | null; score: number; line: string; why: string[]; tags: { k: string; v: string }[]; allow: string[]; possible: string[]; named: boolean };
+export type MatchResult = { brand: string; checked: number; shortlist: Pick[]; leftOut: { id: string; name: string; why: string }[]; notReady: { id: string; name: string }[];
+  named: { id: string; name: string; eligible: boolean; why: string | null } | null; reasons: { why: string; names: string[] }[]; help: { text: string; fits: number }[] };
+export type Match = { campaign: Campaign; picked: { id: string; name: string } | null;
+  brief: { summary: string; product: string; goal: string; placement: string; audience: string; rules: string[]; due: string | null } | null;
+  job: { id: string; status: "queued" | "running" | "done" | "failed"; steps: Step[]; result: MatchResult | null; error: string | null } | null };

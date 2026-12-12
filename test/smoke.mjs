@@ -813,6 +813,11 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
       short.status === 400 && late.status === 400 && noBrand.status === 400 && after?.name === "Lumo Smoke · Lime summer" && after?.due === "2099-01-16" && after?.task === "Pick a creator"
       && bv?.text === brief.text && JSON.stringify(bv?.brand_rules) === JSON.stringify(["Say sparkling water, never soda."]) && bv?.read?.product === "Lumo Lime" && JSON.parse(av.activation.audience).age === "18–24",
       JSON.stringify({ short: short.status, late: late.status, noBrand: noBrand.status, after, bv }).slice(0, 500));
+    let mv; for (let i = 0; i < 40; i++) { mv = await (await A("GET", `/agency/campaigns/${made.id}/match`, null, cookie)).json(); if (!["queued", "running"].includes(mv.job?.status)) break; await new Promise((r) => setTimeout(r, 250)); }
+    const badPick = await A("POST", `/agency/campaigns/${made.id}/pick`, { talent_id: "tal_nobody" }, cookie);
+    check("finding creators starts with the campaign and finishes (shortlist, or stopped where Claude is off here); a pick from outside the shortlist is refused",
+      mv.job && ((mv.job.status === "done" && Array.isArray(mv.job.result.shortlist) && mv.job.result.checked >= 0) || (mv.job.status === "failed" && /Claude calls are off/.test(mv.job.error)))
+      && mv.brief?.due === "2099-01-16" && mv.brief.rules.length === 1 && badPick.status === 400 && !mv.picked, JSON.stringify({ job: mv.job, bad: badPick.status }).slice(0, 400));
     await A("POST", "/auth/sign-out", {}, cookie);
     check("…and signing out ends the session", (await A("GET", "/agency/me", null, cookie)).status === 401);
   }

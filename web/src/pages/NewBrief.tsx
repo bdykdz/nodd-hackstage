@@ -51,7 +51,7 @@ export function NewBrief() {
       text: f.text, read: fresh, due: f.due, audience: { country: f.country, age: f.age, gender: f.gender },
       brand_rules: f.rules, named_talent_id: f.named === "yes" ? f.creator : null,
     }),
-    onSuccess: () => { qc.invalidateQueries(); nav("/campaigns"); },
+    onSuccess: ({ id }) => { qc.invalidateQueries(); nav(`/campaigns/${id}/match`); },
   });
 
   const can = [!!fresh?.brand, !!f.due && f.due >= iso(today), true, true, f.named === "no" || !!f.creator][step];

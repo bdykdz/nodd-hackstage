@@ -5,7 +5,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { motion } from "motion/react";
 import { ArrowRight } from "@phosphor-icons/react";
-import { api, type Campaign, type Review as Data } from "../api";
+import { api, campaignHref, type Campaign, type Review as Data } from "../api";
 import { TopNav } from "../components/TopNav";
 import { Logo } from "../components/Logo";
 
@@ -23,7 +23,7 @@ export function Review() {
   const items = q.data?.items ?? [];
   const [sel, setSel] = useState(0);
   const nav = useNavigate();
-  const open = (c?: Campaign) => c && nav(`/campaigns/${c.id}`);
+  const open = (c?: Campaign) => c && nav(campaignHref(c));
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -77,7 +77,7 @@ export function Review() {
           <aside className="max-w-[360px] flex-[1_1_300px] pt-12 pr-8 pb-8">
             <div className="overline pb-2 text-ink-muted">ALL CAMPAIGNS</div>
             {q.data!.campaigns.map((c) => (
-              <Link key={c.id} to={`/campaigns/${c.id}`} className="flex items-center gap-2.5 border-t border-line py-2.5 no-underline">
+              <Link key={c.id} to={campaignHref(c)} className="flex items-center gap-2.5 border-t border-line py-2.5 no-underline">
                 <Logo name={c.brand} size={28} />
                 <span className="min-w-0 flex-1"><span className="label block">{c.name}</span><span className="caption text-ink-muted">{c.detail}</span></span>
               </Link>
@@ -98,7 +98,7 @@ function Nothing({ coming }: { coming: Campaign[] }) {
       {!!coming.length && (
         <div>
           {coming.map((c) => (
-            <Link key={c.id} to={`/campaigns/${c.id}`} className="flex items-center gap-3 border-t border-line py-3 no-underline">
+            <Link key={c.id} to={campaignHref(c)} className="flex items-center gap-3 border-t border-line py-3 no-underline">
               <Logo name={c.brand} size={32} />
               <span className="flex-1"><span className="label block">{c.name}</span><span className="caption text-ink-muted">{c.detail}</span></span>
             </Link>

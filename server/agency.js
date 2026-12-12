@@ -2,7 +2,10 @@
 // (server/auth.js, at /api/auth/*); everything under /api/agency/ needs its session.
 import { all, db, insert, newId, now, one } from "./db.js";
 import { askJSON } from "./claude.js";
-import { newBrief } from "./activations.js";
+import { latestBrief, newBrief, startCheck } from "./activations.js";
+import { enqueue, jobView } from "./jobs.js";
+import { readiness, loadTalent } from "./talents.js";
+import "./match.js";
 import { httpError } from "./media.js";
 import { sessionOf } from "./auth.js";
 
@@ -23,7 +26,11 @@ function campaignOf(a) {
   // task: what the agency has to do next, as the Review tab says it (only when the campaign waits on them)
   let stage, detail, status, task = null;
   if (!brief) [stage, detail, status] = ["Brief", "Brief not written yet", "draft"];
-  else if (!talent) [stage, detail, status, task] = ["Match", "No creator picked", "pick", "Pick a creator"];
+  else if (!talent) {
+    const m = matchJob(a.id);
+    if (m && ["queued", "running"].includes(m.status)) [stage, detail, status] = ["Match", "Finding creators", "making"];
+    else [stage, detail, status, task] = ["Match", m?.status === "done" ? `${plural(JSON.parse(m.result).shortlist.length, "creator", "creators")} on the shortlist` : "No creator picked", "pick", "Pick a creator"];
+  }
   else if (prod?.status === "done") [stage, detail, status, task] = exported ? ["Done", plural(exported, "export", "exports"), "done", null] : ["Export", "Final film ready", "review", "Export the final film"];
   else if (prod?.status === "running") [stage, detail, status] = ["Videos", "Video being made", "making"];
   else if (prod) [stage, detail, status, task] = ["Videos", prod.status === "failed" ? "The video stopped: it needs you" : "The video needs you", "review", "Look at the video"];
@@ -61,6 +68,14 @@ export async function agencyApi(req, res, url, body, send) {
     return true;
   }
   if (M === "POST" && p === "/campaigns") { send(res, 200, createCampaign(body || {})); return true; }
+  const mm = p.match(/^\/campaigns\/([\w-]+)\/(match|pick)$/);
+  if (mm) {
+    const a = one("SELECT * FROM activations WHERE id=?", mm[1]);
+    if (!a) throw httpError(404, "No such campaign.");
+    if (M === "GET" && mm[2] === "match") { send(res, 200, matchView(a)); return true; }
+    if (M === "POST" && mm[2] === "match") { startMatch(a); send(res, 200, matchView(a)); return true; }
+    if (M === "POST" && mm[2] === "pick") { send(res, 200, pick(a, body?.talent_id)); return true; }
+  }
   throw httpError(404, "No such route.");
 }
 
@@ -106,5 +121,41 @@ function createCampaign(b) {
   const rules = (Array.isArray(b.brand_rules) ? b.brand_rules : []).map((x) => clean(x, 1000)).filter(Boolean).slice(0, 30);
   newBrief(a.id, { brief: text, brand_rules: rules,
     read: { product: clean(r.product), category: clean(r.category), goal: clean(r.goal), placement: clean(r.placement), summary: clean(r.summary) } }, brand);
+  startMatch(a);
   return { id: a.id };
+}
+
+// ---------- finding creators, shortlist (3.06–3.09; the work is in server/match.js) ----------
+const matchJob = (id) => one("SELECT * FROM jobs WHERE activation_id=? AND kind='match_creators' ORDER BY created_at DESC LIMIT 1", id);
+function startMatch(a) {
+  if (one("SELECT 1 FROM activation_talents WHERE activation_id=?", a.id)) throw httpError(409, "This campaign already has its creator.");
+  if (!latestBrief(a.id)) throw httpError(400, "This campaign has no brief yet.");
+  const m = matchJob(a.id);
+  if (m && ["queued", "running"].includes(m.status)) return m;
+  return enqueue("match_creators", null, { activationId: a.id }, a.id);
+}
+function matchView(a) {
+  const b = latestBrief(a.id), read = b?.read ? JSON.parse(b.read) : {}, aud = a.audience ? JSON.parse(a.audience) : null;
+  const m = matchJob(a.id), j = m && jobView(m);
+  const picked = one("SELECT t.id, t.name FROM activation_talents x JOIN talents t ON t.id=x.talent_id WHERE x.activation_id=? ORDER BY x.position LIMIT 1", a.id);
+  return {
+    campaign: campaignOf(a), picked: picked || null,
+    brief: b && { summary: read.summary || "", product: read.product || "", goal: read.goal || "", placement: read.placement || "",
+      audience: aud ? [aud.country, aud.age, aud.gender === "All" ? "all genders" : aud.gender.toLowerCase()].join(" · ") : "",
+      rules: JSON.parse(b.brand_rules || "[]"), due: a.due || null },
+    job: j ? { id: j.id, status: j.status, steps: Array.isArray(j.live) ? j.live : [], result: j.result, error: j.error } : null,
+  };
+}
+/** Invite (for now: pick). Creators can't sign in to Nodd yet, so the pick takes effect at once and the rule check runs with them. */
+function pick(a, talentId) {
+  if (one("SELECT 1 FROM activation_talents WHERE activation_id=?", a.id)) throw httpError(409, "This campaign already has its creator.");
+  const m = matchJob(a.id);
+  const list = m?.status === "done" ? JSON.parse(m.result).shortlist : [];
+  if (!list.some((c) => c.id === talentId)) throw httpError(400, "Pick a creator from the shortlist.");
+  const t = loadTalent(talentId);
+  if (!readiness(t).usable) throw httpError(409, `${t.name} isn't ready any more; find creators again.`);
+  insert("activation_talents", { activation_id: a.id, talent_id: t.id, position: 0 });
+  db.prepare("UPDATE activations SET updated_at=? WHERE id=?").run(now(), a.id);
+  startCheck(latestBrief(a.id));
+  return { ok: true };
 }
