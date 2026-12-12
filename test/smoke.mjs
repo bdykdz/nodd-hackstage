@@ -778,25 +778,26 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
   check("the opening message has the note “A shape that has worked” in full, after the model facts, under THE SHAPE TO WRITE IN",
     shapeDoc.startsWith("Write in this shape unless the film clearly needs another") && op.includes(`THE SHAPE TO WRITE IN\n\n${shapeDoc}`) && at("THE VIDEO MODEL") < at("THE SHAPE TO WRITE IN") && at("THE SHAPE TO WRITE IN") < at("The craft notes you can open with @@READ:") && /\n- A shape that has worked\n/.test(op));
 
-  // --- the agency app: email, then a 6-digit code; everything else needs the session
+  // --- the agency app: Better Auth (email, then a 6-digit code); everything under /api/agency needs its session
   {
-    const A = (m, p, body, cookie) => fetch(`${B}/api/agency${p}`, { method: m, headers: { "content-type": "application/json", ...(cookie ? { cookie } : {}) }, body: body ? JSON.stringify(body) : undefined });
-    const no = await A("GET", "/campaigns");
-    await A("POST", "/sign-in/code", { email: "someone@else.test" });
-    const sent = await (await A("POST", "/sign-in/code", { email: "AS@smoke.test" })).json();
+    const A = (m, p, body, cookie) => fetch(`${B}/api${p}`, { method: m, headers: { "content-type": "application/json", origin: B, ...(cookie ? { cookie } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    const no = await A("GET", "/agency/campaigns");
+    await A("POST", "/auth/email-otp/send-verification-otp", { email: "someone@else.test", type: "sign-in" });
+    const sent = await (await A("POST", "/auth/email-otp/send-verification-otp", { email: "as@smoke.test", type: "sign-in" })).json();
     await new Promise((res) => setTimeout(res, 200));
     const code = [...srvOut.matchAll(/code for as@smoke\.test: (\d{6})/g)].at(-1)?.[1];
-    const wrong = await A("POST", "/sign-in/verify", { email: "as@smoke.test", code: code === "000000" ? "111111" : "000000" });
-    const good = await A("POST", "/sign-in/verify", { email: "as@smoke.test", code });
-    const cookie = (good.headers.get("set-cookie") || "").split(";")[0];
-    const again = await A("POST", "/sign-in/verify", { email: "as@smoke.test", code });
-    const camp = await (await A("GET", "/campaigns", null, cookie)).json();
-    check("agency sign-in: nothing without a session; a code only for listed emails; a wrong code refused; the right one once; then campaigns",
-      no.status === 401 && sent.sent && !/someone@else/.test(srvOut.match(/code for someone@else[^\n]*/)?.[0] || "") && wrong.status === 401 && good.status === 200
-      && /HttpOnly/.test(good.headers.get("set-cookie")) && again.status === 401 && Array.isArray(camp.campaigns) && camp.stages.length === 6
-      && camp.campaigns.every((c) => camp.stages.includes(c.stage)), JSON.stringify({ no: no.status, wrong: wrong.status, good: good.status, again: again.status, camp }).slice(0, 400));
-    await A("POST", "/sign-out", {}, cookie);
-    check("…and signing out ends the session", (await A("GET", "/me", null, cookie)).status === 401);
+    const wrong = await A("POST", "/auth/sign-in/email-otp", { email: "as@smoke.test", otp: code === "000000" ? "111111" : "000000" });
+    const good = await A("POST", "/auth/sign-in/email-otp", { email: "as@smoke.test", otp: code });
+    const cookie = (good.headers.getSetCookie?.() || []).map((c) => c.split(";")[0]).join("; ");
+    const again = await A("POST", "/auth/sign-in/email-otp", { email: "as@smoke.test", otp: code });
+    const other = await A("POST", "/auth/sign-in/email-otp", { email: "someone@else.test", otp: "123456" });
+    const camp = await (await A("GET", "/agency/campaigns", null, cookie)).json();
+    check("agency sign-in (Better Auth): nothing without a session; a code only for listed emails; a wrong code refused; the right one once; then campaigns",
+      no.status === 401 && sent.success && !/code for someone@else/.test(srvOut) && wrong.status >= 400 && good.status === 200 && /HttpOnly/i.test(good.headers.get("set-cookie") || "")
+      && again.status >= 400 && other.status >= 400 && Array.isArray(camp.campaigns) && camp.stages?.length === 6 && camp.campaigns.every((c) => camp.stages.includes(c.stage)),
+      JSON.stringify({ no: no.status, sent, wrong: wrong.status, good: good.status, again: again.status, other: other.status, camp }).slice(0, 400));
+    await A("POST", "/auth/sign-out", {}, cookie);
+    check("…and signing out ends the session", (await A("GET", "/agency/me", null, cookie)).status === 401);
   }
 
   // --- optional: one real Codex edit with a reference picture

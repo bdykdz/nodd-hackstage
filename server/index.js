@@ -20,6 +20,7 @@ import { audioRefFile, chosenVersionFile, clipFile, pubFile, uploadAudioRef } fr
 import { readVerified } from "./media.js";
 import { startWorker } from "./jobs.js";
 import { agencyApi } from "./agency.js";
+import { authHandler } from "./auth.js";
 
 const PUBLIC = path.join(ROOT, "public");
 const WEB = path.join(ROOT, "web", "dist"); // the agency app (npm run build in web/), served at /app
@@ -79,6 +80,7 @@ const server = http.createServer(async (req, res) => {
       // (Requests with no Origin header, like curl or the smoke test, aren't from a browser page.)
       const origin = req.headers.origin;
       if (req.method !== "GET" && origin && !ALLOWED_ORIGINS.has(origin)) return send(res, 403, { error: `Requests from ${origin} aren't allowed.` });
+      if (url.pathname.startsWith("/api/auth/")) return authHandler(req, res); // Better Auth reads its own body
       if (req.method === "POST" && url.pathname === "/api/clips/audio") return send(res, 200, await uploadAudioRef(req, url.searchParams.get("name"))); // raw bytes
       const up = req.method === "POST" && url.pathname.match(/^\/api\/activations\/([^/]+)\/videos$/);
       if (up) return send(res, 200, await uploadVideo(req, up[1], url.searchParams.get("name"), url.searchParams.get("song") ? "song" : "upload")); // raw bytes, streamed to disk

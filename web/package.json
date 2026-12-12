@@ -19,6 +19,7 @@
     "@radix-ui/react-toggle-group": "^1.2.4",
     "@radix-ui/react-tooltip": "^1.4.4",
     "@tanstack/react-query": "^5.108.7",
+    "better-auth": "^1.7.30",
     "motion": "^15.0.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

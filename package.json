@@ -16,7 +16,8 @@
   },
   "homepage": "https://github.com/bdykdz/nodd-hackstage#readme",
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.20.0"
+    "@anthropic-ai/sdk": "^1.20.0",
+    "better-auth": "^1.7.30"
   },
   "private": true
 }

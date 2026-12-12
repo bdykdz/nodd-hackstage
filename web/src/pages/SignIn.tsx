@@ -5,7 +5,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
 import { Envelope, Warning } from "@phosphor-icons/react";
-import { api, ApiError, type Me } from "../api";
+import { authClient } from "../auth";
 import { Spinner } from "../components/Spinner";
 
 const fade = { initial: { opacity: 0, y: 8 }, animate: { opacity: 1, y: 0 }, exit: { opacity: 0 }, transition: { duration: 0.2 } };
@@ -32,8 +32,10 @@ function EmailStep({ onSent }: { onSent: (email: string) => void }) {
   const filled = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(watch("email").trim());
   const send = handleSubmit(async ({ email }) => {
     setError(null);
-    try { const r = await api<{ email: string }>("POST", "/sign-in/code", { email }); onSent(r.email); }
-    catch (e) { setError((e as Error).message); }
+    const clean = email.trim().toLowerCase();
+    const { error } = await authClient.emailOtp.sendVerificationOtp({ email: clean, type: "sign-in" });
+    if (error) setError(error.message || "Couldn't send the code. Try again.");
+    else onSent(clean);
   });
   return (
     <form onSubmit={send} className="flex flex-col gap-5" noValidate>
@@ -71,17 +73,13 @@ function CodeStep({ email }: { email: string }) {
     e?.preventDefault();
     if (!full || busy) return;
     setBusy(true);
-    try {
-      const me = await api<Me>("POST", "/sign-in/verify", { email, code: digits.join("") });
-      qc.setQueryData(["me"], me);
-      nav((loc.state as { from?: string } | null)?.from || "/campaigns", { replace: true });
-    } catch (err) {
-      setWrong(err instanceof ApiError ? err.message : "Something went wrong. Try again.");
-      setBusy(false);
-    }
+    const { error } = await authClient.signIn.emailOtp({ email, otp: digits.join("") });
+    if (error) { setWrong("That code doesn't match. Use the newest email from Nodd."); setBusy(false); return; }
+    await qc.invalidateQueries({ queryKey: ["me"] });
+    nav((loc.state as { from?: string } | null)?.from || "/campaigns", { replace: true });
   };
   const resend = async () => {
-    await api("POST", "/sign-in/code", { email }).catch(() => {});
+    await authClient.emailOtp.sendVerificationOtp({ email, type: "sign-in" });
     setDigits(Array(6).fill("")); setWrong(null); setResent(true);
     boxes.current[0]?.focus();
   };
