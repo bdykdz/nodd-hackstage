@@ -1,6 +1,6 @@
 // The agency web app's API (web/, served at /app), built to the agency handoff. Signing in is Better Auth's
 // (server/auth.js, at /api/auth/*); everything under /api/agency/ needs its session.
-import { all, db, insert, newId, now, one } from "./db.js";
+import { all, db, getSetting, insert, newId, now, one } from "./db.js";
 import { askJSON } from "./claude.js";
 import { latestBrief, newBrief, startCheck } from "./activations.js";
 import { enqueue, jobView } from "./jobs.js";
@@ -8,6 +8,7 @@ import { readiness, loadTalent } from "./talents.js";
 import "./match.js";
 import { campaignApi, scriptsOf } from "./agency-campaign.js";
 import { rosterApi } from "./agency-roster.js";
+import { videoStage, videosApi, videosOf } from "./agency-videos.js";
 import { httpError } from "./media.js";
 import { sessionOf } from "./auth.js";
 import { E, LANGS, T, langOf, setLang } from "./i18n.js";
@@ -23,19 +24,16 @@ function campaignOf(a) {
   const brief = one("SELECT id FROM briefs WHERE activation_id=? ORDER BY version DESC LIMIT 1", a.id);
   const talent = one("SELECT t.id, t.name, t.avatar_image_id FROM activation_talents x JOIN talents t ON t.id=x.talent_id WHERE x.activation_id=? ORDER BY x.position LIMIT 1", a.id);
   const scripts = one("SELECT status FROM script_runs WHERE activation_id=? ORDER BY created_at DESC LIMIT 1", a.id);
-  const prod = one("SELECT status, stop, phase FROM producer_runs WHERE activation_id=? ORDER BY created_at DESC LIMIT 1", a.id);
-  const exported = one("SELECT COUNT(*) n FROM exports WHERE activation_id=?", a.id).n;
   // task: what the agency has to do next, as the Review tab says it (only when the campaign waits on them)
   let stage, detail, status, task = null;
+  const video = talent && videoStage(a); // once a video is asked for, the campaign is at Videos (then Export, Done)
   if (!brief) [stage, detail, status] = ["Brief", T("st.briefMissing"), "draft"];
   else if (!talent) {
     const m = matchJob(a.id);
     if (m && ["queued", "running"].includes(m.status)) [stage, detail, status] = ["Match", T("st.finding"), "making"];
     else [stage, detail, status, task] = ["Match", m?.status === "done" ? T("st.shortlisted", { n: JSON.parse(m.result).shortlist.length }) : T("st.noCreator"), "pick", T("task.pick")];
   }
-  else if (prod?.status === "done") [stage, detail, status, task] = exported ? ["Done", T("st.exports", { n: exported }), "done", null] : ["Export", T("st.filmReady"), "review", T("task.export")];
-  else if (prod?.status === "running") [stage, detail, status] = ["Videos", T("st.videoMaking"), "making"];
-  else if (prod) [stage, detail, status, task] = ["Videos", prod.status === "failed" ? T("st.videoStopped") : T("st.videoNeedsYou"), "review", T("task.video")];
+  else if (video) ({ stage, detail, status, task } = video);
   else if (scripts?.status === "running") [stage, detail, status] = ["Scripts", T("st.scriptsWriting"), "making"];
   else if (scripts?.status === "ready") {
     const sv = scriptsOf(a), n = sv.scripts.length, done = sv.answered;
@@ -92,6 +90,8 @@ export async function agencyApi(req, res, url, body, send) {
     const a = one("SELECT * FROM activations WHERE id=?", cm[1]);
     if (!a) throw E(404, "err.noCampaign", {}, "No such campaign.");
     if (M === "GET" && !cm[2]) { send(res, 200, campaignView(a, L)); return true; }
+    const v = videosApi(a, M, cm[2] || "", body, () => { const t = one("SELECT t.name FROM activation_talents x JOIN talents t ON t.id=x.talent_id WHERE x.activation_id=? ORDER BY x.position LIMIT 1", a.id); return { scripts: scriptsOf(a), who: t?.name?.split(" ")[0] || "" }; });
+    if (v !== undefined) { send(res, 200, v); return true; }
     const out = campaignApi(a, M, cm[2] || "", body, L);
     if (out !== undefined) { send(res, 200, out); return true; }
   }
@@ -164,10 +164,12 @@ function campaignView(a, L) {
   const b = latestBrief(a.id);
   const t = one("SELECT t.id, t.name, t.handle, t.avatar_image_id FROM activation_talents x JOIN talents t ON t.id=x.talent_id WHERE x.activation_id=? ORDER BY x.position LIMIT 1", a.id);
   const check = b && { status: b.check_status, ...(b.check_result ? JSON.parse(b.check_result) : {}) };
+  const scripts = scriptsOf(a, L);
   return {
     campaign: campaignOf(a), brief: briefFacts(a), check,
     creator: t ? { id: t.id, name: t.name, handle: t.handle || null, photo: t.avatar_image_id ? `/media/${t.avatar_image_id}` : null } : null,
-    scripts: scriptsOf(a, L),
+    scripts, videos: videosOf(a, scripts, t?.name?.split(" ")[0] || ""), cap: getSetting("video.cap_usd"),
+    exported: JSON.parse(one("SELECT exports FROM campaign_exports WHERE activation_id=? ORDER BY created_at DESC LIMIT 1", a.id)?.exports || "null"),
   };
 }
 function matchView(a) {

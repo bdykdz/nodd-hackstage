@@ -44,7 +44,18 @@ export type CampaignPage = {
   campaign: Campaign; brief: Brief | null; creator: { id: string; name: string; handle: string | null; photo: string | null } | null;
   check: { status: string; stops?: { talent: string; rule: string; why: string }[]; notices?: { talent: string; rule: string; why: string }[] } | null;
   scripts: { run: string; status: "running" | "ready" | "failed"; error: string | null; steps: Step[]; live: string | null; scripts: Script[]; answered: number } | null;
+  videos: VideoRow[]; cap: number | null; exported: string[] | null;
 };
+export type Film = { id: string; url: string; at: string; seconds: number | null; label: boolean; required: { line: string; on: boolean }[]; safe: boolean; sound: boolean | null; stills: string[] };
+export type Video = { id: string; n: number; test: boolean; status: string; phase: string; at: string; steps: Step[];
+  stop: (Code & { detail?: string | null; retry?: boolean; answer?: boolean; ended?: boolean }) | null; film: Film | null; approved: boolean };
+export type VideoRow = { key: string; conversation: string; title: string; scriptApproved: { id: string; n: number } | null;
+  waiting: { test: boolean; behind: boolean } | null; latest: Video | null; versions: number };
+export type VideoPage = Video & { conversation: string; script: { id: string; text: string } | null;
+  lines: { who: string; line: string; verdict: string; heard: string | null; reread: boolean; likeness: number | null }[];
+  versions: { id: string; n: number; test: boolean; ready: boolean; at: string }[] };
+export type ExportPage = { videos: { key: string; title: string; run: string; n: number; test: boolean; film: Film }[];
+  done: { at: string; exports: string[] } | null; log: (Code & { at: string })[] };
 export type ChatItem = { who: "you" | "nodd"; text: string; at: string; on?: number | null; version?: number | null; questions?: string | null };
 export type ScriptEdit = { key: string; status: string; live: string | null; versions: (Version & { text: string })[]; approved: { id: string; n: number } | null; chat: ChatItem[] };
 

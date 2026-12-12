@@ -855,6 +855,47 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
         e1?.versions?.every((v) => v.card && ["running", "failed", "done"].includes(v.card.status)) && ["failed", "done"].includes(e2?.versions?.[0]?.card?.status) && n === 1,
         JSON.stringify({ c1: e1?.versions?.map((v) => v.card), c2: e2?.versions?.map((v) => v.card), n }));
     }
+    { // videos (5.01–5.10): only an approved script; one waits in line per script; a test video buys nothing (Claude is off here,
+      // so it stops and says why); end it, make it again; the film is checked and approved; the export makes the campaign Done
+      const P = `/agency/campaigns/${made.id}`, sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      const until = async (f) => { let v; for (let i = 0; i < 60; i++) { v = await (await A("GET", P, null, cookie)).json(); if (f(v)) break; await sleep(250); } return v; };
+      const noScript = await A("POST", `${P}/scripts/conv_nope/video`, { test: true }, cookie);
+      const noCreator = await A("POST", `${P}/scripts/conv_smk/video`, { test: true }, cookie);
+      { const { DatabaseSync } = await import("node:sqlite"); const d0 = new DatabaseSync(path.join(DATA, "nodd.db")); d0.prepare("INSERT INTO activation_talents(activation_id,talent_id,position) VALUES(?,?,0)").run(made.id, syn.id); d0.close(); }
+      const go = await A("POST", `${P}/scripts/conv_smk/video`, { test: true }, cookie);
+      const twice = await A("POST", `${P}/scripts/conv_smk/video`, { test: true }, cookie), tj = await twice.json();
+      const v1 = await until((v) => v.videos?.[0]?.latest?.stop);
+      const L1 = v1.videos[0].latest;
+      const ended = await A("POST", `${P}/videos/${L1.id}/end`, {}, cookie);
+      const endAgain = await A("POST", `${P}/videos/${L1.id}/end`, {}, cookie);
+      await A("POST", `${P}/scripts/conv_smk/video`, { test: true }, cookie);
+      const v2 = await until((v) => v.videos?.[0]?.latest?.id !== L1.id && v.videos[0].latest?.stop);
+      const L2 = v2.videos[0].latest;
+      const { DatabaseSync } = await import("node:sqlite");
+      const vdb = new DatabaseSync(path.join(DATA, "nodd.db")), at = new Date().toISOString();
+      const checks = { seconds: { got: 15.2 }, sound: { ok: true }, label: { first_frame: true }, required: [{ line: "3 lei", on_screen: 2 }], texts: [{ n: 1, inside_safe: true }], stills: [] };
+      vdb.prepare("INSERT INTO exports(id,edit_id,version_id,activation_id,spec,labels,status,file,checks,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)").run("exp_aaaaaaaaaaaa", "edt_smk", "ver_smk", made.id, "{}", "[]", "done", "x.mp4", JSON.stringify(checks), at);
+      const st = JSON.parse(vdb.prepare("SELECT state FROM producer_runs WHERE id=?").get(L2.id).state);
+      vdb.prepare("UPDATE producer_runs SET status='done', phase='done', stop=NULL, state=? WHERE id=?").run(JSON.stringify({ ...st, edit: { export: "exp_aaaaaaaaaaaa" } }), L2.id);
+      vdb.close();
+      const v3 = await (await A("GET", P, null, cookie)).json();
+      const det = await (await A("GET", `${P}/videos/${L2.id}`, null, cookie)).json();
+      const wrongFilm = await A("POST", `${P}/videos/${L2.id}/approve`, { export_id: "exp_nope" }, cookie);
+      await A("POST", `${P}/videos/${L2.id}/approve`, { export_id: "exp_aaaaaaaaaaaa" }, cookie);
+      const v4 = await (await A("GET", P, null, cookie)).json();
+      const none = await A("POST", `${P}/export`, { exports: [] }, cookie);
+      const x = await (await A("POST", `${P}/export`, { exports: ["exp_aaaaaaaaaaaa"] }, cookie)).json();
+      const v5 = await (await A("GET", P, null, cookie)).json();
+      const other = await A("GET", `/agency/campaigns/${made.id}/videos/prod_nope`, null, cookie);
+      check("videos: only from an approved script, one at a time; a test video that stops says why, can be ended and made again; the film's checks, approval, then the export: Done, with its log",
+        noScript.status === 404 && noCreator.status === 409 && go.status === 200 && twice.status === 409 && ["err.videoOpen", "err.videoWaiting"].includes(tj.key)
+        && L1.test && L1.stop && v1.campaign.stage === "Videos" && v1.campaign.task?.k === "task.video"
+        && ended.status === 200 && endAgain.status === 409 && L2.id !== L1.id && L2.n === 2
+        && v3.videos[0].latest.film?.label && v3.videos[0].latest.film.required[0].on && v3.campaign.task?.k === "task.checkVideos" && det.versions.length === 2
+        && wrongFilm.status === 409 && v4.videos[0].latest.approved && v4.campaign.stage === "Export" && v4.campaign.task?.k === "task.export"
+        && none.status === 400 && x.done?.exports[0] === "exp_aaaaaaaaaaaa" && x.log.some((l) => l.k === "log.exported") && v5.campaign.stage === "Done" && v5.exported?.[0] === "exp_aaaaaaaaaaaa" && other.status === 404,
+        JSON.stringify({ ns: noScript.status, go: go.status, tw: twice.status, tj, L1, st1: v1.campaign, en: ended.status, ea: endAgain.status, L2: L2 && { id: L2.id, n: L2.n }, v3: v3.videos?.[0]?.latest, t3: v3.campaign?.task, wf: wrongFilm.status, v4: v4.campaign, none: none.status, x, v5: v5.campaign }).slice(0, 3000));
+    }
     { // the roster (2.01–2.03) and checking the style profile: a change is a new line, the old one kept as removed
       const R = await (await A("GET", "/agency/roster", null, cookie)).json();
       const c = R.creators?.[0];

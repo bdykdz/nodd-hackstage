@@ -3,12 +3,13 @@
 import { Navigate, Link, useParams, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowLeft, Check, CheckCircle, Clock, NotePencil, PencilSimple, Sparkle, Warning } from "@phosphor-icons/react";
-import { api, type CampaignPage as Data, type Review, type Script } from "../api";
+import { ArrowLeft, Check, CheckCircle, Clock, DownloadSimple, NotePencil, PencilSimple, Sparkle, Warning } from "@phosphor-icons/react";
+import { api, type CampaignPage as Data, type ExportPage, type Review, type Script } from "../api";
 import { TopNav } from "../components/TopNav";
 import { Spinner } from "../components/Spinner";
 import { ScriptText } from "../components/ScriptText";
 import { Steps, BriefCard, ScriptCard } from "../components/Bits";
+import { VideoPanel, useVideoState } from "../components/VideoPanel";
 import { useT } from "../i18n";
 
 export const first = (n?: string | null) => (n || "").split(" ")[0];
@@ -16,10 +17,12 @@ export const first = (n?: string | null) => (n || "").split(" ")[0];
 export function Campaign() {
   const { id = "" } = useParams(), qc = useQueryClient(), { t, te, dayShort } = useT();
   const [params, setParams] = useSearchParams();
+  const vstate = useVideoState();
   const review = useQuery({ queryKey: ["review"], queryFn: () => api<Review>("GET", "/review") });
   const q = useQuery({
     queryKey: ["campaign", id], queryFn: () => api<Data>("GET", `/campaigns/${id}`),
-    refetchInterval: (x) => { const d = x.state.data; return d && (d.scripts?.status === "running" || ["pending", "running"].includes(d.check?.status || "") || d.scripts?.scripts.some((s) => s.status === "running" || s.latest?.card?.status === "running")) ? 2000 : false; },
+    refetchInterval: (x) => { const d = x.state.data; return d && (d.scripts?.status === "running" || ["pending", "running"].includes(d.check?.status || "") || d.scripts?.scripts.some((s) => s.status === "running" || s.latest?.card?.status === "running")) ? 2000
+      : d?.videos?.some((v) => v.waiting || (v.latest && !v.latest.film && !v.latest.stop)) ? 4000 : false; },
   });
   const write = useMutation({ mutationFn: () => api("POST", `/campaigns/${id}/scripts`), onSuccess: () => qc.invalidateQueries() });
   const approve = useMutation({ mutationFn: (s: Script) => api("POST", `/campaigns/${id}/scripts/${s.conversation}/approve`, { treatment_id: s.latest!.id }), onSuccess: () => qc.invalidateQueries() });
@@ -27,7 +30,12 @@ export function Campaign() {
   if (d && !d.creator) return <Navigate to={`/campaigns/${id}/match`} replace />;
   const who = first(d?.creator?.name), brand = d?.campaign.brand || "";
   const sc = d?.scripts, ready = sc?.status === "ready" ? sc.scripts : [];
-  const sel = ready.find((s) => s.key === params.get("script")) || ready.find((s) => !s.approved) || ready[0];
+  const videos = d?.videos || [], exported = new Set(d?.exported || []);
+  const vsel = videos.find((v) => v.key === params.get("video"));
+  const sel = vsel ? undefined : ready.find((s) => s.key === params.get("script")) || ready.find((s) => !s.approved) || (videos.some((v) => v.latest || v.waiting) ? undefined : ready[0]);
+  const vshow = vsel || (!sel ? videos.find((v) => v.latest?.stop || (v.latest?.film && !v.latest.approved)) || videos.find((v) => v.waiting || (v.latest && !v.latest.film)) : undefined);
+  const approvedVideos = videos.filter((v) => v.latest?.approved).length;
+  const isDone = d?.campaign.stage === "Done";
   const title = d ? (d.campaign.name.includes(" · ") ? d.campaign.name.split(" · ").slice(1).join(" · ") : d.campaign.name) : "";
 
   return (
@@ -105,13 +113,37 @@ export function Campaign() {
               )}
             </Block>
 
-            <Block label={t("camp.videos").toUpperCase()}>
-              <div className="body-s px-3 py-2 text-ink-muted">{t("camp.videosNext")}</div>
+            <Block label={t("camp.videos").toUpperCase()} right={approvedVideos ? t("v.nApproved", { n: approvedVideos, of: videos.length }) : ""}>
+              {!videos.some((v) => v.scriptApproved || v.latest || v.waiting) ? <div className="body-s px-3 py-2 text-ink-muted">{t("camp.videosNext")}</div> : videos.map((v) => {
+                const st = vstate(v, exported), on = v === vshow;
+                return (
+                  <button key={v.key} type="button" onClick={() => setParams({ video: v.key }, { replace: true })} aria-current={on ? "true" : undefined}
+                    className="grid items-center gap-3 p-3 text-left transition-colors hover:bg-surface"
+                    style={{ gridTemplateColumns: "40px minmax(0,1fr) auto", borderRadius: "var(--radius-m) var(--radius-m) var(--radius-m) var(--radius-tail)",
+                      background: on ? "var(--surface)" : "transparent", boxShadow: on ? "var(--shadow-hairline)" : "none" }}>
+                    {v.latest?.film?.stills[0] || d.creator?.photo ? <img src={v.latest?.film?.stills[0] || d.creator!.photo!} alt="" className={`block h-[71px] w-10 object-cover ${v.latest?.film ? "" : "opacity-60"}`} style={{ objectPosition: "center 30%", borderRadius: "8px 8px 8px 3px" }} /> : <span />}
+                    <span className="flex min-w-0 flex-col gap-0.5"><span className="label">{t("v.title", { key: v.key })}</span><span className="body-s truncate text-ink-muted">{st.line}</span></span>
+                    {st.chip ? <span className={`nd-status nd-status--${st.chip}`}>{st.chip === "approved" ? <Check weight="bold" /> : st.chip === "changes" ? <Warning weight="bold" /> : <Clock weight="bold" />}{st.label}</span> : <span />}
+                  </button>
+                );
+              })}
             </Block>
+
+            {(approvedVideos > 0 || isDone) && (
+              <Block label={t("camp.export").toUpperCase()}>
+                <div className="flex flex-wrap items-center justify-between gap-3 px-3 py-2">
+                  <span className="body-s">{isDone ? t("v.exportedLine", { n: d.exported?.length || 0, of: approvedVideos }) : t("v.readyToExport", { n: approvedVideos })}</span>
+                  {isDone ? <span className="nd-status nd-status--approved"><Check weight="bold" />{t("v.chip.done")}</span>
+                    : <Link className="nd-btn nd-btn--primary" to={`/campaigns/${id}/export`}><DownloadSimple />{t("v.toExport")}</Link>}
+                </div>
+              </Block>
+            )}
           </section>
 
-          <section className={`flex min-w-0 flex-[1_1_560px] flex-col gap-6 p-8 ${sel ? "border-l border-line bg-surface" : ""}`}>
-            {sel && sel.latest ? (
+          <section className={`flex min-w-0 flex-[1_1_560px] flex-col gap-6 p-8 ${sel || vshow || isDone ? "border-l border-line bg-surface" : ""}`}>
+            {vshow ? <VideoPanel key={vshow.key} cid={id} row={vshow} who={who} photo={d.creator?.photo || null} cap={d.cap} />
+            : isDone && !sel ? <DonePanel id={id} />
+            : sel && sel.latest ? (
               <AnimatePresence mode="wait">
                 <motion.div key={sel.key + sel.latest.id} className="flex flex-1 flex-col gap-5" initial={{ opacity: 0, x: 8 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.16 }}>
                   <div className="flex flex-wrap items-center justify-between gap-3">
@@ -141,6 +173,35 @@ export function Campaign() {
           </section>
         </div>
       )}
+    </div>
+  );
+}
+
+/** 5.10: the campaign is done (the agency downloaded its videos); sending them to the brand happens outside Nodd. */
+function DonePanel({ id }: { id: string }) {
+  const { t, time, dayMonth, isToday } = useT();
+  const q = useQuery({ queryKey: ["export", id], queryFn: () => api<ExportPage>("GET", `/campaigns/${id}/export`) });
+  const x = q.data;
+  if (!x?.done) return <div aria-busy="true" />;
+  const out = x.videos.filter((v) => x.done!.exports.includes(v.film.id)), at = x.done.at;
+  return (
+    <div className="flex flex-1 flex-col gap-6">
+      <span className="overline text-ink-muted">{t("v.doneOver")}</span>
+      <h2 className="display-m m-0">{t("v.doneTitle", { n: x.videos.length, m: out.length })}</h2>
+      <div className="flex flex-wrap gap-4">{out.map((v) => (
+        <div key={v.run} className="relative h-[267px] w-[150px] overflow-hidden bg-ink" style={{ borderRadius: "var(--radius-m) var(--radius-m) var(--radius-m) var(--radius-tail)" }}>
+          {v.film.stills[0] && <img src={v.film.stills[0]} alt={t("v.title", { key: v.key })} className="block h-full w-full object-cover" />}
+          <span className="nd-ai-label absolute left-2.5 top-2.5"><Sparkle weight="fill" />{t("v.aiTwin")}</span>
+        </div>))}</div>
+      <dl className="body-s m-0 grid gap-x-8 gap-y-2" style={{ gridTemplateColumns: "max-content 1fr" }}>
+        <dt className="text-ink-muted">{t("v.exported")}</dt><dd className="m-0">{isToday(at) ? t("v.todayAt", { time: time(at) }) : dayMonth(at)}</dd>
+        <dt className="text-ink-muted">{t("v.sentTo")}</dt><dd className="m-0">{t("v.outside")}</dd>
+        <dt className="text-ink-muted">{t("v.audit")}</dt><dd className="m-0">{t("v.decisions", { n: x.log.length })}</dd>
+      </dl>
+      <div className="mt-auto flex flex-wrap items-center justify-between gap-3">
+        <Link className="nd-btn nd-btn--ghost" to={`/campaigns/${id}/export`}>{t("v.openAudit")}</Link>
+        {out.length < x.videos.length && <Link className="nd-btn nd-btn--outline" to={`/campaigns/${id}/export`}><DownloadSimple />{t("v.exportMore")}</Link>}
+      </div>
     </div>
   );
 }

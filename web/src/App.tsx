@@ -12,6 +12,7 @@ import { NewBrief } from "./pages/NewBrief";
 import { Match } from "./pages/Match";
 import { Campaign } from "./pages/Campaign";
 import { ScriptEditor } from "./pages/ScriptEditor";
+import { Export } from "./pages/Export";
 
 export function useMe() {
   const q = useQuery({ queryKey: ["me"], queryFn: () => api<Me>("GET", "/me"), staleTime: 60_000 });
@@ -39,6 +40,7 @@ export function App() {
       <Route path="/campaigns/new" element={<Signed><NewBrief /></Signed>} />
       <Route path="/campaigns/:id/match" element={<Signed><Match /></Signed>} />
       <Route path="/campaigns/:id" element={<Signed><Campaign /></Signed>} />
+      <Route path="/campaigns/:id/export" element={<Signed><Export /></Signed>} />
       <Route path="/campaigns/:id/scripts/:conv" element={<Signed><ScriptEditor /></Signed>} />
       <Route path="/review" element={<Signed><Review /></Signed>} />
       <Route path="/roster" element={<Signed><Roster /></Signed>} />

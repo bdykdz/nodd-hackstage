@@ -351,6 +351,20 @@ async function produce(run, job) {
       case "price": {
         const f = live("films", S.film_id);
         if (filmClips(f)) { log(run, "price card", "the film came back", null, { clips: filmClips(f).map((p) => ({ clip: p.clip.id, mode: p.clip.mode })) }); save(run, { phase: run.options.auto ? "listen" : "edit" }); break; }
+        if (run.options.auto && run.options.test) { // a test video: test cards of the director's requests, nothing bought
+          const shots = JSON.parse(f.shots);
+          const made = [];
+          for (const sh of shots) {
+            let c = one("SELECT * FROM clips WHERE film_id=? AND shot_name=? AND mode='test' AND status <> 'withdrawn' ORDER BY created_at DESC LIMIT 1", f.id, sh.name);
+            if (!c) { const v = await makeCard({ mode: "test", model: f.model, ...sh.spec, film_id: f.id, shot_name: sh.name, scenario: "stand_in" }); c = one("SELECT * FROM clips WHERE id=?", v.id); }
+            if (c.status === "card") await approveClip(c.id, c.approval_code);
+            made.push({ clip: c.id, shot: c.shot_name });
+          }
+          S.bought = made.map((m) => ({ ...m, test: true, max_usd: 0 })); save(run);
+          log(run, "video", "test", `A test video: ${made.map((m) => `“${m.shot}”`).join(", ")} as test cards (a made-up film comes back on this machine; nothing is bought). It goes on by itself when it comes back.`, { bought: S.bought });
+          save(run, { status: "stopped", stop: "video" });
+          return { stopped: "video" };
+        }
         if (run.options.auto) { // bought by the owner's click on “Generate” for this script; the cap still holds
           const shots = JSON.parse(f.shots);
           let cards = shots.map((sh) => one("SELECT * FROM clips WHERE film_id=? AND shot_name=? AND mode='real' AND status <> 'withdrawn' ORDER BY created_at DESC LIMIT 1", f.id, sh.name));
@@ -601,8 +615,9 @@ on("POST", "/api/activations/:id/producer", ({ params, body }) => {
   return { run: run.id, job: jobView(enqueue("producer", null, { runId: run.id }, a.id)) };
 });
 /** Go on: after the storyboard, after you stepped in, or after answering. Stops 2 and 3 can't be skipped. */
-on("POST", "/api/producer/:id/go-on", ({ params }) => {
-  const run = runOf(params.id);
+on("POST", "/api/producer/:id/go-on", ({ params }) => goOn(params.id));
+export function goOn(id) {
+  const run = runOf(id);
   if (run.status === "running") throw httpError(409, "It's working.");
   if (run.stop === "price") throw httpError(409, "The price card is yours: approve a card (or make a test card). When the film comes back it goes on by itself.");
   if (run.stop === "listening" || run.phase === "done") throw httpError(409, "Listen first; this is the last stop. Say “Done” when you're finished.");
@@ -612,13 +627,14 @@ on("POST", "/api/producer/:id/go-on", ({ params }) => {
   }
   if (run.status === "failed") { log(run, run.phase, "again", "You asked it to go on after the failure."); if (run.phase === "price") { run.state.retry = true; save(run); } }
   return { job: resume(run, "you said go on") ? "started" : "already working" };
-});
+}
 /** Your answer to whoever asked (the author, the preparer, the director, or the producer itself), exactly as typed. */
-on("POST", "/api/producer/:id/answer", async ({ params, body }) => {
-  const run = runOf(params.id);
+on("POST", "/api/producer/:id/answer", ({ params, body }) => answerRun(params.id, body.text));
+export function answerRun(id, typed) {
+  const run = runOf(id);
   const ask = run.state.asking;
   if (run.stop !== "answer" || !ask) throw httpError(409, "Nobody is asking.");
-  const text = String(body.text ?? "");
+  const text = String(typed ?? "");
   if (!text.trim()) throw httpError(400, "Write your answer first.");
   if (ask.step === "producer") { addMessage(run.conversation_id, "user", `The owner answers:\n${text}`, { note: run.phase }); }
   else if (ask.kind === "pictures") steerPictures(live("conversations", ask.conversation), text);
@@ -629,7 +645,7 @@ on("POST", "/api/producer/:id/answer", async ({ params, body }) => {
   }
   log(run, ask.step, "you answered", null, { text });
   return { job: resume(run, "you answered") ? "started" : "already working" };
-});
+}
 /** Step in: the run waits; everything it made is in the usual panels, to go on by hand. */
 on("POST", "/api/producer/:id/pause", ({ params }) => {
   const run = runOf(params.id);

@@ -1,0 +1,214 @@
+// Videos (5.01, 5.02, 5.07–5.10): one video per approved script, made by the producer from that approved version
+// (server/producer.js, the automatic run: pictures, shots, the video, the lines in the creator's voice, the edit with
+// "Generat cu AI", the export), then the agency's quality check and the export.
+//
+// Money: creators can't sign in yet, so a video starts with the agency's click "Make the video", which shows the most it
+// can cost (the cap) and buys the film within it, as "Generate" does (the user's rule). Once creators sign in, their
+// approval of a script starts it instead (decided 2026-12-12). "Make a test video" buys nothing: test cards, a made-up film.
+//
+// One video at a time per campaign: the film's pictures are kept per campaign, so a second click waits in line and starts
+// when the one before has finished (or was ended).
+import { all, db, getSetting, insert, newId, now, one, update } from "./db.js";
+import { E, T } from "./i18n.js";
+import { enqueue } from "./jobs.js";
+import { answerRun, goOn } from "./producer.js";
+
+db.exec(`
+CREATE TABLE IF NOT EXISTS video_requests(   -- each click on "Make the video" (or a test video), started in order, one at a time per campaign
+  id TEXT PRIMARY KEY, activation_id TEXT NOT NULL, conversation_id TEXT NOT NULL, treatment_id TEXT NOT NULL, test INTEGER NOT NULL,
+  run_id TEXT, created_at TEXT NOT NULL, started_at TEXT);
+CREATE TABLE IF NOT EXISTS video_answers(    -- the agency's approval of one export of a video; the latest per video counts
+  id TEXT PRIMARY KEY, activation_id TEXT NOT NULL, run_id TEXT NOT NULL, export_id TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS campaign_exports( -- 5.08: the videos the agency chose to download; the campaign is done
+  id TEXT PRIMARY KEY, activation_id TEXT NOT NULL, exports TEXT NOT NULL, created_at TEXT NOT NULL);
+`);
+
+// Busy: a video being made, or waiting on something it asked (a failed one holds nothing; "Go on" checks again).
+const OPEN = "status IN ('running','stopped','paused') AND phase <> 'done'";
+const runOf = (r) => ({ ...r, options: JSON.parse(r.options || "{}"), state: JSON.parse(r.state || "{}") });
+const runsOf = (aid, conv) => all(`SELECT * FROM producer_runs WHERE activation_id=? AND json_extract(state,'$.treatment_conv')=? ORDER BY created_at`, aid, conv).map(runOf);
+const busy = (aid) => !!one(`SELECT 1 FROM producer_runs WHERE activation_id=? AND ${OPEN}`, aid);
+const capUsd = () => getSetting("video.cap_usd");
+
+/** Starts the oldest waiting click of a campaign, if nothing else is being made there. */
+function startNext(aid) {
+  if (busy(aid)) return null;
+  const q = one("SELECT * FROM video_requests WHERE activation_id=? AND run_id IS NULL ORDER BY created_at LIMIT 1", aid);
+  if (!q) return null;
+  const sr = one("SELECT * FROM script_runs WHERE activation_id=? ORDER BY created_at DESC LIMIT 1", aid);
+  const pick = JSON.parse(sr?.state || "{}").picks?.find((p) => p.conversation === q.conversation_id);
+  const t = one("SELECT * FROM treatments WHERE id=?", q.treatment_id);
+  const run = insert("producer_runs", { id: newId("prod"), activation_id: aid, idea_id: pick?.idea || null, status: "running", phase: "pictures",
+    options: JSON.stringify({ storyboard: false, auto: true, allowance: null, test: !!q.test }),
+    state: JSON.stringify({ treatment_conv: q.conversation_id, treatment_id: t.id, scripts: sr?.id || null, request: q.id }), created_at: now(), updated_at: now() });
+  insert("producer_steps", { id: newId("pst"), run_id: run.id, at: now(), step: "start", action: q.test ? "test video" : "make the video",
+    why: q.test ? "A test video, by the agency's click: test cards, a made-up film, nothing bought."
+      : `By the agency's click on “Make the video” for this approved script (version ${t.version}): that click buys this film (the video and the creator's readings), at most the cap${capUsd() != null ? ` ($${capUsd()})` : ""}; the voice allowance still holds.`, detail: null });
+  update("video_requests", q.id, { run_id: run.id, started_at: now() });
+  enqueue("producer", null, { runId: run.id }, aid);
+  return run;
+}
+setInterval(() => { for (const r of all("SELECT DISTINCT activation_id FROM video_requests WHERE run_id IS NULL")) startNext(r.activation_id); }, 5000).unref();
+
+// The steps of a video, as the agency sees them (5.01).
+const STEPS = [["v.pictures", ["treatment", "decide:treatment", "pictures", "decide:pictures", "set pictures", "storyboard"]], ["v.shots", ["director", "decide:director"]],
+  ["v.video", ["price"]], ["v.voice", ["listen", "voice", "fix", "listening"]], ["v.edit", ["edit", "final edit"]]];
+function stepsOf(r, who) {
+  let at = STEPS.findIndex(([, ps]) => ps.includes(r.phase));
+  if (r.phase === "done") at = STEPS.length;
+  return STEPS.map(([k], i) => ({ ...T(k, { name: who }), state: i < at ? "done" : i === at ? "now" : "todo" }));
+}
+/** Why a video stopped, as a code; the provider's or the step's own words go along as they are. */
+function stopOf(r) {
+  if (r.status === "failed") {
+    const why = one("SELECT why FROM producer_steps WHERE run_id=? AND action='failed' ORDER BY at DESC, rowid DESC LIMIT 1", r.id)?.why || "";
+    const k = /refused a face/i.test(why) ? "v.fail.face" : /nothing was bought/i.test(why) ? "v.fail.refused" : /isn't bought again/i.test(why) ? "v.fail.bought" : "v.fail.other";
+    return { ...T(k), detail: why.replace(/\s*Press “[^”]+”[^.]*\.\s*$/, ""), retry: k !== "v.fail.face" && k !== "v.fail.bought" };
+  }
+  if (r.status === "stopped" && r.stop === "answer") {
+    const ask = r.state.asking;
+    const q = ask?.conversation ? one("SELECT text FROM messages WHERE conversation_id=? AND role='assistant' ORDER BY seq DESC LIMIT 1", ask.conversation)?.text : null;
+    return { ...T("v.asks"), detail: String(q || "").replace(/^[ \t]*@@[A-Z]+.*$/gm, "").trim().slice(0, 1500) || null, answer: true };
+  }
+  if (r.status === "paused") return { ...T("v.paused"), retry: true };
+  if (r.status === "ended") return { ...T("v.ended"), ended: true };
+  return null;
+}
+const answerOf = (runId) => one("SELECT * FROM video_answers WHERE run_id=? ORDER BY created_at DESC LIMIT 1", runId);
+function exportOf(r) {
+  const id = r.state.edit?.export;
+  const x = id && one("SELECT id, status, file, checks, probe, created_at FROM exports WHERE id=?", id);
+  if (!x || x.status !== "done") return null;
+  const c = JSON.parse(x.checks || "{}");
+  return { id: x.id, url: `/exports/${x.id}`, at: x.created_at, seconds: c.seconds?.got ?? null, label: !!c.label?.first_frame,
+    required: (c.required || []).map((q) => ({ line: q.line, on: !!q.on_screen })), safe: (c.texts || []).every((t) => t.inside_safe !== false),
+    sound: c.sound ? c.sound.ok : null, stills: (c.stills || []).map((s) => s.url) };
+}
+function videoView(r, who, n) {
+  const x = exportOf(r), ans = answerOf(r.id);
+  return { id: r.id, n, test: !!r.options.test, status: r.status, phase: r.phase, at: r.created_at, steps: stepsOf(r, who), stop: stopOf(r),
+    film: x, approved: !!(x && ans && ans.export_id === x.id) };
+}
+
+/** The videos of a campaign, per approved script: its versions (each a run), a click waiting in line, and what can be done. */
+export function videosOf(a, scripts, who) {
+  return (scripts?.scripts || []).filter((s) => s.conversation).map((s) => {
+    const runs = runsOf(a.id, s.conversation);
+    const waiting = one("SELECT id, test, created_at FROM video_requests WHERE activation_id=? AND conversation_id=? AND run_id IS NULL ORDER BY created_at LIMIT 1", a.id, s.conversation);
+    const latest = runs.at(-1);
+    return { key: s.key, conversation: s.conversation, title: s.latest?.title || "", scriptApproved: s.approved,
+      waiting: waiting ? { test: !!waiting.test, behind: busy(a.id) } : null,
+      latest: latest ? videoView(latest, who, runs.length) : null, versions: runs.length };
+  });
+}
+
+/** The campaign's state for the list and Review: what the videos need, or null when nothing has started. */
+const convsOf = (aid) => new Set((JSON.parse(one("SELECT state FROM script_runs WHERE activation_id=? ORDER BY created_at DESC LIMIT 1", aid)?.state || "{}").picks || []).map((p) => p.conversation).filter(Boolean));
+export function videoStage(a) {
+  if (one("SELECT 1 FROM campaign_exports WHERE activation_id=?", a.id)) return { stage: "Done", detail: T("st.exported"), status: "done", task: null };
+  const convs = convsOf(a.id);
+  const runs = all("SELECT * FROM producer_runs WHERE activation_id=? AND status <> 'ended' ORDER BY created_at", a.id).map(runOf).filter((r) => convs.has(r.state.treatment_conv));
+  const latestPer = new Map(); for (const r of runs) latestPer.set(r.state.treatment_conv || r.id, r);
+  const L = [...latestPer.values()];
+  const waiting = one("SELECT COUNT(*) n FROM video_requests WHERE activation_id=? AND run_id IS NULL", a.id).n;
+  if (!L.length && !waiting) return null;
+  const toCheck = L.filter((r) => exportOf(r) && !(answerOf(r.id)?.export_id === exportOf(r).id)).length;
+  const stuck = L.filter((r) => stopOf(r)).length;
+  const making = L.filter((r) => r.status === "running" || (r.status === "stopped" && r.stop === "video")).length + waiting;
+  const approved = L.filter((r) => exportOf(r) && answerOf(r.id)?.export_id === exportOf(r).id).length;
+  if (stuck) return { stage: "Videos", detail: T("st.videoStopped"), status: "review", task: T("task.video") };
+  if (toCheck) return { stage: "Videos", detail: T("st.videosToCheck", { n: toCheck }), status: "review", task: T("task.checkVideos", { n: toCheck }) };
+  if (making) return { stage: "Videos", detail: T("st.videoMaking"), status: "making", task: null };
+  if (approved) return { stage: "Export", detail: T("st.videosApproved", { n: approved }), status: "review", task: T("task.export") };
+  return { stage: "Videos", detail: T("st.videoMaking"), status: "making", task: null };
+}
+
+const runIn = (a, id) => {
+  const r = one("SELECT * FROM producer_runs WHERE id=? AND activation_id=?", id, a.id);
+  if (!r) throw E(404, "err.noVideo", {}, "That isn't one of this campaign's videos.");
+  return runOf(r);
+};
+
+/** 5.02 / 5.07: one video with its film, checks, the lines as heard, and its versions. */
+function videoDetail(a, r, who) {
+  const runs = runsOf(a.id, r.state.treatment_conv);
+  const n = runs.findIndex((x) => x.id === r.id) + 1;
+  const t = r.state.treatment_id ? one("SELECT id, text FROM treatments WHERE id=?", r.state.treatment_id) : null;
+  const lines = (r.state.listen?.lines || []).map((L) => {
+    const pk = r.state.picks?.[L.line];
+    return { who: L.who, line: L.line, verdict: L.verdict, heard: L.heard || null, reread: !!pk?.video, likeness: pk?.likeness != null ? Math.round(pk.likeness * 100) : null };
+  });
+  return { ...videoView(r, who, n), conversation: r.state.treatment_conv, script: t ? { id: t.id, text: t.text } : null, lines,
+    versions: runs.map((x, i) => ({ id: x.id, n: i + 1, test: !!x.options.test, ready: !!exportOf(x), at: x.created_at })) };
+}
+
+/** The export page (5.08, 5.09): every approved video, and what was downloaded. */
+function exportView(a, scripts) {
+  const list = (scripts?.scripts || []).filter((s) => s.conversation).flatMap((s) => {
+    const runs = runsOf(a.id, s.conversation);
+    const r = [...runs].reverse().find((x) => exportOf(x) && answerOf(x.id)?.export_id === exportOf(x).id);
+    return r ? [{ key: s.key, title: s.latest?.title || "", run: r.id, n: runs.indexOf(r) + 1, test: !!r.options.test, film: exportOf(r) }] : [];
+  });
+  const done = one("SELECT * FROM campaign_exports WHERE activation_id=? ORDER BY created_at DESC LIMIT 1", a.id);
+  return { videos: list, done: done ? { at: done.created_at, exports: JSON.parse(done.exports) } : null, log: done ? auditOf(a) : [] };
+}
+/** 5.09: every step that counts, in order: scripts approved, videos made (bought or test), lines re-read, checks, approvals, the export. */
+function auditOf(a) {
+  const out = [];
+  for (const x of all("SELECT * FROM script_answers WHERE activation_id=? ORDER BY created_at", a.id)) out.push({ at: x.created_at, ...T("log.scriptApproved", { v: one("SELECT version FROM treatments WHERE id=?", x.treatment_id)?.version }) });
+  for (const r of all("SELECT * FROM producer_runs WHERE activation_id=? ORDER BY created_at", a.id).map(runOf)) {
+    out.push({ at: r.created_at, ...T(r.options.test ? "log.testVideo" : "log.videoStarted") });
+    for (const s of all("SELECT * FROM producer_steps WHERE run_id=? AND ((step='video' AND action IN ('bought','test','failed')) OR (step='voice' AND action='chosen') OR (step='done')) ORDER BY at, rowid", r.id))
+      out.push({ at: s.at, ...T(`log.${s.step}.${s.action.replace(/\s+/g, "_")}`) });
+  }
+  for (const x of all("SELECT * FROM video_answers WHERE activation_id=? ORDER BY created_at", a.id)) out.push({ at: x.created_at, ...T("log.videoApproved") });
+  for (const x of all("SELECT * FROM campaign_exports WHERE activation_id=? ORDER BY created_at", a.id)) out.push({ at: x.created_at, ...T("log.exported", { n: JSON.parse(x.exports).length }) });
+  return out.sort((p, q) => p.at.localeCompare(q.at));
+}
+
+/** /campaigns/:id/videos… and the script's "Make the video". Returns undefined when the path isn't the videos'. */
+export function videosApi(a, M, rest, body, ctx) {
+  if (!/^\/(scripts\/[\w-]+\/video|export|videos\/[\w-]+(\/[\w-]+)?)$/.test(rest)) return undefined;
+  const { scripts, who } = ctx();
+  let m = rest.match(/^\/scripts\/([\w-]+)\/video$/);
+  if (m && M === "POST") { // "Make the video" (or a test video) on an approved script
+    const s = scripts?.scripts.find((x) => x.conversation === m[1]);
+    if (!s) throw E(404, "err.noScript", {}, "That isn't one of this campaign's scripts.");
+    if (!s.approved) throw E(409, "err.approveFirst", {}, "Approve the script first.");
+    if (!one("SELECT 1 FROM activation_talents WHERE activation_id=?", a.id)) throw E(409, "err.pickFirst", {}, "Pick a creator first.");
+    if (one("SELECT 1 FROM video_requests WHERE activation_id=? AND conversation_id=? AND run_id IS NULL", a.id, s.conversation)) throw E(409, "err.videoWaiting", {}, "This video is already waiting its turn.");
+    const open = runsOf(a.id, s.conversation).find((r) => ["running", "stopped", "paused", "failed"].includes(r.status) && r.phase !== "done");
+    if (open) throw E(409, "err.videoOpen", {}, "This script's video isn't finished; go on with it or end it first.");
+    insert("video_requests", { id: newId("vrq"), activation_id: a.id, conversation_id: s.conversation, treatment_id: s.approved.id, test: body?.test ? 1 : 0, created_at: now() });
+    startNext(a.id);
+    return { ok: true };
+  }
+  if (M === "GET" && rest === "/export") return exportView(a, scripts);
+  if (M === "POST" && rest === "/export") { // 5.08: the agency's pick; the files are the exports themselves (write-once, hashed)
+    const ok = new Set(exportView(a, scripts).videos.map((v) => v.film.id));
+    const ids = [...new Set((body?.exports || []).map(String))];
+    if (!ids.length || ids.some((id) => !ok.has(id))) throw E(400, "err.pickVideos", {}, "Pick approved videos to export.");
+    insert("campaign_exports", { id: newId("cex"), activation_id: a.id, exports: JSON.stringify(ids), created_at: now() });
+    return exportView(a, scripts);
+  }
+  m = rest.match(/^\/videos\/([\w-]+)(?:\/(approve|go-on|answer|end))?$/);
+  if (!m) return undefined;
+  const r = runIn(a, m[1]);
+  if (M === "GET" && !m[2]) return videoDetail(a, r, who);
+  if (M !== "POST") return undefined;
+  if (m[2] === "approve") {
+    const x = exportOf(r);
+    if (!x || String(body?.export_id) !== x.id) throw E(409, "err.noFilm", {}, "That film isn't this video's latest.");
+    insert("video_answers", { id: newId("van"), activation_id: a.id, run_id: r.id, export_id: x.id, created_at: now() });
+  } else if (m[2] === "end") { // the agency gives up on this version; another click can make a new one
+    const st = stopOf(r);
+    if (!st || st.ended) throw E(409, "err.videoWorking", {}, "This video is still being made.");
+    update("producer_runs", r.id, { status: "ended", updated_at: now() });
+    insert("producer_steps", { id: newId("pst"), run_id: r.id, at: now(), step: r.phase, action: "ended", why: "The agency ended this video.", detail: null });
+    startNext(a.id);
+  } else {
+    if (m[2] === "go-on" && r.status === "failed" && busy(a.id)) throw E(409, "err.videoBusy", {}, "Another video of this campaign is being made; go on when it has finished.");
+    if (m[2] === "go-on") goOn(r.id); else answerRun(r.id, body?.text); // the producer's own steps, as its routes do them
+  } // go-on and answer: the producer's own routes do it
+  return videoDetail(a, runOf(one("SELECT * FROM producer_runs WHERE id=?", r.id)), who);
+}
