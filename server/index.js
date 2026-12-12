@@ -5,6 +5,7 @@ import { HOST, PORT, ROOT } from "./env.js";
 import { one } from "./db.js";
 import { handleApi } from "./api.js";
 import "./activations.js";
+import "./craft.js";
 import { readVerified } from "./media.js";
 import { startWorker } from "./jobs.js";
 

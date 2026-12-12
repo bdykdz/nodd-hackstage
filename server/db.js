@@ -91,6 +91,23 @@ addColumn("image_prompts", "fills", "TEXT");    // the bracket values Claude fil
 addColumn("image_prompts", "face_id", "TEXT");  // picked face the sheet is built from
 addColumn("costs", "activation_id", "TEXT");
 addColumn("jobs", "activation_id", "TEXT");
+// docs/craft/ideas.md: the brief as passed on, and every message of every conversation kept.
+addColumn("briefs", "language", "TEXT");      // null reads as Romanian
+addColumn("briefs", "length_s", "INTEGER");   // null: the idea decides
+addColumn("briefs", "assumed", "TEXT");       // JSON list: things we guessed, to confirm
+addColumn("ideas", "conversation_id", "TEXT");
+addColumn("treatments", "conversation_id", "TEXT");
+addColumn("costs", "conversation_id", "TEXT");
+db.exec(`
+CREATE TABLE IF NOT EXISTS conversations(
+  id TEXT PRIMARY KEY, activation_id TEXT, kind TEXT NOT NULL, parent_id TEXT, parent_seq INTEGER,
+  brief_id TEXT, idea_id TEXT, run_id TEXT, extra TEXT, system TEXT, status TEXT NOT NULL,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS messages(
+  id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id), seq INTEGER NOT NULL,
+  role TEXT NOT NULL, content TEXT NOT NULL, text TEXT, marker TEXT, note TEXT, created_at TEXT NOT NULL,
+  UNIQUE(conversation_id, seq));
+`);
 db.exec("UPDATE images SET tool = CASE source WHEN 'upload' THEN 'upload' ELSE 'codex' END WHERE tool IS NULL");
 db.exec("UPDATE images SET kind = CASE source WHEN 'upload' THEN 'upload' ELSE 'sheet' END WHERE kind IS NULL");
 db.exec("UPDATE image_prompts SET kind = 'free' WHERE kind IS NULL");

@@ -232,6 +232,9 @@ const HANDLERS = {
   },
 };
 
+/** A progress line for a running job (shown on the page, kept in memory only). */
+export function setLive(jobId, line) { live.set(jobId, line); }
+
 /** Other modules add their own job kinds (they run in the Claude lane). */
 export function registerHandler(kind, fn) { HANDLERS[kind] = fn; }
 

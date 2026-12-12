@@ -17,6 +17,20 @@ function notesTool(names) {
     input_schema: { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string", enum: names } } },
   };
 }
+/** The craft notes from docs/craft/ideas.md, one file each in docs/craft/notes; asked for by title (@@READ). */
+export function craftNotes() {
+  const dir = path.join(ROOT, "docs/craft/notes");
+  return fs.readdirSync(dir).filter((f) => f.endsWith(".md")).sort().map((f) => {
+    const text = fs.readFileSync(path.join(dir, f), "utf8");
+    return { file: f, title: text.split("\n")[0].replace(/^#+\s*/, "").trim(), text };
+  });
+}
+const loose = (s) => String(s || "").toLowerCase().replace(/[’']/g, "'").replace(/[^a-z0-9']+/g, " ").trim();
+export function craftNoteByTitle(title) {
+  const want = loose(String(title || "").split("\n").find((l) => l.trim()) || "");
+  const notes = craftNotes();
+  return notes.find((n) => loose(n.title) === want) || notes.find((n) => want && (want.includes(loose(n.title)) || loose(n.title).includes(want))) || null;
+}
 function readNote(name) {
   const n = NOTES[name];
   if (!n) return `No note called ${name}.`;
@@ -80,8 +94,32 @@ export async function askJSON({ system, content, schema, purpose, talentId, jobI
   return { data: JSON.parse(text), usd: total, model: msg.model, opened };
 }
 
+/**
+ * One plain-text call: the system prompt goes exactly as given (no date added to it; callers put
+ * today's date in the user message where the user's prompt allows it). `messages` is the whole
+ * conversation so far, assistant turns passed back unchanged. Returns the message and its cost.
+ */
+export async function converse({ system, messages, purpose, talentId, jobId, activationId, conversationId, effort = "high", maxTokens = 32000 }) {
+  const stream = getClient().beta.messages.stream({
+    model: MODEL,
+    max_tokens: maxTokens,
+    betas: ["server-side-fallback-2026-07-01"],
+    fallbacks: "default",
+    thinking: { type: "adaptive" },
+    output_config: { effort },
+    ...(system ? { system } : {}),
+    messages,
+  });
+  const msg = await stream.finalMessage();
+  const usd = bill(msg, { purpose, talentId, jobId, activationId, conversationId });
+  if (msg.stop_reason === "refusal") throw new Error(`Claude declined (${msg.stop_details?.category || "no category"}): ${msg.stop_details?.explanation || ""}`);
+  if (msg.stop_reason === "max_tokens") throw new Error("Claude ran out of output room in one reply.");
+  const text = msg.content.filter((b) => b.type === "text").map((b) => b.text).join("");
+  return { msg, text, usd };
+}
+
 /** Writes each model that ran (fallbacks show up in usage.iterations) to the ledger; returns USD. */
-function bill(msg, { purpose, talentId, jobId, activationId }) {
+function bill(msg, { purpose, talentId, jobId, activationId, conversationId }) {
   const its = msg.usage.iterations?.length ? msg.usage.iterations : [msg.usage];
   let usd = 0;
   for (const it of its) {
@@ -89,7 +127,7 @@ function bill(msg, { purpose, talentId, jobId, activationId }) {
     const c = priceOf(model, it);
     usd += c;
     insert("costs", {
-      id: newId("cost"), at: now(), provider: "anthropic", model, purpose, talent_id: talentId, job_id: jobId, activation_id: activationId,
+      id: newId("cost"), at: now(), provider: "anthropic", model, purpose, talent_id: talentId, job_id: jobId, activation_id: activationId, conversation_id: conversationId,
       input_tokens: it.input_tokens, output_tokens: it.output_tokens,
       cache_read: it.cache_read_input_tokens, cache_write: it.cache_creation_input_tokens, usd: c,
     });
