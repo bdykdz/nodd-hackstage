@@ -89,6 +89,7 @@ const fake = { // never leaves the machine: readings are the local Piper voice, 
       return { status: 200, headers: { "request-id": `test-${c.id}-${n}`, "content-type": "audio/mpeg" }, buf: mp3 };
     }
     if (step.what === "isolate") { bump(step.credits); return { status: 200, headers: { "content-type": "audio/mpeg" }, buf: files[step.files[0].sha256] }; }
+    if (step.what === "change") { bump(step.credits); return { status: 200, headers: { "content-type": "audio/mpeg" }, buf: files[step.files[0].sha256] }; }
     if (step.what === "add_voice") return { status: 200, headers: {}, buf: Buffer.from(JSON.stringify({ voice_id: `test-${c.id.slice(4)}`, requires_verification: false })) };
     throw new Error("fake: unknown step");
   },
@@ -327,10 +328,54 @@ on("POST", "/api/talents/:id/voice-cards", async ({ params, body }) => {
   return { card: cardView(live(c.id)), notices };
 });
 
+/** A film's own voice, changed into the talent's voice (timing and pauses kept): the film's sound is isolated by
+ * ElevenLabs, then the isolated voice goes through the Voice Changer with the talent's voice. Two paid calls, each once.
+ * Laying it back over the room sound is local and free (afterwards); the film itself is never changed. */
+const CHANGE_MODEL = "eleven_voice_changer_v2"; // the newest voice-changer model; /v1/models lists no v4 voice changer
+on("POST", "/api/clips/:id/voice-change-cards", async ({ params, body }) => {
+  const clip = one("SELECT * FROM clips WHERE id=?", params.id);
+  if (!clip || clip.status !== "completed" || !clip.file) throw httpError(400, "Only a finished film with sound.");
+  const t = loadTalent(String(body.talent_id || JSON.parse(clip.talent_ids || "[]")[0] || ""));
+  const mode = body.mode === "test" ? "test" : "real";
+  if (mode === "real" && !key() && !FAKE_ALL) throw httpError(400, "ELEVENLABS_API_KEY isn't set in .env.");
+  const v = voiceOf(t.id);
+  if (!v || v.how === "none") throw httpError(400, `${t.name} has no voice.`);
+  const prob = voiceProblem(t, v); if (prob) throw httpError(409, prob);
+  if (mode === "real" && madeByTest(v.voice_id)) throw httpError(409, "That voice was made by a test card.");
+  const src = path.join(DATA, clip.mode === "test" ? "test-clips" : "clips", clip.file);
+  const tmp = path.join(VOICE_DIR, `.film-${newId("t")}.wav`);
+  // the exact file sent: the film's whole sound, mono, 16-bit WAV at 44.1 kHz (no lossy step before ElevenLabs)
+  await new Promise((res, rej) => execFile("ffmpeg", ["-v", "error", "-y", "-i", src, "-vn", "-ac", "1", "-ar", "44100", "-c:a", "pcm_s16le", tmp], (e) => (e ? rej(e) : res())));
+  const buf = fs.readFileSync(tmp), sha = sha256(buf), file = `${sha}.wav`;
+  if (!fs.existsSync(path.join(VOICE_DIR, file))) fs.renameSync(tmp, path.join(VOICE_DIR, file)); else fs.rmSync(tmp);
+  const secs = Math.round((await probe(path.join(VOICE_DIR, file))).seconds * 100) / 100;
+  const sent = { field: "audio", name: `${clip.id}-sound.wav`, mime: "audio/wav", sha256: sha, bytes: buf.length, file, seconds: secs };
+  const est = Math.ceil(secs / 60 * ISOLATE_PER_MIN), mx = Math.ceil(secs / 60) * ISOLATE_PER_MIN;
+  const steps = [
+    { what: "isolate", path: "/v1/audio-isolation", form: {}, files: [sent], credits: mx },
+    { what: "change", path: `/v1/voice-changer/${v.voice_id}?output_format=${OUTPUT_FORMAT}`, form: { model_id: CHANGE_MODEL, remove_background_noise: "false" },
+      files: [{ field: "audio", from_step: 0, name: `${clip.id}-voice.mp3`, mime: "audio/mpeg" }], credits: mx },
+  ];
+  const max = 2 * mx;
+  const display = { talent: t.name, clip: clip.id, film: { file: clip.file, sha256: clip.sha256, seconds: secs }, sent: { name: sent.name, bytes: sent.bytes, sha256: sha },
+    voice: { name: v.voice_name, id: v.voice_id, version: v.version, owner: v.owner }, model: CHANGE_MODEL,
+    credits_note: `Isolation and the Voice Changer each use 1,000 a minute (ElevenLabs): about ${est} each for ${secs} s, ${2 * est} in all; at most ${mx.toLocaleString("en")} each (${max.toLocaleString("en")}) if ElevenLabs counts whole minutes.`,
+    after: "Then, here and free: his changed voice laid back over the film's room sound at a normal speaking level, as a new version of the film. The film itself stays as it is." };
+  const c = { id: newId("vc"), kind: "change_voice", mode, status: "card", activation_id: null, talent_id: t.id, display: JSON.stringify(display),
+    request: JSON.stringify({ address: EL, steps, talent_voice: v.id }), approval_code: codeOf("change_voice", mode, steps, max), credits_est: 2 * est, credits_max: max, created_at: now() };
+  insert("voice_cards", c);
+  return { card: cardView(live(c.id)) };
+});
+
 /** Everything a card depends on, checked again at the click and before sending. Throws with the reason. */
 async function recheck(c) {
   const R = JSON.parse(c.request);
-  if (c.kind === "reading") {
+  if (c.kind === "change_voice") {
+    const t = loadTalent(c.talent_id), v = voiceOf(t.id);
+    if (v?.id !== R.talent_voice) throw new Error(`${t.name}'s voice changed since the card was made`);
+    const p = voiceProblem(t, v); if (p) throw new Error(p);
+    for (const s of R.steps) for (const f of s.files || []) if (f.file && sha256(fs.readFileSync(path.join(VOICE_DIR, f.file))) !== f.sha256) throw new Error("the film's sound to send changed since the card was made");
+  } else if (c.kind === "reading") {
     const talent = c.talent_id ? loadTalent(c.talent_id) : null;
     if (talent) {
       const v = voiceOf(talent.id);
@@ -405,7 +450,7 @@ registerHandler("voice_send", async ({ cardId }, job) => {
       s.files = s.files.map((f) => (f.from_step != null ? { ...f, sha256: prev.sha256 } : f));
       files[prev.sha256] = prev.buf;
     }
-    setLive(job.id, `${s.what === "reading" ? `reading ${s.n} of ${R.steps.length}` : s.what === "isolate" ? "isolating the voice" : "making the voice"} (sent once)`);
+    setLive(job.id, `${s.what === "reading" ? `reading ${s.n} of ${R.steps.length}` : s.what === "isolate" ? "isolating the voice" : s.what === "change" ? "changing the voice" : "making the voice"} (sent once)`);
     log(c, `sending ${s.what}${s.n ? ` ${s.n}` : ""} (once)`);
     let res;
     try { res = await T.send(s, files, c, s.n || i + 1); }
@@ -437,6 +482,13 @@ registerHandler("voice_send", async ({ cardId }, job) => {
       if (!fs.existsSync(path.join(VOICE_DIR, file))) fs.writeFileSync(path.join(VOICE_DIR, file), res.buf, { flag: "wx", mode: 0o444 });
       outBufs[i] = { sha256: sha, buf: res.buf };
       results.push({ step: i, what: "isolate", status: "done", file, sha256: sha, bytes: res.buf.length, headers: res.headers });
+    } else if (s.what === "change") { // the talent's voice, as returned: kept write-once, and as an audio file
+      const sha = sha256(res.buf), file = `${sha}.mp3`, p = path.join(DATA, "media", "audio", file);
+      if (!fs.existsSync(p)) fs.writeFileSync(p, res.buf, { flag: "wx", mode: 0o444 });
+      const pr = await probe(p), id = newId("aud");
+      insert("audio_refs", { id, name: `${D.clip}-voice-changed-${(D.voice.name || "voice").replace(/[^\p{L}\p{N}]+/gu, "-")}${c.mode === "test" ? "-TEST" : ""}.mp3`.replace(/-+/g, "-"), file, sha256: sha, bytes: res.buf.length,
+        probe: JSON.stringify({ seconds: pr.seconds, codec: "mp3", sample_rate: 44100, channels: null }), created_at: now() });
+      results.push({ step: i, what: "change", status: "done", audio: id, sha256: sha, seconds: pr.seconds, headers: res.headers });
     } else {
       let j = null; try { j = JSON.parse(res.buf.toString("utf8")); } catch {}
       if (!j?.voice_id) { results.push({ step: i, what: "add_voice", status: "unknown", error: "no voice id in the answer" }); status = "unknown"; error = `Making the voice: no voice id in the answer. ${UNCLEAR}`; break; }

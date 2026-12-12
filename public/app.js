@@ -1565,7 +1565,7 @@ function voiceCard(c, { onUse } = {}) {
   const k = `vc:${c.id}`;
   return h("div", { class: "card voice-card" },
     h("div", { class: "panel-head" },
-      h("strong", {}, c.kind === "reading" ? `${D.readings} reading${D.readings > 1 ? "s" : ""}: “${D.line}”` : `Make the voice “${D.name}” for ${D.talent}`),
+      h("strong", {}, c.kind === "reading" ? `${D.readings} reading${D.readings > 1 ? "s" : ""}: “${D.line}”` : c.kind === "change_voice" ? `Change the voice in ${D.clip} into ${D.talent}'s voice` : `Make the voice “${D.name}” for ${D.talent}`),
       h("span", { class: `badge${c.mode === "test" ? "" : " paid"}` }, c.mode === "test" ? "TEST (local voice, nothing leaves the machine)" : "REAL"),
       h("span", { class: "badge" }, VSTATUS[c.status] || c.status)),
     c.kind === "reading" ? h("div", { class: "small" },
@@ -1573,6 +1573,10 @@ function voiceCard(c, { onUse } = {}) {
       D.voice.library ? h("div", { class: "muted" }, `A voice from the ElevenLabs library${D.voice.library.notice_period_days != null ? ` (its owner gives ${D.voice.library.notice_period_days} days' notice before withdrawing it)` : ""}: ElevenLabs' library terms apply; I can't read them from the API.`) : null,
       h("div", {}, `${n0(D.chars)} characters × ${D.multiplier} = ${n0(D.each)} a reading × ${D.readings} = at most ${n0(c.credits_max)} characters (≈ $${D.usd.toFixed(3)} at ElevenLabs' published API rate; on your plan it comes out of the plan's characters)`),
       h("div", { class: "muted" }, D.note))
+      : c.kind === "change_voice" ? h("div", { class: "small" },
+        h("div", {}, `The film's whole sound (${secs(D.film.seconds)}), sent as mono 16-bit WAV, ${n0(D.sent.bytes)} bytes, sha256 ${D.sent.sha256.slice(0, 12)}…`),
+        h("div", {}, `1. Isolate the voice (ElevenLabs Voice Isolator) → 2. Voice Changer (${D.model}) with “${D.voice.name}” (${D.voice.id}), timing kept.`),
+        h("div", {}, D.credits_note), h("div", { class: "muted" }, D.after))
       : h("div", { class: "small" },
         h("div", {}, `Recording “${D.recording.name}” ${secs(D.recording.from)}–${secs(D.recording.to)} (${secs(D.recording.seconds)}), sent as mp3 192 kbps, sha256 ${D.recording.sha256.slice(0, 12)}…`),
         h("div", {}, `Whose voice: ${D.voice.owner}${D.voice.real_person ? ` · written consent from ${D.voice.consent_by} (${D.voice.consent_document}), until ${D.voice.consent_until}` : " · not a real person"} · advertising allowed: ${D.voice.ads_allowed ? `yes (confirmed by ${D.voice.confirmed_by})` : "no"}`),
@@ -1594,6 +1598,7 @@ function voiceCard(c, { onUse } = {}) {
     c.results.filter((r) => r.what === "reading" && r.status === "done").length ? h("div", { class: "readings" }, c.results.filter((r) => r.what === "reading").map((r) => h("div", { class: "row" },
       h("span", { class: "small" }, `Reading ${r.n}${r.seconds ? ` · ${secs(r.seconds)}` : ""}`),
       r.status === "done" ? [h("audio", { src: r.audio ? `/audio/${r.audio}` : `/videos/${r.video}`, controls: true, preload: "none" }), r.audio ? h("span", { class: "muted small" }, `kept as audio ${r.audio}`) : null, onUse && r.video ? h("button", { class: "ghost", onclick: () => onUse(r.video) }, "Use in “Replace a spoken line”") : null] : h("span", { class: "gate small" }, `${r.status}: ${r.error || ""}`)))) : null,
+    c.results.filter((r) => r.what === "change" && r.status === "done").map((r) => h("div", { class: "row" }, h("span", { class: "small" }, `Changed voice · ${secs(r.seconds)}`), h("audio", { src: `/audio/${r.audio}`, controls: true, preload: "none" }), h("span", { class: "muted small" }, `kept as audio ${r.audio}`))),
     c.results.filter((r) => r.what === "add_voice" && r.status === "done").map((r) => h("div", { class: "ok small" }, `Voice made: ${r.voice_id}${r.requires_verification ? " — ElevenLabs says it needs verification before use" : ""}`)),
     c.results.filter((r) => r.status !== "done" && r.what !== "reading").map((r) => h("div", { class: "gate small" }, `${r.what}: ${r.status}${r.error ? ` — ${r.error}` : ""}`)));
 }
