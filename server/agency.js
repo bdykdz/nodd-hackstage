@@ -18,19 +18,20 @@ function campaignOf(a) {
   const scripts = one("SELECT status FROM script_runs WHERE activation_id=? ORDER BY created_at DESC LIMIT 1", a.id);
   const prod = one("SELECT status, stop, phase FROM producer_runs WHERE activation_id=? ORDER BY created_at DESC LIMIT 1", a.id);
   const exported = one("SELECT COUNT(*) n FROM exports WHERE activation_id=?", a.id).n;
-  let stage, detail, status;
+  // task: what the agency has to do next, as the Review tab says it (only when the campaign waits on them)
+  let stage, detail, status, task = null;
   if (!brief) [stage, detail, status] = ["Brief", "Brief not written yet", "draft"];
-  else if (!talent) [stage, detail, status] = ["Match", "No creator picked", "pick"];
-  else if (prod?.status === "done") [stage, detail, status] = exported ? ["Done", plural(exported, "export", "exports"), "done"] : ["Export", "Final film ready", "review"];
+  else if (!talent) [stage, detail, status, task] = ["Match", "No creator picked", "pick", "Pick a creator"];
+  else if (prod?.status === "done") [stage, detail, status, task] = exported ? ["Done", plural(exported, "export", "exports"), "done", null] : ["Export", "Final film ready", "review", "Export the final film"];
   else if (prod?.status === "running") [stage, detail, status] = ["Videos", "Video being made", "making"];
-  else if (prod) [stage, detail, status] = ["Videos", prod.status === "failed" ? "The video stopped: it needs you" : "The video needs you", "review"];
+  else if (prod) [stage, detail, status, task] = ["Videos", prod.status === "failed" ? "The video stopped: it needs you" : "The video needs you", "review", "Look at the video"];
   else if (scripts?.status === "running") [stage, detail, status] = ["Scripts", "Scripts being written", "making"];
-  else if (scripts?.status === "ready") [stage, detail, status] = ["Scripts", "3 scripts to review", "review"];
-  else [stage, detail, status] = ["Scripts", "No scripts yet", "review"];
+  else if (scripts?.status === "ready") [stage, detail, status, task] = ["Scripts", "3 scripts to review", "review", "Review 3 scripts"];
+  else [stage, detail, status, task] = ["Scripts", "No scripts yet", "review", "Write the scripts"];
   return {
     id: a.id, name: a.title ? `${brand?.name} · ${a.title}` : brand?.name || "Untitled", brand: brand?.name || "",
     creator: talent ? { id: talent.id, name: talent.name, photo: talent.avatar_image_id ? `/media/${talent.avatar_image_id}` : null } : null,
-    stage, detail, status, due: a.due || null, created_at: a.created_at,
+    stage, detail, status, task, due: a.due || null, created_at: a.created_at,
   };
 }
 
@@ -43,7 +44,13 @@ export async function agencyApi(req, res, url, body, send) {
   if (M === "GET" && p === "/me") { send(res, 200, { email: s.user.email, name: s.user.name || null, initials: initials(s.user.email) }); return true; }
   if (M === "GET" && p === "/campaigns") {
     const list = all("SELECT * FROM activations ORDER BY created_at DESC").map(campaignOf);
-    send(res, 200, { campaigns: list, stages: STAGES, review: list.filter((c) => c.status === "review").length });
+    send(res, 200, { campaigns: list, stages: STAGES, review: list.filter((c) => c.task).length });
+    return true;
+  }
+  if (M === "GET" && p === "/review") { // everything waiting on the agency, by campaign deadline (none last), then oldest first
+    const list = all("SELECT * FROM activations ORDER BY created_at").map(campaignOf);
+    const items = list.filter((c) => c.task).sort((x, y) => (x.due || "9999").localeCompare(y.due || "9999") || x.created_at.localeCompare(y.created_at));
+    send(res, 200, { items, campaigns: list.reverse(), review: items.length });
     return true;
   }
   throw httpError(404, "No such route.");

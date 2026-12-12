@@ -796,6 +796,10 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
       no.status === 401 && sent.success && !/code for someone@else/.test(srvOut) && wrong.status >= 400 && good.status === 200 && /HttpOnly/i.test(good.headers.get("set-cookie") || "")
       && again.status >= 400 && other.status >= 400 && Array.isArray(camp.campaigns) && camp.stages?.length === 6 && camp.campaigns.every((c) => camp.stages.includes(c.stage)),
       JSON.stringify({ no: no.status, sent, wrong: wrong.status, good: good.status, again: again.status, other: other.status, camp }).slice(0, 400));
+    const rev = await (await A("GET", "/agency/review", null, cookie)).json();
+    check("the review list holds exactly the campaigns with a task, its count matches the top bar's",
+      Array.isArray(rev.items) && rev.items.every((c) => c.task) && rev.review === rev.items.length && rev.review === camp.review
+      && rev.campaigns.length === camp.campaigns.length && rev.items.length === camp.campaigns.filter((c) => c.task).length, JSON.stringify(rev).slice(0, 300));
     await A("POST", "/auth/sign-out", {}, cookie);
     check("…and signing out ends the session", (await A("GET", "/agency/me", null, cookie)).status === 401);
   }

@@ -6,6 +6,7 @@ import { motion } from "motion/react";
 import { Check, Clock, Kanban, ListBullets, Plus } from "@phosphor-icons/react";
 import { api, type Campaign, type Campaigns as Data } from "../api";
 import { TopNav } from "../components/TopNav";
+import { Logo } from "../components/Logo";
 
 const STATUS: Record<Campaign["status"], string> = { draft: "Draft", pick: "Pick a creator", review: "Your review", making: "In progress", done: "Done" };
 const rise = { initial: { opacity: 0, y: 8 }, animate: { opacity: 1, y: 0 }, transition: { duration: 0.2 } };
@@ -153,16 +154,6 @@ function Creator({ c, size }: { c: Campaign; size: number }) {
         ? <img src={c.creator.photo} alt="" className="flex-none rounded-full object-cover" style={{ width: size, height: size, objectPosition: "center 22%" }} />
         : <span className="nd-avatar bg-surface-sunk text-[11px]" style={{ width: size, height: size }}>{initials(c.creator.name)}</span>}
       {c.creator.name}
-    </span>
-  );
-}
-
-/** Brand logos will come from the campaign's data; until then, the brand's name on surface-sunk. */
-function Logo({ name, size }: { name: string; size: number }) {
-  return (
-    <span className="inline-flex flex-none items-center justify-center bg-surface-sunk font-display font-extrabold text-ink"
-      style={{ width: size, height: size, borderRadius: size > 32 ? 11 : 10, fontSize: size > 32 ? 10 : 9 }} aria-hidden="true">
-      {name.toLowerCase().replace(/[^a-zăâîșț]/g, "").slice(0, 4)}
     </span>
   );
 }
