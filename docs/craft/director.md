@@ -28,7 +28,8 @@ In this order:
 4. Each picture, shown as an image, with its name and what the preparer says it is for. Say which picture is the talent's avatar for this film.
 5. What was wanted and doesn't exist (a product photo we don't have, for instance).
 6. The video model's facts, plain, no advice: seconds it makes, shapes, resolutions, picture limit, sound, price a second.
-7. The titles of the craft notes it may open with @@READ.
+7. The craft note "A shape that has worked", in full, under the heading THE SHAPE TO WRITE IN.
+8. The titles of the craft notes it may open with @@READ.
 
 If I've fixed the length or shape, say so as a fact.
 

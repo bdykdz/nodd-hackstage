@@ -256,7 +256,7 @@ function resolve(shot, film, pics) {
 }
 const squash = (s) => String(s || "").replace(/\s+/g, " ").trim();
 /** Builds every request dry and prices it; returns the prices and anything real the director should know. */
-async function dryRun(conv, filmJSON) {
+export async function dryRun(conv, filmJSON) {
   const a = live("activations", conv.activation_id);
   const ex = JSON.parse(conv.extra || "{}");
   const film = ex.film || filmOf(a);
@@ -279,6 +279,8 @@ async function dryRun(conv, filmJSON) {
     requests.push({ name: shot.name, seq: shot.seq, spec, problems: probs, price: d.price });
     if (d.price) priced.push(`${shot.name}: ${spec.duration} s, ${spec.resolution}, ${spec.aspect_ratio}, sound ${spec.sound ? "on" : "off"}, ${spec.pictures.length} picture${spec.pictures.length === 1 ? "" : "s"}${spec.pictures.length ? ` (${spec.pictures.map((p) => p.name).join(", ")})` : ""}: about $${d.price.usd.toFixed(2)}`);
     for (const p of probs) issues.push(`In @@SHOOT ${shot.name}: ${p}.`);
+    const words = String(spec.prompt || "").split(/\s+/).filter(Boolean).length;
+    if (words > 900) issues.push(`The prompt for ${shot.name} is ${words} words; the note says past about 900, cut.`);
   }
   const b = briefView(latestBrief(a.id));
   const len = film.seconds ?? b.length_s;
