@@ -10,7 +10,7 @@ _Last updated 2026-12-12 · piece 1: talents · piece 2: avatar craft · piece 3
 ```bash
 npm install          # once; the only dependency is @anthropic-ai/sdk
 npm start            # http://127.0.0.1:4317  (PORT / HOST to change)
-node test/smoke.mjs  # 45 checks on a throwaway data folder; --codex <png> adds a real Codex edit (47)
+node test/smoke.mjs  # 47 checks on a throwaway data folder; --codex <png> adds a real Codex edit (49)
 ```
 
 Keys live in `.env` (git-ignored): `ANTHROPIC_API_KEY` (set), `OPENROUTER_API_KEY` and `ELEVENLABS_API_KEY` (empty, not used yet).
@@ -76,6 +76,7 @@ They never reach the page or Codex. All data is in `data/` (SQLite `nodd.db` and
   - no move, or more than one, gets asked which move it is.
   - **Limit:** twelve replies per run. Before the twelfth, it is asked to finish. If it still hasn't, the conversation shows "stopped after twelve replies" with a box to tell it to go on.
 - **Readers, each in a fresh conversation, with your exact prompts:** the critic (brief + draft), the cold viewer (one call copies out what is seen and heard; a new conversation gets only that copy), and the colleague (brief + ideas). What they say goes back to the author after your exact sentence "It's your film. Take what's right…".
+- **Readers you call yourself:** under any treatment version, "Run the critic", "Run the cold viewer" or "Both" (same exact prompts and fresh conversations as above). Tick the ones that should go back, optionally add a note of your own, and "Send to the author". This goes into that version's author conversation as one message: "It's your film…", then each ticked reader under "The critic:" / "The cold viewer:", then "A note from me:" with your note exactly as typed. If the version is your edit, the edited text is included first, because the author never saw it. The author's answer becomes a new version, labelled "answering readers on vN". A version you wrote from scratch has no author conversation: readers can read it, but there is nothing to send it into. Tested on the copy: critic and viewer on v2, both sent with a note, and the author answered with v9 (readers ≈ $0.16).
 - **On the page:** each treatment conversation shows its status, cost, what the author was given, every reply with its move, what each reader said (and the viewer's copy), and what the author did next.
 - **Stored:** every message sent and received (`conversations`, `messages`), each with its cost in the ledger. Pictures and PDFs are stored as references and hash- and consent-checked again whenever they're sent. A treatment run interrupted by a restart carries on from its stored messages (tested).
 - **Additions after the talent:** the brand (name, category, products, restrictions), your wishes and your files are added after the talent when present. The ideas doc doesn't mention them; I kept them because piece 3 asked that ideas and treatments read them.
@@ -98,9 +99,9 @@ They never reach the page or Codex. All data is in `data/` (SQLite `nodd.db` and
 
 ## What's shaky
 
-- **The author has never asked a reader, or a question, by itself in testing** (three runs, all straight to `@@TREATMENT`). The reader paths are tested only from seeded conversations.
+- **The author has never asked a reader, or a question, by itself in testing** (three runs, all straight to `@@TREATMENT`). Readers it calls itself are tested only from seeded conversations; readers you call are tested for real.
 - **The Beginnings and Treatment prompts say "In Romanian" / "Write the treatment in Romanian"** whatever the brief's language field says, because they are your exact texts.
-- **The viewer answered in English** (its prompt names no language). That is fine for the author, but you read it in English.
+- **The viewer's language varies** (its prompt names none): English once, Romanian once.
 - **Ideas made in piece 3** (the old 4×4 run on the test copy) keep their "Uses:" DNA lines; new beginnings have none.
 - **Word files (.docx) can't be uploaded yet**; text, PDF and pictures can.
 - **Category comparison is literal** ("telecom" = "Telecom"). Different words for the same market rely on Claude's reading, which shows them as "possible" or "conflict".

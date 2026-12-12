@@ -150,7 +150,7 @@ registerHandler("treatment", async (payload, job) => {
   try { return await author(payload, job); }
   catch (e) { touch(payload.conversationId, "failed"); throw e; }
 });
-async function author({ conversationId, fromSeq = 0 }, job) {
+async function author({ conversationId, fromSeq = 0, parentId = null }, job) {
   const conv = live("conversations", conversationId);
   const b = live("briefs", conv.brief_id);
   const ctx = { jobId: job.id, activationId: conv.activation_id, conversationId: conv.id };
@@ -174,7 +174,7 @@ async function author({ conversationId, fromSeq = 0 }, job) {
       const used = { wishes: all("SELECT id FROM wishes WHERE activation_id=? AND deleted_at IS NULL", conv.activation_id).map((w) => w.id),
         files: all("SELECT id FROM files WHERE activation_id=? AND deleted_at IS NULL", conv.activation_id).map((f) => f.id), brief_version: b.version };
       const t = insert("treatments", { id: newId("trt"), activation_id: conv.activation_id, brief_id: b.id, version: prev + 1, text: move.payload, source: "model",
-        idea_id: conv.idea_id, conversation_id: conv.id, used: JSON.stringify(used), job_id: job.id, created_at: now() });
+        idea_id: conv.idea_id, parent_id: parentId, conversation_id: conv.id, used: JSON.stringify(used), job_id: job.id, created_at: now() });
       run("UPDATE activations SET updated_at=? WHERE id=?", now(), conv.activation_id);
       touch(conv.id, "done");
       return { treatment: t.id, version: t.version, usd };
@@ -224,6 +224,69 @@ async function reader(kind, payload, b, parent, seq, ctx) {
   return { words: seen.text, usd: copy.usd + seen.usd };
 }
 
+// ---------- readers you run yourself, on any treatment version ----------
+/** The author's conversation a version belongs to: its own, or the nearest earlier version's (for your edits). */
+function conversationOf(t) {
+  for (let v = t, n = 0; v && n < 100; v = v.parent_id ? one("SELECT * FROM treatments WHERE id=?", v.parent_id) : null, n++)
+    if (v.conversation_id) return one("SELECT * FROM conversations WHERE id=?", v.conversation_id);
+  return null;
+}
+on("POST", "/api/treatments/:id/readers", ({ params, body }) => {
+  const t = live("treatments", params.id);
+  const kinds = [...new Set((body.kinds || []).filter((k) => ["critic", "viewer"].includes(k)))];
+  if (!kinds.length) throw httpError(400, "Choose the critic, the cold viewer, or both.");
+  if (!t.brief_id) throw httpError(400, "This version has no brief to read it against.");
+  return { jobs: kinds.map((kind) => jobView(enqueue("version_reader", null, { treatmentId: t.id, kind }, t.activation_id))) };
+});
+registerHandler("version_reader", async ({ treatmentId, kind }, job) => {
+  const t = live("treatments", treatmentId);
+  const b = live("briefs", t.brief_id);
+  const ctx = { jobId: job.id, activationId: t.activation_id };
+  // After a restart, reuse what this job already finished.
+  const once = async (k, system, userText, purpose, extra = {}) => {
+    let c = one("SELECT * FROM conversations WHERE kind=? AND json_extract(extra,'$.jobId')=? AND status='done'", k, job.id);
+    if (c) return { c, text: messagesOf(c.id).find((m) => m.role === "assistant").text, usd: 0 };
+    c = newConversation({ activation_id: t.activation_id, kind: k, brief_id: b.id, system, extra: { jobId: job.id, treatment_id: t.id, by: "user", ...extra } });
+    addMessage(c.id, "user", userText);
+    setLive(job.id, purpose);
+    const r = await converse({ system, messages: apiMessages(c.id), purpose, ...ctx, conversationId: c.id, effort: "medium" });
+    addMessage(c.id, "assistant", r.msg.content, { text: r.text });
+    touch(c.id, "done");
+    return { c, text: r.text, usd: r.usd };
+  };
+  if (kind === "critic") {
+    const r = await once("critic", CRITIC_SYSTEM, dated(`THE BRIEF\n\n${briefJSON(b)}\n\nTHE DRAFT\n\n${t.text}`), "critic");
+    return { reader: r.c.id, usd: r.usd };
+  }
+  const copy = await once("viewer_copy", `Today's date is ${today()}.`, `${VIEWER_COPY}\n\n${t.text}`, "cold viewer (copy)");
+  const seen = await once("viewer", VIEWER_SYSTEM, copy.text, "cold viewer", { copy_id: copy.c.id });
+  return { reader: seen.c.id, usd: copy.usd + seen.usd };
+});
+
+const READER_LABEL = { critic: "The critic:", viewer: "The cold viewer:" };
+/** The readers you ticked (and your note, if any) go back into the author's conversation; its answer is a new version. */
+on("POST", "/api/treatments/:id/send", ({ params, body }) => {
+  const t = live("treatments", params.id);
+  const conv = conversationOf(t);
+  if (!conv) throw httpError(400, "This version was written by you from scratch, so there's no author conversation to send it into.");
+  if (conv.status === "running") throw httpError(409, "The author is still working in that conversation.");
+  const readers = [...new Set(body.reader_ids || [])].map((id) => live("conversations", id));
+  for (const r of readers) {
+    const x = JSON.parse(r.extra || "{}");
+    if (x.treatment_id !== t.id || !["critic", "viewer"].includes(r.kind) || r.status !== "done") throw httpError(400, "Those readers didn't read this version.");
+  }
+  const note = String(body.note ?? "");
+  if (!readers.length && !note.trim()) throw httpError(400, "Tick a reader, or write a note.");
+  const parts = [READERS_PREFIX];
+  if (!t.conversation_id) parts.push(`The version they read (edited since you handed it over):\n\n${t.text}`);
+  for (const r of readers) parts.push(`${READER_LABEL[r.kind]}\n\n${messagesOf(r.id).find((m) => m.role === "assistant").text}`);
+  if (note.trim()) parts.push(`A note from me:\n\n${note}`);
+  const seq = addMessage(conv.id, "user", parts.join("\n\n"), { note: "readers" });
+  for (const r of readers) update("conversations", r.id, { extra: JSON.stringify({ ...JSON.parse(r.extra), sent_seq: seq, sent_to: conv.id }) });
+  touch(conv.id, "running");
+  return { job: jobView(enqueue("treatment", null, { conversationId: conv.id, fromSeq: seq, parentId: t.id }, conv.activation_id)) };
+});
+
 // ---------- what the activation page sees ----------
 function convView(c) {
   const msgs = messagesOf(c.id).map((m) => ({ seq: m.seq, role: m.role, text: m.text, marker: m.marker, note: m.note, at: m.created_at,
@@ -245,5 +308,13 @@ viewExtras.push((activationId) => {
     const t = one("SELECT id, version FROM treatments WHERE conversation_id=?", c.id);
     return { ...convView(c), readers: kids, treatment: t || null, usd: cost([c.id, ...kids.map((k) => k.id)]) };
   });
-  return { runs, conversations: treatments };
+  const versionReaders = convs.filter((x) => ["critic", "viewer"].includes(x.kind) && x.status === "done" && JSON.parse(x.extra || "{}").treatment_id).map((c) => {
+    const v = convView(c);
+    const copy = v.extra.copy_id ? messagesOf(v.extra.copy_id).find((m) => m.role === "assistant") : null;
+    return { id: c.id, kind: c.kind, status: c.status, created_at: c.created_at, treatment_id: v.extra.treatment_id, sent_seq: v.extra.sent_seq ?? null,
+      text: v.messages.find((m) => m.role === "assistant")?.text || "", copy: copy?.text || null, usd: cost([c.id, ...(v.extra.copy_id ? [v.extra.copy_id] : [])]) };
+  });
+  const authorOf = {};
+  for (const t of all("SELECT id FROM treatments WHERE activation_id=?", activationId)) authorOf[t.id] = conversationOf(one("SELECT * FROM treatments WHERE id=?", t.id))?.id || null;
+  return { runs, conversations: treatments, versionReaders, authorOf };
 });

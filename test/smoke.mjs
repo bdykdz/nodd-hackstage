@@ -148,6 +148,13 @@ try {
   r = await call("POST", `/api/conversations/${conv.id}/reply`, { text: "  " });
   check("an empty answer is refused", r.status === 400);
 
+  // readers you run yourself on a version
+  const mine = act.treatments.find((t) => t.text === "my own");
+  r = await call("POST", `/api/treatments/${mine.id}/readers`, { kinds: ["colleague"] });
+  check("only the critic or the cold viewer can be run on a version", r.status === 400);
+  r = await call("POST", `/api/treatments/${mine.id}/send`, { note: "x" });
+  check("a version written from scratch has no author conversation to send into", r.status === 400 && /from scratch/.test(r.body.error));
+
   // --- optional: one real Codex edit with a reference picture
   if (process.argv.includes("--codex")) {
     const src = process.argv[process.argv.indexOf("--codex") + 1];

@@ -782,7 +782,7 @@ function treatmentsPanel(ready, why) {
     data.conversations.length ? h("div", { class: "convs" }, data.conversations.map((c) => conversationView(c, ts))) : null,
     ts.length ? h("div", { class: "row", style: "margin-bottom:10px" }, h("span", { class: "muted small" }, "Version"),
       h("select", { onchange: (e) => { ui[k("show")] = e.target.value; ui[k("edit")] = null; render(); } }, ts.map((t) => h("option", { value: t.id, selected: t.id === shown?.id },
-        `v${t.version} · ${t.source === "me" ? (t.parent_id ? `your edit of v${(ts.find((x) => x.id === t.parent_id) || {}).version}` : "written by you") : (t.idea_id ? "the author, from a beginning" : "the author, from the brief")} · ${fmtTime(t.created_at)}`)))) : null,
+        `v${t.version} · ${t.source === "me" ? (t.parent_id ? `your edit of v${(ts.find((x) => x.id === t.parent_id) || {}).version}` : "written by you") : (t.parent_id ? `the author, answering readers on v${(ts.find((x) => x.id === t.parent_id) || {}).version}` : t.idea_id ? "the author, from a beginning" : "the author, from the brief")} · ${fmtTime(t.created_at)}`)))) : null,
     editing ? h("div", {},
       editing !== "new" ? h("p", { class: "muted small" }, `Editing v${shown.version}; saving makes a new version and keeps v${shown.version}.`) : null,
       field(k("text"), editing === "new" ? "" : shown?.text, { area: true, rows: 22 }),
@@ -793,13 +793,45 @@ function treatmentsPanel(ready, why) {
         required.map((r) => h("span", { class: shown.text.includes(r) ? "req-ok" : "req-no", style: "margin-right:12px" }, `${shown.text.includes(r) ? "✓" : "✗ missing"} “${r}”`))) : null,
       h("div", { class: "treatment-text" }, shown.text),
       shown.conversation_id ? h("p", { class: "muted small" }, "How it was made, with what the readers said and what the author did with it: open its conversation above.") : null,
+      versionReaders(shown),
       h("div", { class: "row", style: "margin-top:8px" }, h("button", { onclick: () => { ui[k("edit")] = shown.id; clear(k("text")); render(); } }, "Edit as a new version")))
     : h("p", { class: "muted" }, "No treatment yet."));
 }
 
+/** Run the critic and/or the cold viewer on one version, tick what goes back, add a note, send it to the author. */
+function versionReaders(t) {
+  const k = (f) => `vr:${t.id}:${f}`;
+  const rs = data.versionReaders.filter((r) => r.treatment_id === t.id);
+  const busy = data.jobs.filter((j) => j.kind === "version_reader" && j.payload.treatmentId === t.id && (j.status === "queued" || j.status === "running"));
+  const conv = data.authorOf[t.id] && data.conversations.find((c) => c.id === data.authorOf[t.id]);
+  const ticked = (ui[k("ticked")] ||= []);
+  const runR = (kinds) => act(() => api("POST", `/api/treatments/${t.id}/readers`, { kinds }), "Reading");
+  const send = () => act(() => api("POST", `/api/treatments/${t.id}/send`, { reader_ids: ticked, note: val(k("note")) })
+    .then(() => { ui[k("ticked")] = []; clear(k("note")); }), "Sent to the author; its answer will be a new version");
+  return h("div", { class: "vreaders" },
+    h("div", { class: "panel-head" }, h("h3", {}, `Readers on v${t.version}`), h("div", { class: "spacer" }),
+      h("button", { onclick: () => runR(["critic"]) }, "Run the critic"),
+      h("button", { onclick: () => runR(["viewer"]) }, "Run the cold viewer"),
+      h("button", { onclick: () => runR(["critic", "viewer"]) }, "Both")),
+    busy.map((j) => h("div", { class: "job-line" }, h("span", { class: "spin" }), `${j.payload.kind === "critic" ? "Critic" : "Cold viewer"}: ${j.live || "waiting"}`)),
+    jobLines(["version_reader"], (j) => j.status === "failed" && j.payload.treatmentId === t.id),
+    rs.map((r) => h("div", { class: `msg nodd ${r.kind}`, style: "margin-left:0" },
+      h("label", { class: "inline who" },
+        h("input", { type: "checkbox", checked: ticked.includes(r.id), onchange: (e) => { e.target.checked ? ticked.push(r.id) : ticked.splice(ticked.indexOf(r.id), 1); render(); } }),
+        `${r.kind === "critic" ? "The critic" : "The cold viewer"} · ${fmtTime(r.created_at)} · ${usd(r.usd)}${r.sent_seq != null ? " · sent to the author" : ""}`),
+      r.copy ? h("details", {}, h("summary", { class: "small" }, "What the viewer was shown (the copy of what is seen and heard)"), h("div", { class: "msg-text" }, r.copy)) : null,
+      h("div", { class: "msg-text" }, r.text))),
+    conv ? h("div", { style: "margin-top:8px" },
+      field(k("note"), "", { area: true, rows: 2, placeholder: "A note of your own (optional), sent exactly as typed" }),
+      h("div", { class: "row", style: "margin-top:6px" },
+        h("button", { class: "primary", disabled: conv.status === "running", onclick: send }, "Send to the author"),
+        h("span", { class: "muted small" }, conv.status === "running" ? "The author is working in that conversation." : `Goes into the same conversation after “It’s your film…”. Its answer becomes a new version beside v${t.version}.`)))
+      : h("p", { class: "muted small" }, "You wrote this version from scratch, so there is no author conversation to send it into; the readers can still read it."));
+}
+
 const CONV_STATUS = { running: "working", questions: "has questions for you", unfinished: "stopped after twelve replies", done: "handed over", failed: "failed" };
 const NOTE_LABEL = { more: "Nodd: go on", read: "The craft note it asked for", critic: "Sent back: what the critic said", viewer: "Sent back: what the cold viewer made of it",
-  colleague: "Sent back: what the colleague saw", which: "Nodd asked which move it is", user: "Your answer", treatment: "Nodd" };
+  colleague: "Sent back: what the colleague saw", readers: "Sent back by you: the readers you ticked, and your note", which: "Nodd asked which move it is", user: "Your answer", treatment: "Nodd" };
 function markedText(text) {
   return h("div", { class: "msg-text" }, String(text || "").split("\n").map((l) => /^\s*@@[A-Z]+/.test(l) ? h("div", { class: "move" }, l) : h("div", {}, l || "\u00a0")));
 }
