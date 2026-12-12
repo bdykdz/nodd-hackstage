@@ -7,7 +7,7 @@ _Last updated 2026-12-12 · piece 1: talents_
 ```bash
 npm install          # once; the only dependency is @anthropic-ai/sdk
 npm start            # http://127.0.0.1:4317  (PORT / HOST to change)
-node test/smoke.mjs  # 21 checks on a throwaway data folder; add --codex <png> for a real Codex edit
+node test/smoke.mjs  # 17 checks on a throwaway data folder; --codex <png> adds a real Codex edit (19)
 ```
 
 Keys live in `.env` (git-ignored): `ANTHROPIC_API_KEY` (set), `OPENROUTER_API_KEY` and `ELEVENLABS_API_KEY` (empty, not used yet).
