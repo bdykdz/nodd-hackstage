@@ -36,6 +36,11 @@ const fmt = (t) => `${r2(t).toFixed(1)} s`;
 
 // ---------- which clips make the film ----------
 /** Per shot of the film: the take you chose last, else the newest finished one. Null if a shot hasn't come back. */
+/** A director's graphic: a string, or {says, when, where, looks, how}. Its words, and the whole of it in one line. */
+export const graphicWords = (g) => (g && typeof g === "object" ? String(g.says ?? g.text ?? g.words ?? "") : String(g ?? ""));
+export const graphicLine = (g) => (g && typeof g === "object"
+  ? [`«${graphicWords(g)}»`, ...Object.entries(g).filter(([k, v]) => !["says", "text", "words"].includes(k) && v != null && v !== "").map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`)].join(" · ")
+  : String(g ?? ""));
 export function filmClips(f) {
   const shots = JSON.parse(f.shots);
   const out = [];
@@ -129,11 +134,11 @@ For repairs: look at the frames. Propose one only for words the model wrote in t
 For "after": split it into its parts; for each, say whether this edit does it and how, or why not. Be plain and short; the person who reads it corrects the edit by hand. Write your own words (item, how, why) in English; quote the hand-over's words as they are.`;
 
 /** The frames Claude sees: about one a second, 360 wide, with film times. */
-async function filmFrames(parts, lens, dir) {
+async function filmFrames(parts, lens, dir, srcs) {
   const out = [];
   let offset = 0;
   for (const [k, p] of parts.entries()) {
-    const src = sourcePath({ source: "clip", id: p.clip.id });
+    const src = sourcePath(srcs ? srcs[k] : { source: "clip", id: p.clip.id });
     const len = lens[k];
     await runFile("ffmpeg", ["-v", "error", "-y", "-i", src, "-vf", "fps=1,scale=360:-2", "-q:v", "4", path.join(dir, `p${k}-%03d.jpg`)]);
     const files = fs.readdirSync(dir).filter((n) => n.startsWith(`p${k}-`)).sort();
@@ -187,10 +192,14 @@ registerHandler("auto_edit", async (P, job) => {
 
   const parts = P.clips.map((id) => { const c = one("SELECT * FROM clips WHERE id=?", id); return { clip: c, shot: JSON.parse(f.shots).find((s) => s.name === c.shot_name) }; });
   const film = JSON.parse(f.film || "{}");
-  const graphics = Array.isArray(film.graphics) ? film.graphics.map(String) : [];
+  // A graphic is words (the director may write it as {says, when, where, looks, how}): the words are what is checked.
+  const graphics = Array.isArray(film.graphics) ? film.graphics.map(graphicWords) : [];
+  const graphicsShown = Array.isArray(film.graphics) ? film.graphics.map(graphicLine) : [];
+  // The pieces: each shot's clip, or what took its place (the line replaced in its talent's voice).
+  const srcs = parts.map((p, i) => P.pieces?.[i] || { source: "clip", id: p.clip.id });
   const brief = latestBrief(f.activation_id);
   const required = (brief ? JSON.parse(brief.required || "[]") : []).map((r) => String(r.text ?? r)).filter(Boolean);
-  const probes = await Promise.all(parts.map((p) => probe(sourcePath({ source: "clip", id: p.clip.id })))); // size, frame rate (exact), length
+  const probes = await Promise.all(srcs.map((x) => probe(sourcePath(x)))); // size, frame rate (exact), length
   const lens = probes.map((x) => x.seconds);
   const pr = probes[0];
   const size = SIZES[`${pr.width}x${pr.height}`] ? `${pr.width}x${pr.height}` : DEFAULT_SIZE;
@@ -205,12 +214,12 @@ registerHandler("auto_edit", async (P, job) => {
 
   if (!state.answer) {
     setLive(job.id, "reading the hand-over and the film");
-    const frames = seeFrames ? await filmFrames(parts, lens, dir) : [];
+    const frames = seeFrames ? await filmFrames(parts, lens, dir, srcs) : [];
     let offset = 0;
     const pieces = parts.map((p, i) => { const s = `${i + 1}. shot “${p.shot?.name || p.clip.shot_name}”, ${fmt(offset)} to ${fmt(offset + lens[i])} of the film`; offset += lens[i]; return s; });
     const text = [
       `THE FILM: ${size.replace("x", "×")}, ${fps} fps, ${fmt(offset)} long, made of:\n${pieces.join("\n")}`,
-      `THE DIRECTOR'S HAND-OVER\n\nGraphics:\n${graphics.map((g, i) => `${i + 1}. ${g}`).join("\n") || "(none)"}\n\nAfter:\n${film.after || "(nothing)"}\n\nScript:\n${(film.script || []).map((s) => `${s.who}: ${s.line}`).join("\n") || "(none)"}\n\nChanges the director made:\n${(film.changes || []).map((c) => `- ${c}`).join("\n") || "(none)"}\n\nDoubts:\n${film.doubts || "(none)"}`,
+      `THE DIRECTOR'S HAND-OVER\n\nGraphics:\n${graphicsShown.map((g, i) => `${i + 1}. ${g}`).join("\n") || "(none)"}\n\nAfter:\n${film.after || "(nothing)"}\n\nScript:\n${(film.script || []).map((s) => `${s.who}: ${s.line}`).join("\n") || "(none)"}\n\nChanges the director made:\n${(film.changes || []).map((c) => `- ${c}`).join("\n") || "(none)"}\n\nDoubts:\n${film.doubts || "(none)"}`,
       `THE PROMPTS THE VIDEO MODEL WAS GIVEN\n\n${parts.map((p, i) => `${i + 1}. ${JSON.parse(p.clip.request).prompt || ""}`).join("\n\n")}`,
       `${musicForAuthor(f.activation_id).replace("(the owner's choice for this film)", "(the owner's choice for this film; the program lays the client's fragment on a music track itself)")}`,
       `THE BRIEF'S REQUIRED WORDINGS (exact, character for character)\n\n${required.map((r) => `- ${r}`).join("\n") || "(none)"}`,
@@ -229,7 +238,7 @@ registerHandler("auto_edit", async (P, job) => {
   const { texts, cardStart } = textsFromHandover(A, graphics, required, T, summary);
 
   // the clips, then the repairs (each a new clip that takes its shot's place)
-  const items = parts.map((p, i) => ({ source: "clip", id: p.clip.id, in: 0, out: lens[i] }));
+  const items = parts.map((p, i) => ({ ...srcs[i], in: 0, out: lens[i] }));
   state.repairs = state.repairs || [];
   for (const [k, rp] of A.repairs.entries()) {
     const right = sameWords(rp.right);
@@ -249,7 +258,7 @@ registerHandler("auto_edit", async (P, job) => {
       line = `${head}: not repaired: the times or the box don't fit one shot (shot start ≤ clean frame < words fully there ≤ shot end). Cover them with the right words in a box, or accept them.`;
     } else {
       setLive(job.id, `checking the shot for the repair of «${rp.wrong}»`);
-      const src = sourcePath({ source: "clip", id: c.id });
+      const src = sourcePath(srcs[piece]);
       let chk, box;
       for (const pad of [0.02, 0.05, 0.09]) { // a box drawn on small frames is rough: loosen it until no letter touches its edge
         const px = Math.round(cp.width * pad), py_ = Math.round(cp.height * pad / 2);
@@ -263,7 +272,7 @@ registerHandler("auto_edit", async (P, job) => {
       else {
         try {
           const label = `“${c.shot_name}”${c.take > 1 ? ` take ${c.take}` : ""}`;
-          const res = await repairWords({ activationId: f.activation_id, source: { source: "clip", id: c.id, label }, from: r2(a), to: r2(b), clean: r2(cl), last: r2(la), box,
+          const res = await repairWords({ activationId: f.activation_id, source: { ...srcs[piece], label }, from: r2(a), to: r2(b), clean: r2(cl), last: r2(la), box,
             still_rows: chk.still_rows, words: right, font: "liberation-sans-bold", notices: [], auto: { job: job.id, wrong: rp.wrong, right_from: rp.right_from, check: chk.measures } }, `${job.id}:repair:${k}`, job.id);
           video = res.video;
           line = `${head}: repaired (still shot, drift ${chk.measures.max_drift_px} px, letters ${chk.measures.letters_brighter_by} levels brighter). New clip ${video}; look at the before/after sheet: ${res.check || `/videos/${video}/check`}.`;

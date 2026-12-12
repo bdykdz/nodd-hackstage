@@ -20,10 +20,12 @@ import { briefView, latestBrief, talentsOf } from "./activations.js";
 import { addMessage, apiMessages, convView, messagesOf, newConversation, startTreatment, touch } from "./craft.js";
 import { addFilmPicture, filmOf, startDirector } from "./director.js";
 import { findPicture, givenImageId, givenPictures, startPictures, steerPictures, versionsOf } from "./pictures.js";
-import { clipView } from "./clips.js";
-import { filmClips, sameWords, startAuto } from "./autoedit.js";
+import { approveClip, clipView } from "./clips.js";
+import { filmClips, graphicLine, graphicWords, sameWords, startAuto } from "./autoedit.js";
 import { sourcePath } from "./edits.js";
-import { readingCard } from "./voice.js";
+import { approveVoiceCard, readingCard } from "./voice.js";
+import { startLineFix } from "./linefix.js";
+import { musicOf } from "./music.js";
 import { assertPictureAllowed, loadTalent } from "./talents.js";
 
 db.exec(`CREATE TABLE IF NOT EXISTS producer_runs(
@@ -141,12 +143,12 @@ function directorBlocks(run) {
   const cards = all("SELECT * FROM clips WHERE film_id=? ORDER BY created_at", f.id).map(clipView);
   const req = required(run.activation_id);
   const inPrompts = (r) => shots.some((s) => sameWords(s.spec.prompt).includes(sameWords(r)));
-  const inGraphics = (r) => (film.graphics || []).some((g) => sameWords(g).includes(sameWords(r)));
+  const inGraphics = (r) => (film.graphics || []).some((g) => sameWords(graphicWords(g)).includes(sameWords(r)));
   return [
     { type: "text", text: `STEP DONE: the director handed over ${shots.length} request(s) to ${f.model}.` },
     ...shots.map((s) => { const c = cards.filter((x) => x.shot_name === s.name).at(-1);
       return { type: "text", text: `REQUEST “${s.name}”: ${s.spec.duration} s, ${s.spec.resolution}, ${s.spec.aspect_ratio}, sound ${s.spec.sound ? "on" : "off"}; pictures in order: ${s.spec.pictures.map((p, i) => `${i + 1}. ${p.name}`).join(", ") || "none"}.${s.problems.length ? `\nIT CAN'T BE CARDED: ${s.problems.join("; ")}` : ""}${s.card_error ? `\nNO CARD: ${s.card_error}` : ""}${c ? `\nIts card: estimate $${c.estimate_usd?.toFixed?.(2)}, at most $${c.max_usd?.toFixed?.(2)}.` : ""}\n\nTHE PROMPT:\n${s.spec.prompt}` }; }),
-    { type: "text", text: `SCRIPT:\n${(film.script || []).map((x) => `- ${x.who}: ${x.line}`).join("\n") || "(none)"}\n\nGRAPHICS:\n${(film.graphics || []).map((g) => `- ${g}`).join("\n") || "(none)"}\n\nDOUBTS:\n${typeof film.doubts === "string" ? film.doubts : JSON.stringify(film.doubts ?? null)}` },
+    { type: "text", text: `SCRIPT:\n${(film.script || []).map((x) => `- ${x.who}: ${x.line}`).join("\n") || "(none)"}\n\nGRAPHICS:\n${(film.graphics || []).map((g) => `- ${graphicLine(g)}`).join("\n") || "(none)"}\n\nDOUBTS:\n${typeof film.doubts === "string" ? film.doubts : JSON.stringify(film.doubts ?? null)}` },
     { type: "text", text: `WHAT THE DRY RUN TOLD THE DIRECTOR (once):\n${JSON.parse(f.issues || "[]").map((x) => `- ${x}`).join("\n") || "(nothing)"}` },
     { type: "text", text: `REQUIRED, exactly as the client wrote them, and where each is:\n${req.map((r) => `- «${r}»: ${[inPrompts(r) ? "in a prompt" : null, inGraphics(r) ? "in the graphics (laid on in editing)" : null].filter(Boolean).join(", ") || "NOWHERE"}`).join("\n") || "(none)"}` },
     { type: "text", text: "NEXT STEP: the price card. The owner sees everything on one page and decides; nothing is bought by you." },
@@ -348,7 +350,32 @@ async function produce(run, job) {
       }
       case "price": {
         const f = live("films", S.film_id);
-        if (filmClips(f)) { log(run, "price card", "the film came back", null, { clips: filmClips(f).map((p) => ({ clip: p.clip.id, mode: p.clip.mode })) }); save(run, { phase: "edit" }); break; }
+        if (filmClips(f)) { log(run, "price card", "the film came back", null, { clips: filmClips(f).map((p) => ({ clip: p.clip.id, mode: p.clip.mode })) }); save(run, { phase: run.options.auto ? "listen" : "edit" }); break; }
+        if (run.options.auto) { // bought by the owner's click on “Generate” for this script; the cap still holds
+          const shots = JSON.parse(f.shots);
+          const cards = shots.map((sh) => one("SELECT * FROM clips WHERE film_id=? AND shot_name=? AND mode='real' AND status NOT IN ('withdrawn','failed') ORDER BY created_at DESC LIMIT 1", f.id, sh.name));
+          if (cards.some((c) => !c)) throw new Error("The director's film has a shot without a card.");
+          // A shot that shows the talent carries their sheet, or the video model invents another person.
+          const sheets = givenPictures(a.id).filter((g) => g.talent);
+          const bare = cards.filter((c) => { const req = JSON.parse(c.request); const ids = (req.pictures || []).map((x) => x.image_id);
+            return sheets.some((g) => new RegExp(`\\b${g.talent.name.split(" ")[0]}\\b`, "i").test(req.prompt || "") && !ids.includes(g.image_id)); });
+          if (bare.length) {
+            const words = `Not bought: ${bare.map((c) => `“${c.shot_name}”`).join(", ")} shows ${sheets.map((g) => g.talent.name).join(" and ")} but doesn't carry ${sheets.map((g) => `the sheet “${g.name}”`).join(" / ")} as a reference picture; without it the video model makes another person. Give every shot that shows the talent their sheet.`;
+            if (againCount(run, "director") >= MAX_AGAIN) throw new Error(words);
+            S.again = { ...S.again, director: againCount(run, "director") + 1 };
+            addMessage(S.director_conv, "user", words, { note: "producer" });
+            touch(S.director_conv, "running");
+            enqueue("director", null, { conversationId: S.director_conv }, a.id);
+            log(run, "director", "again", words, { told: words });
+            save(run, { phase: "director" });
+            break;
+          }
+          for (const c of cards) if (c.status === "card") await approveClip(c.id, c.approval_code);
+          S.bought = cards.map((c) => ({ clip: c.id, shot: c.shot_name, max_usd: c.max_usd })); save(run);
+          log(run, "video", "bought", `By your click on “Generate” for this script: ${cards.map((c) => `“${c.shot_name}” at most $${Number(c.max_usd).toFixed(2)}`).join(", ")}. It goes on by itself when the film comes back.`, { bought: S.bought });
+          save(run, { status: "stopped", stop: "video" });
+          return { stopped: "video" };
+        }
         log(run, "price card", "stopped", "Everything on one page. Nothing is approved or sent by the producer: approve the card yourself (or make a test card). When the film comes back, it goes on by itself.");
         save(run, { status: "stopped", stop: "price" });
         return { stopped: "price" };
@@ -393,7 +420,7 @@ async function produce(run, job) {
         const mode = parts.every((p) => p.clip.mode === "test") ? "test" : "real";
         for (const L of matched) {
           const t = talents.find((x) => x.name && (norm(x.name, true).split(" ")[0] === norm(L.who, true).split(" ")[0]));
-          if (!t) continue;
+          if (!t || (run.options.auto && L.verdict === "not heard")) continue;
           try { const r = await readingCard(a.id, t, { mode, text: L.line, model_id: "eleven_v4", readings: 3 }); cards.push({ line: L.line, card: r.card.id, mode, max_credits: r.card.credits_max, usd: r.card.display.usd }); }
           catch (e) { cards.push({ line: L.line, error: e.message }); }
         }
@@ -401,10 +428,107 @@ async function produce(run, job) {
         const editLines = v ? JSON.parse(v.summary || "[]") : [];
         S.listen = { heard, lines: matched, cards, mode, words_on_screen: editLines.filter((l) => /repair|Dropped|Added|Not laid on|wrote wrong|misspel/i.test(l)), edit_summary: editLines };
         save(run);
+        if (run.options.auto) {
+          for (const c of cards.filter((x) => x.card)) {
+            const row = one("SELECT * FROM voice_cards WHERE id=?", c.card);
+            if (row.status === "card") await approveVoiceCard(row.id, row.approval_code, `by the click on “Generate” (producer run ${run.id})`);
+          }
+          log(run, "listening", "heard", `Heard on this machine (${heard[0]?.model || "?"}): ${matched.map((L) => `${L.who}: «${L.line}» — ${L.verdict}${L.heard && L.verdict !== "as written" ? ` (heard «${L.heard}»)` : ""}`).join("; ") || "no lines in the script"}. ${cards.filter((c) => c.card).length} line(s) of the talent's read in their own voice (eleven_v4, 3 readings each), by your click on “Generate”.`, { cards });
+          save(run, { phase: "voice" });
+          break;
+        }
         log(run, "listening", "prepared", `Heard on this machine (${heard[0]?.model || "?"}): ${matched.map((L) => `${L.who}: «${L.line}» — ${L.verdict}${L.heard && L.verdict !== "as written" ? ` (heard «${L.heard}»)` : ""}`).join("; ") || "no lines in the script"}. ${cards.filter((c) => c.card).length} reading card(s) prepared (${mode === "test" ? "test: the local voice, nothing bought" : "not approved: nothing is bought until you click"}).`, { cards });
         log(run, "listening", "stopped", "Listen before anything is final. The voice cards are ready and not approved; nothing paid has been sent.");
         save(run, { phase: "listening", status: "stopped", stop: "listening" });
         return { stopped: "listening" };
+      }
+      case "voice": { // the readings come back; for each line, the reading that says it best (heard on this machine)
+        const cards = (S.listen.cards || []).filter((c) => c.card);
+        for (;;) {
+          const rows = cards.map((c) => one("SELECT status FROM voice_cards WHERE id=?", c.card));
+          if (rows.every((r) => !["card", "approved", "sending"].includes(r.status))) break;
+          if (paused(run)) return { paused: true };
+          setLive(job.id, "the readings are being made (ElevenLabs)");
+          await sleep(3000);
+        }
+        S.picks = S.picks || {};
+        for (const c of cards) {
+          if (S.picks[c.line]) continue;
+          const row = one("SELECT * FROM voice_cards WHERE id=?", c.card);
+          const takes = JSON.parse(row.results || "[]").filter((r) => r.what === "reading" && r.status === "done" && r.video);
+          if (!takes.length) { log(run, "voice", "no reading", `«${c.line}»: ${row.error || row.status}. The model's own voice stays on this line.`); S.picks[c.line] = { none: true }; continue; }
+          const scored = [];
+          for (const t of takes) {
+            setLive(job.id, `listening to the readings of «${c.line}»`);
+            const r = await listen(sourcePath({ source: "video", id: t.video }), "ro");
+            const ws = r.segments.flatMap((sg) => sg.words);
+            const heardText = ws.map((w) => w.word).join(" ");
+            scored.push({ video: t.video, n: t.n, heard: heardText, likeness: like(norm(c.line, true), norm(heardText, true)), from: ws.length ? Math.max(0, ws[0].start - 0.04) : 0, to: ws.length ? Math.min(r.seconds, ws.at(-1).end + 0.08) : r.seconds, seconds: r.seconds });
+          }
+          scored.sort((x, y) => y.likeness - x.likeness || (x.to - x.from) - (y.to - y.from));
+          S.picks[c.line] = { ...scored[0], all: scored };
+          log(run, "voice", "chosen", `«${c.line}»: reading ${scored[0].n} (heard «${scored[0].heard}», ${Math.round(scored[0].likeness * 100)}% alike, ${(scored[0].to - scored[0].from).toFixed(2)} s of speech)${scored.length > 1 ? `; the others: ${scored.slice(1).map((x) => `${x.n} «${x.heard}» ${Math.round(x.likeness * 100)}%`).join(", ")}` : ""}.`);
+          save(run);
+        }
+        save(run, { phase: "fix" });
+        break;
+      }
+      case "fix": { // each line laid on its mouth: the model's line cut out, the reading laid in where it was heard
+        const f = live("films", S.film_id);
+        const parts = filmClips(f);
+        const scene = musicOf(a.id).kind === "scene";
+        S.fixes = S.fixes || {};
+        for (const p of parts) {
+          const lines = (S.listen.lines || []).filter((L) => L.clip === p.clip.id && S.picks?.[L.line]?.video);
+          if (!lines.length || S.fixes[p.clip.id]?.video) continue;
+          if (!S.fixes[p.clip.id]?.job) {
+            const h = S.listen.heard.find((x) => x.clip === p.clip.id);
+            const words = h.segments.flatMap((sg) => sg.words);
+            const body = { clip: { source: "clip", id: p.clip.id }, mode: scene ? "speech" : "fill", lines: lines.map((L) => {
+              const pk = S.picks[L.line], len = pk.to - pk.from;
+              const next = words.find((w) => w.start >= L.to - 0.01 && !(w.start === L.from));
+              const limit = Math.min(h.seconds - 0.02, next ? next.start - 0.04 : h.seconds - 0.02);
+              const from = Math.max(0, L.from - 0.12), at = Math.max(from, L.from - 0.02);
+              let speed = 0, to = Math.max(L.to + 0.15, at + len + 0.05);
+              if (at + len + 0.02 > limit) speed = Math.min(10, Math.ceil((len / Math.max(0.1, limit - at - 0.02) - 1) * 100));
+              to = Math.max(L.to + 0.05, Math.min(h.seconds - 0.01, Math.max(Math.min(to, limit), at + len / (1 + speed / 100) + 0.03)));
+              return { from: Math.round(from * 100) / 100, to: Math.round(to * 100) / 100, recording: { source: "video", id: pk.video, at: Math.round(at * 100) / 100, from: Math.round(pk.from * 100) / 100, to: Math.round(pk.to * 100) / 100, speed_up_percent: speed } };
+            }) };
+            const j = startLineFix(a, body);
+            S.fixes[p.clip.id] = { job: j.id, body }; save(run);
+            log(run, "voice", "laid on", `“${p.shot.name}”: ${body.lines.map((x, i) => `«${lines[i].line}» in ${x.from.toFixed(2)}–${x.to.toFixed(2)} s, the reading at ${x.recording.at.toFixed(2)} s${x.recording.speed_up_percent ? ` (+${x.recording.speed_up_percent}%)` : ""}`).join("; ")}; ${scene ? "over the music: only the speech frequencies of the model's line lowered" : "the model's line cut out and filled with the quiet next to it"}.`, body);
+          }
+          for (;;) {
+            const j = one("SELECT * FROM jobs WHERE id=?", S.fixes[p.clip.id].job);
+            if (j.status === "done") { S.fixes[p.clip.id].video = JSON.parse(j.result).video; save(run); break; }
+            if (j.status === "failed") throw new Error(`Laying the reading on “${p.shot.name}” failed: ${j.error}`);
+            if (paused(run)) return { paused: true };
+            setLive(job.id, `laying the reading on “${p.shot.name}”`);
+            await sleep(3000);
+          }
+        }
+        save(run, { phase: "final edit" });
+        break;
+      }
+      case "final edit": { // the edit made by itself, on the pieces with the talent's own voice, then the labelled export
+        const f = live("films", S.film_id);
+        const parts = filmClips(f);
+        if (!S.final_job) {
+          const pieces = parts.map((p) => (S.fixes?.[p.clip.id]?.video ? { source: "video", id: S.fixes[p.clip.id].video } : { source: "clip", id: p.clip.id }));
+          const talentIds = [...new Set(parts.flatMap((p) => JSON.parse(p.clip.talent_ids || "[]")))];
+          const j = enqueue("auto_edit", talentIds[0] || null, { filmId: f.id, clips: parts.map((p) => p.clip.id), pieces, trigger: "producer", talentIds }, f.activation_id);
+          S.final_job = j.id; save(run);
+          log(run, "edit", "run", "The edit made by itself on the film with the talent's own voice: the graphics' exact words, the required words, “Generat cu AI”, then the export.", { job: j.id, pieces });
+        }
+        let j;
+        for (;;) { j = one("SELECT * FROM jobs WHERE id=?", S.final_job); if (!["queued", "running"].includes(j.status)) break; if (paused(run)) return { paused: true }; setLive(job.id, "the edit is being made"); await sleep(3000); }
+        if (j.status !== "done") throw new Error(`The edit failed: ${j.error}`);
+        const res = JSON.parse(j.result || "{}");
+        S.edit = { version: res.version, export: res.export, problems: res.problems || null }; save(run);
+        if (res.export) for (;;) { const x = one("SELECT * FROM exports WHERE id=?", res.export); if (!["queued", "running"].includes(x.status)) { if (x.status !== "done") throw new Error(`The export failed: ${x.error || x.status}`); break; } if (paused(run)) return { paused: true }; setLive(job.id, "the export is rendering"); await sleep(3000); }
+        log(run, "done", "the film", res.problems ? `Not exported: ${res.problems.join(" ")}` : "Exported, with “Generat cu AI”.", S.edit);
+        save(run, { phase: "done", status: "done", stop: null });
+        return { done: true };
       }
       default:
         return { phase: run.phase };
@@ -414,7 +538,7 @@ async function produce(run, job) {
 
 // ---------- the price card's watcher: when the film comes back, it goes on by itself ----------
 setInterval(() => {
-  for (const r of all("SELECT * FROM producer_runs WHERE status='stopped' AND stop='price'")) {
+  for (const r of all("SELECT * FROM producer_runs WHERE status='stopped' AND stop IN ('price','video')")) {
     const run = runOf(r.id);
     const f = run.state.film_id ? one("SELECT * FROM films WHERE id=?", run.state.film_id) : null;
     if (f && filmClips(f)) resume(run, "the film came back");

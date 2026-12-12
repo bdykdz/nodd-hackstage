@@ -83,8 +83,8 @@ async function refresh() {
     else if (view.route === "activations") data = { activations: await api("GET", "/api/activations") };
     else if (view.route === "newActivation") data = { brands: await api("GET", "/api/brands"), talents: await api("GET", "/api/talents") };
     else if (view.route === "activation") {
-      const [a, f, e, v, p, pr] = await Promise.all([api("GET", `/api/activations/${view.id}`), api("GET", `/api/activations/${view.id}/film`), api("GET", `/api/activations/${view.id}/edits`), api("GET", `/api/activations/${view.id}/voice`), api("GET", `/api/activations/${view.id}/pictures`), api("GET", `/api/activations/${view.id}/producer`)]);
-      data = { ...a, filmData: f, editData: e, voiceData: v, prepData: p, prodData: pr };
+      const [a, f, e, v, p, pr, sc] = await Promise.all([api("GET", `/api/activations/${view.id}`), api("GET", `/api/activations/${view.id}/film`), api("GET", `/api/activations/${view.id}/edits`), api("GET", `/api/activations/${view.id}/voice`), api("GET", `/api/activations/${view.id}/pictures`), api("GET", `/api/activations/${view.id}/producer`), api("GET", `/api/activations/${view.id}/scripts`)]);
+      data = { ...a, filmData: f, editData: e, voiceData: v, prepData: p, prodData: pr, scriptsData: sc };
       if (!voiceAccount) loadVoiceAccount();
     }
     else { const [t, v] = await Promise.all([api("GET", `/api/talents/${view.id}`), api("GET", `/api/talents/${view.id}/voice`)]); data = { ...t, voiceData: v }; if (view.tab === "rules" && !voiceAccount) loadVoiceAccount(); }
@@ -109,7 +109,8 @@ function schedulePoll() {
     || [...(data?.real || []), ...(data?.test || []), ...(data?.filmData?.films || []).flatMap((f) => f.cards)].some((c) => ["approved", "submitting", "running"].includes(c.status))
     || data?.filmData?.jobs?.some((j) => j.status === "queued" || j.status === "running")
     || data?.prepData?.jobs?.some((j) => j.status === "queued" || j.status === "running")
-    || data?.prodData?.runs?.some((r) => r.status === "running" || r.stop === "price")
+    || data?.prodData?.runs?.some((r) => r.status === "running" || r.stop === "price" || r.stop === "video")
+    || data?.scriptsData?.run?.status === "running"
     || data?.editData?.jobs?.some((j) => j.status === "queued" || j.status === "running")
     || [...(data?.voiceData?.cards || [])].some((c) => ["approved", "sending"].includes(c.status));
   if (busy) pollTimer = setTimeout(refresh, 2000);
@@ -685,15 +686,17 @@ function renderActivation() {
       h("div", { class: "row" }, data.talents.map((t) => h("a", { href: `#/t/${t.id}/who`, class: "face" }, face(t.avatar_image_id, t.name)))),
       h("div", { class: "title" }, h("h1", {}, A.brand?.name, " × ", data.talents.map((t) => t.name).join(" & ")),
         h("div", { class: "muted" }, [A.brand?.category, data.talents.length > 1 ? "crossover" : null].filter(Boolean).join(" · "), ` · Claude on this activation ≈ ${usd(data.costs.usd)}`))),
+    autoPanel(ready, why),
     briefPanel(cur),
     musicPanel(),
     checkPanel(cur),
     h("div", { class: "cols", style: "margin-top:16px" }, wishesPanel(), filesPanel()),
-    ideasPanel(ready, why),
-    producerPanel(),
-    treatmentsPanel(ready, why),
-    filmPanel(ready, why),
-    editPanel());
+    h("details", { style: "margin-top:16px" }, h("summary", {}, h("strong", {}, "By hand (every step)")),
+      ideasPanel(ready, why),
+      producerPanel(),
+      treatmentsPanel(ready, why),
+      filmPanel(ready, why),
+      editPanel()));
 }
 function briefPanel(cur) {
   const k = (f) => `brief:${data.activation.id}:${f}`;
@@ -860,6 +863,30 @@ function ideasPanel(ready, why) {
             onclick: () => act(() => api("POST", `/api/activations/${data.activation.id}/producer`, { idea_id: i.id, storyboard: !ui.prodNoStoryboard }), "The producer is on it") }, "Produce this"))))
           : h("button", { class: "ghost", onclick: () => { ui[k(`open:${r.id}`)] = true; render(); } }, "Show these"));
     }));
+}
+// ---------- the pipeline: three scripts, you pick one, the film is made by itself ----------
+function autoPanel(ready, why) {
+  const R = data.scriptsData?.run;
+  const P = (data.prodData?.runs || []).find((r) => r.options?.auto);
+  const working = R?.status === "running";
+  const make = () => act(() => api("POST", `/api/activations/${data.activation.id}/scripts`), "Writing three scripts");
+  const step = P ? P.steps.at(-1) : null;
+  return h("section", { class: "panel", style: "margin-top:16px" },
+    h("div", { class: "panel-head" }, h("h2", {}, "Film"), h("span", { class: "muted small" }, "Three scripts from the brief; you pick one and press Generate. That click buys the film (video, then the talent's lines in their own voice), within the cap. Everything else runs by itself, to the labelled export.")),
+    h("div", { class: "row" }, h("button", { class: "accent", disabled: !ready || working, title: why, onclick: make }, R ? "Three new scripts" : "Write three scripts"),
+      working ? h("span", { class: "job-line", style: "margin:0" }, h("span", { class: "spin" }), R.job?.live || "working") : null,
+      R?.status === "failed" ? h("span", { class: "gate small" }, R.error) : null),
+    R?.picks?.length ? h("div", { class: "idea-grid", style: "margin-top:10px" }, R.picks.map((p, i) => h("div", { class: "idea" },
+      h("strong", {}, `Script ${i + 1}`), h("div", { class: "muted small" }, p.differs),
+      p.treatment ? h("div", { class: "text verbatim", style: "max-height:420px;overflow:auto" }, p.treatment.text) : h("div", { class: "muted small" }, p.status === "running" ? "being written…" : p.status === "questions" ? "the author has a question (By hand → Treatments)" : p.status || ""),
+      p.treatment ? h("button", { class: "primary", style: "align-self:flex-start;margin-top:auto", disabled: !!P && !["done", "failed"].includes(P.status),
+        onclick: () => confirm("Generate this film? This click buys the video and the readings in the talent's voice (within the cap).") && act(() => api("POST", `/api/scripts/${R.id}/generate`, { conversation: p.conversation }), "Generating") }, "Generate") : null))) : null,
+    P ? h("div", { style: "margin-top:12px" },
+      h("div", { class: "row" }, h("strong", {}, P.status === "done" ? "Done" : P.status === "failed" ? "Failed" : P.stop === "answer" ? "Needs your answer (By hand → Producer)" : P.stop === "video" ? "The video is being made" : "Working"),
+        P.status === "running" && P.job ? h("span", { class: "job-line", style: "margin:0" }, h("span", { class: "spin" }), P.job.live || P.phase) : null,
+        P.status === "failed" ? h("button", { onclick: () => act(() => api("POST", `/api/producer/${P.id}/go-on`), "Going on") }, "Try to go on") : null),
+      step ? h("div", { class: "small muted" }, `${step.step} · ${step.action}${step.why ? `: ${step.why}` : ""}`) : null,
+      P.export?.status === "done" ? h("video", { src: `/exports/${P.export.id}`, controls: true, style: "max-width:360px;display:block;margin-top:8px" }) : null) : null);
 }
 // ---------- the producer (docs/craft/producer.md) ----------
 const PROD_STATUS = { running: "working", stopped: "stopped for you", paused: "you stepped in: waiting", done: "done", failed: "failed" };

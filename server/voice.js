@@ -394,10 +394,12 @@ async function recheck(c) {
   }
   if (codeOf(c.kind, c.mode, R.steps, c.credits_max) !== c.approval_code) throw new Error("the requests aren't the ones on the card");
 }
-on("POST", "/api/voice-cards/:id/approve", async ({ params, body }) => {
-  let c = live(params.id);
+on("POST", "/api/voice-cards/:id/approve", async ({ params, body }) => approveVoiceCard(params.id, body.code ?? "", null));
+/** Approve one voice card with its code. `by`: whose click it is, when it isn't a click on this card itself. */
+export async function approveVoiceCard(id, code, by) {
+  let c = live(id);
   if (c.status !== "card") throw httpError(409, "This card was already approved. To send again, make a new card.");
-  if ((body.code ?? "") !== c.approval_code) throw httpError(409, "That isn't the card you were shown (the code doesn't fit). Look at it again.");
+  if (code !== c.approval_code) throw httpError(409, "That isn't the card you were shown (the code doesn't fit). Look at it again.");
   try { await recheck(c); } catch (e) { throw httpError(409, `${e.message}. Make a new card. Nothing was sent.`); }
   if (c.mode === "real" && !key() && !FAKE_ALL) throw httpError(400, "ELEVENLABS_API_KEY isn't set in .env. Nothing was sent.");
   db.exec("BEGIN IMMEDIATE");
@@ -408,9 +410,9 @@ on("POST", "/api/voice-cards/:id/approve", async ({ params, body }) => {
     run("UPDATE voice_cards SET status='approved', approved_at=?, used_note=? WHERE id=? AND status='card'", now(), c.mode === "real" ? "held at the card's maximum until measured" : null, c.id);
     db.exec("COMMIT");
   } catch (e) { db.exec("ROLLBACK"); throw e; }
-  log(c, c.mode === "real" ? `approved by click (code ${c.approval_code.slice(0, 12)}), at most ${c.credits_max} characters held` : "test approved (nothing leaves the machine)");
+  log(c, c.mode === "real" ? `approved ${by || "by click"} (code ${c.approval_code.slice(0, 12)}), at most ${c.credits_max} characters held` : "test approved (nothing leaves the machine)");
   return { job: jobView(enqueue("voice_send", c.talent_id, { cardId: c.id }, c.activation_id)) };
-});
+}
 on("POST", "/api/voice-cards/:id/settle", ({ params, body }) => { // an unclear card: you set what it used, from the account
   const c = live(params.id);
   if (c.mode !== "real" || !["unknown", "partial"].includes(c.status)) throw httpError(409, "Only an unclear real card is settled by hand.");

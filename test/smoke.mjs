@@ -681,6 +681,13 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
   const ml = PR.matchLines([{ who: "Tudor", line: "Mai e o horă." }, { who: "Tudor", line: "Mereu mai e o horă." }, { who: "Ana", line: "Ceva ce nu se aude deloc acum." }], heardW);
   check("listening: a line heard wrong, a line as written (diacritics forgiven), a line not heard, each with where", ml[0].verdict === "came out wrong" && ml[0].heard === "Mai o hora." && ml[0].from === 0.86 && ml[1].verdict === "as written" && ml[1].from === 2.64 && ml[1].to === 3.64 && ml[2].verdict === "not heard" && ml[2].heard === null, JSON.stringify(ml));
   check("the producer's system prompt is its doc's, exactly", fs.readFileSync(path.join(ROOT, "docs/craft/producer.md"), "utf8").split("## System prompt, exactly\n\n")[1].split("\n\n## The program's part")[0] === P.PRODUCER_SYSTEM);
+  check("a director's graphic written as {says, when, where} gives its words, not [object Object]", (await import(path.join(ROOT, "server/autoedit.js"))).graphicWords({ says: "Liniște. Când vrei tu.", when: "14–16 s" }) === "Liniște. Când vrei tu." && AE.graphicWords("Doar text") === "Doar text" && /«Liniște\. Când vrei tu\.» · when: 14–16 s/.test(AE.graphicLine({ says: "Liniște. Când vrei tu.", when: "14–16 s" })));
+  const SC = await import(path.join(ROOT, "server/scripts.js"));
+  check("three scripts: the pick asks for three clearly different on at least two of angle, hook, format, emotion, persona", /three/.test(SC.PICK_SYSTEM) && /at least two of angle, hook, format, emotion and persona/.test(SC.PICK_SYSTEM));
+  r = await call("GET", `/api/activations/${actId}/scripts`);
+  check("the three scripts' page answers", r.status === 200 && "run" in r.body);
+  r = await call("POST", `/api/scripts/nope/generate`, { conversation: "x" });
+  check("Generate only for a script of a run", r.status === 404);
   r = await call("GET", `/api/activations/${actId}/producer`);
   check("the producer's page answers", r.status === 200 && Array.isArray(r.body.runs));
 

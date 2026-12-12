@@ -290,3 +290,9 @@ They never reach the page or Codex. All data is in `data/` (SQLite `nodd.db` and
 - Three Codex character sheets; you picked v3 as his avatar.
 - DNA: at your request (2026-12-12) I confirmed 20 lines (look 8: face, build, neutral sheet clothes, usual wardrobe, headphones and cable, close-ups, wedding halls at dawn, the Logan; move 4; sound 4; think 4); 13 stay proposed (they still reach the models, marked as proposed).
 - Rules, at your request: consent level 2 (each clip approved by the talent's approver), approver Vlad Badii. He is usable.
+
+## The pipeline (2026-12-12, at the user's request, as in the mid-hackathon review)
+- Activation page, top panel “Film”: **Write three scripts** → beginnings (3 calls, or the brief's existing ones) → Claude picks three, clearly different on 2+ of angle, hook, format, emotion, persona (server/scripts.js, PICK_SYSTEM) → the treatment author writes each, side by side.
+- **Generate** on one script: that click buys the film (the user's decision: one click; cap $15 and the voice allowance still hold). A producer run with `options.auto` starts at pictures: preparer → director → the film's real cards approved by that click (not if a shot that names the talent lacks their sheet: the director is told and runs again) → film back → listening (faster-whisper) → the talent's heard lines read in their own voice (eleven_v4, 3 readings, approved by the same click) → the reading that says the line best (heard again) → laid on the mouth (line fix: speech band lowered over music in the scene, else filled) → the edit made by itself on those pieces (graphics' words, required words, “Generat cu AI”) → export. Every other panel is under “By hand”.
+- Fixed: the director's graphics written as {says, when, …} were shown as “[object Object]” and not laid on (graphicWords / graphicLine).
+- The first real film (clip_40a9e135677f) carried no reference picture at all, so Seedance made another man; Tudor's sheet is img_8e4739e701a9.

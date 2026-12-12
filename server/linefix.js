@@ -46,6 +46,10 @@ function lineOf(L, a, src, n) {
 on("POST", "/api/activations/:id/line-fixes", ({ params, body }) => {
   const a = one("SELECT * FROM activations WHERE id=?", params.id);
   if (!a) throw httpError(404, "No such activation.");
+  return { job: jobView(startLineFix(a, body)) };
+});
+/** Checks a line fix and queues it; returns the job. */
+export function startLineFix(a, body) {
   const src = sourceRow(body.clip || {}, a.id);
   if (src.kind === "audio") throw httpError(400, "Choose a clip with a picture.");
   if (!src.probe?.sound) throw httpError(400, "That clip has no sound.");
@@ -60,8 +64,8 @@ on("POST", "/api/activations/:id/line-fixes", ({ params, body }) => {
     from: lines[0].from, to: lines.at(-1).to, rec: lines.length === 1 ? lines[0].rec : null,
     fill_at: mode === "fill" && body.fill_at !== "" && body.fill_at != null ? r2(num(body, "fill_at")) : null,
     duck_db: mode === "speech" ? Math.max(-60, Math.min(-3, num(body, "duck_db", -24))) : null };
-  return { job: jobView(enqueue("line_fix", null, P, a.id)) };
-});
+  return enqueue("line_fix", null, P, a.id);
+}
 
 registerHandler("line_fix", async (P, job) => {
   const done = one("SELECT id FROM videos WHERE json_extract(params,'$.job')=?", job.id);
