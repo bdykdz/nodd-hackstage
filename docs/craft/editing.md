@@ -4,7 +4,7 @@
 The video model makes the film whole: picture, voices, music, sound. Editing doesn't remake it. It does four things:
 1. lays the exact words on (the required line, a price, a name), which the model can't be trusted with;
 2. repairs words the model wrote wrong inside a still shot;
-3. puts the repaired sound back under the untouched picture;
+3. puts the repaired sound back under the untouched picture (each spoken line in the talent's own voice, laid on the mouth);
 4. adds the "Generat cu AI" label, and later "Aprobat de [name]".
 Every result is a new file. The model's clip is never changed.
 
@@ -77,6 +77,15 @@ def relabel(frames, clean_i, last_i, box, letters_mask, still_rows):
 ```
 For letters_mask: draw the right words at 4x size, white on black, in a font close to the model's, fitted to the old words' width; shrink with Lanczos; divide by 255. Read and write frames through FFmpeg pipes (-f rawvideo -pix_fmt rgb24), encode at CRF 12, copy the sound. It works for light letters on a darker ground and keeps all frames in memory, so short clips only. Look at the result frame by frame around the words.
 If the film has no still shot with a clean frame, the words can't be repaired this way: cover them with the right ones in a box, or accept them and tell me.
+
+## Laying a reading on a mouth
+What the voice test taught us (2026-12-12). The video model speaks every line in a voice of its own, even when it is given a voice file, and the Voice Changer keeps the model's accent and broken Romanian. So each line is repaired with the talent's own readings (ElevenLabs v4 in their voice), line by line:
+1. A reading card for each line on its own, several takes each (three worked). v4 has no speed setting; a pace can only be asked in words, in brackets before the line.
+2. Measure each line's mouth from frames, not from the sound: every frame around where the mouth opens and where it closes ("Frames of the mouth" in Replace a spoken line). The model's sound and the mouth didn't agree: the sound said a line ran 0.1 s past the mouth, and the frames showed 0.3 s.
+3. Pick for each line the take closest to its window. Place it where the mouth opens; its end has to match where the mouth closes. That matters most in a close-up, where the mouth is the picture.
+4. If it is a little long, speed it up by at most 10% without changing the pitch (ffmpeg rubberband, formants kept). More than that sounds robotic.
+5. Over the same room sound, at the same speech level, the picture copied untouched, a new version; the film stays.
+6. If a line still doesn't fit its mouth, say so rather than squeeze it. The fix is upstream: the director gives each line clearly more time than a natural reading takes.
 
 ## The AI label
 "Generat cu AI", small and readable, over the whole film from the very first frame, with no fade-in. It is part of every export, so no route can skip it. When the talent's approver approves, "Aprobat de [name]" goes beside it.

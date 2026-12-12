@@ -7,7 +7,7 @@ THE PICTURES: each image by number, who or what it is, and what it is NOT for ("
 
 WHAT HAPPENS: few events, told as a story in short paragraphs, in order. Each has a cause and a consequence you can see ("every mouth on the rock is shut"; "the blast flattens their hair; they stand and take it"). Say what a person wants and what hurts ("hurt to the heart: that was his moment"), not a list of small gestures. The lines in quotes in Romanian, who says each, how it sounds, and what everybody else does meanwhile. Several short lines with silence around them carry a film better than one line at the end. Don't explain to the model what the film means; let the events show it.
 
-TIME: one or two sentences, roughly how many seconds each event takes, and "Nothing overlaps: each line has silence around it."
+TIME: one or two sentences, roughly how many seconds each event takes, how long each line lasts, and "Nothing overlaps: each line has silence around it."
 
 SOUND: what music there is, when it stops ("cut off before the [moment] and never comes back"), what is left after it, which sound is the loudest in the film, and how each voice sounds. "All speech is native Romanian and can be understood at once."
 

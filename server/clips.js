@@ -290,6 +290,25 @@ export async function dryBuild(modelId, spec) {
   return { problems: probs, price };
 }
 
+// docs/craft/avatars.md, "For a film made by Seedance": Seedance refused realistic faces drawn by Codex (a close-up crop and a
+// whole sheet) and accepted a Seedream face made from text alone, sent exactly as returned. So a picture of a face for Seedance
+// (a face, sheet or crop, or the film's avatar) must be a Seedream picture bought here from text only, an unmodified JPEG.
+// Pictures with no face (places, objects, the product, backs) can still come from Codex.
+const FACE_KINDS = ["face", "sheet", "crop"];
+export function faceProblems(modelId, pictures, avatarIds = []) {
+  if (!/seedance/i.test(String(modelId || ""))) return [];
+  const out = [];
+  for (const p of pictures || []) {
+    const img = one("SELECT id, kind, tool, source, mime FROM images WHERE id=?", p.image_id);
+    if (!img) continue;
+    const face = FACE_KINDS.includes(img.kind) || avatarIds.includes(img.id);
+    if (!face) continue;
+    if (img.tool === "seedream" && img.source === "openrouter" && img.mime === "image/jpeg") continue;
+    out.push(`picture “${p.name || img.id}” (${img.id}) shows a face and was made by ${img.tool || img.source}; Seedance refuses faces drawn by Codex. A face filmed with Seedance comes from a Seedream picture made from text only (a picture card), sent as returned`);
+  }
+  return out;
+}
+
 /** Makes one card. Nothing is sent; the card's code covers the address, model, exact body, maximum and take. */
 export async function makeCard(input) {
   const mode = input.mode === "test" ? "test" : "real";
@@ -305,7 +324,9 @@ export async function makeCard(input) {
     audios: (input.audios || []).map((id) => { const a = one("SELECT * FROM audio_refs WHERE id=?", String(id?.audio_id || id)); if (!a) throw httpError(400, `No audio reference ${id}.`); return a; }),
   };
   if ((input.pictures || []).some((p) => p.role && p.role !== "reference")) throw httpError(400, "Pictures go as references only, never as a first or last frame.");
-  const probs = problems(L, spec);
+  // docs/craft/video-api.md: no voice files go with a film request any more; lines are repaired afterwards with the talent's own readings.
+  if (spec.audios.length) throw httpError(400, "No voice files go with a film request: the video model made its own voice anyway. The director writes the lines; they're repaired afterwards with the talent's own v4 readings, line by line.");
+  const probs = [...problems(L, spec), ...faceProblems(m.id, spec.pictures, input.avatar_ids || [])];
   if (probs.length) throw httpError(400, `Can't make this card: ${probs.join("; ")}.`);
   const take = Math.max(1, Math.floor(Number(input.take) || 1));
   spec.audios = spec.audios.map((a) => publishSlot(a)); // a fixed public URL per card; nothing is served until the card is approved and sent
@@ -360,6 +381,9 @@ on("POST", "/api/clips/:id/approve", async ({ params, body }) => {
   const req = JSON.parse(c.request);
   const m = (await models()).find((x) => x.id === c.model);
   if (!m) throw httpError(409, `${c.model} is no longer in OpenRouter's list. Nothing was sent.`);
+  if (req.audios?.length) throw httpError(409, "This card carries a voice file; no voice files go with film requests any more. Make a new card. Nothing was sent.");
+  const fp = faceProblems(c.model, req.pictures);
+  if (fp.length) throw httpError(409, `Not sent: ${fp.join("; ")}. Make a new card.`);
   for (const a of req.audios || []) { // the published copy must still be there, unchanged, or nothing is sent
     const pf = one("SELECT * FROM pub_files WHERE token=? AND clip_id=?", a.token, c.id);
     const p = pf && path.join(PUB_DIR, pf.token, pf.name);

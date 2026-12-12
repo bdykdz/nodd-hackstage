@@ -969,6 +969,20 @@ const CLIP_STATUS = {
   completed: "done", unknown: "unclear answer: counted as bought", refused: "refused before a job was made: not billed",
   refused_face: "the provider refused a face: stopped", failed: "the job failed", not_sent: "not sent", collect_failed: "bought, but not downloaded yet",
 };
+// A face for Seedance comes from Seedream, text only (docs/craft/avatars.md); this makes the card, nothing is bought until it's approved.
+function seedreamForm() {
+  const k = (f) => `seedream:${f}`;
+  const talents = data.talents || [];
+  if (!talents.length) return null;
+  const make = () => act(() => api("POST", `/api/talents/${val(k("talent"), talents[0].id)}/image-cards`, { model: "bytedance-seed/seedream-5-5", prompt: val(k("prompt")),
+    aspect_ratio: val(k("ar"), "3:2"), resolution: val(k("res"), "") || undefined, n: 1 }).then(() => clear(k("prompt"))), "Picture card ready. Nothing is bought until you approve it");
+  return h("details", { class: "panel", style: "margin-top:16px" }, h("summary", {}, "A face for Seedance: a Seedream picture card (text only, no reference picture)"),
+    h("p", { class: "muted small" }, "Seedance refused faces drawn by Codex and accepted a Seedream face made from text alone, sent exactly as returned. The returned JPEG is kept unmodified. You judge the face by eye and approve the paid picture."),
+    h("label", {}, "Talent", h("select", { onchange: (e) => { drafts[k("talent")] = e.target.value; render(); } }, talents.map((t) => h("option", { value: t.id, selected: val(k("talent"), talents[0].id) === t.id }, t.name || "Untitled")))),
+    h("label", {}, "Prompt (sent exactly as typed)"), field(k("prompt"), "", { area: true, rows: 5 }),
+    h("div", { class: "row" }, h("label", { class: "inline" }, "Shape", field(k("ar"), "3:2")), h("label", { class: "inline" }, "Resolution (empty: the model's default)", field(k("res"), ""))),
+    h("button", { class: "primary", style: "margin-top:8px", onclick: make }, "Make the picture card (nothing is bought yet)"));
+}
 function renderClips() {
   if (!data) return h("p", { class: "muted" }, "Loading…");
   if (data.error) return h("p", { class: "gate" }, data.error);
@@ -1023,7 +1037,7 @@ function renderClips() {
         model.seed ? h("label", {}, "Seed (empty: none)", field(k("seed"), "", { type: "number" })) : null,
         h("label", {}, "Take", field(k("take"), "1", { type: "number" })),
         test ? h("label", {}, "Test outcome", pick("scenario", [["ok", "film arrives"], ["timeout", "send times out"], ["server_error", "server error on send"], ["no_id", "answer without an id"], ["face", "face refused"], ["job_failed", "job fails (record: $0)"], ["job_failed_unpriced", "job fails, no price anywhere"], ["stand_in", "a made-up 9:16 film arrives (test/make-stand-in.py)"]], "ok")) : null),
-      h("p", { class: "muted small" }, `Defaults: 720p, 9:16, sound on, no seed, take 1; change any of them here. ${model.id.includes("seedance") ? "Seedance refuses pictures that may show a real person; if it does, I stop and tell you." : "Gemini Omni always makes sound."}`),
+      h("p", { class: "muted small" }, `Defaults: 720p, 9:16, sound on, no seed, take 1; change any of them here. ${model.id.includes("seedance") ? "Seedance refuses pictures that may show a real person; if it does, I stop and tell you. A face for Seedance (a face, sheet or crop) must be a Seedream picture made from text only, sent as returned; pictures without a face can come from Codex. No voice files: the lines are repaired afterwards with the talent's own readings." : "Gemini Omni always makes sound."}`),
       h("details", { style: "margin-top:8px" }, h("summary", {}, `Reference pictures (${pics.length} of at most ${model.refLimit}), in the order the model gets them`),
         h("p", { class: "muted small" }, "Click to add or remove. They go as references only (never a first or last frame), as JPEG quality 96. A talent's picture is sent only if their consent allows OpenRouter."),
         data.talents.filter((t) => t.images.length).map((t) => h("div", { style: "margin:8px 0" }, h("strong", {}, t.name || "Untitled"), h("div", { class: "row", style: "flex-wrap:wrap" },
@@ -1032,6 +1046,7 @@ function renderClips() {
               h("img", { src: `/media/${im.id}` }), h("div", { class: "small" }, i >= 0 ? `${i + 1}` : "not sent")); }))))),
       h("button", { class: "primary", style: "margin-top:12px", onclick: make }, byDirector ? "Ask the director (nothing is sent)" : test ? "Make a test card" : "Make the card (nothing is sent yet)"))
       : h("p", { class: "gate" }, data.modelError || "OpenRouter's model list is unavailable."),
+    seedreamForm(),
     (data.imageCards || []).length ? [h("h2", { style: "margin:22px 0 8px" }, "Pictures bought through OpenRouter (text only)"), data.imageCards.map(imageCardView)] : null,
     (data.directors || []).length ? [h("h2", { style: "margin:22px 0 8px" }, "Written by the director"), data.directors.map((c) => directorConv(c, { jobs: c.job ? [c.job] : [] }))] : null,
     h("h2", { style: "margin:22px 0 8px" }, "Real"),
@@ -1661,6 +1676,16 @@ function waveSel(url, seconds, sel, onPick, marks = []) {
   c.addEventListener("mouseup", done); c.addEventListener("mouseleave", done);
   return c;
 }
+// Mouths are measured from frames, not from the sound (docs/craft/editing.md): every frame around a moment, with its time.
+function mouthFrames(A, s, L) {
+  const at = L.mouth_at ?? (L.to === "" ? "" : Number(L.to));
+  const look = () => act(async () => { L.mouth = await api("GET", `/api/activations/${A.id}/mouth/${s.source}/${s.id}?at=${at}&before=0.4&after=0.4`); }, "Frames ready");
+  return h("div", {},
+    h("div", { class: "row" }, h("label", { class: "inline" }, "Frames of the mouth around", h("input", { class: "num", type: "number", step: 0.01, value: at, onchange: (ev) => { L.mouth_at = ev.target.value === "" ? "" : Number(ev.target.value); render(); } }), "s (±0.4 s)"),
+      h("button", { class: "ghost", disabled: at === "", onclick: look }, "Show every frame"),
+      h("span", { class: "muted small" }, "Put the end of each line where the mouth closes, measured here, not on the waveform.")),
+    L.mouth && L.mouth.from <= at && at <= L.mouth.to ? h("img", { src: L.mouth.png, style: "max-width:100%;margin:6px 0", alt: `frames ${L.mouth.from}–${L.mouth.to} s` }) : null);
+}
 function lineFixPanel(E, A) {
   const L = ui.lf ||= {};
   Object.assign(L, { clip: L.clip ?? "", from: L.from ?? "", to: L.to ?? "", mode: L.mode ?? "", fill_at: L.fill_at ?? "", duck_db: L.duck_db ?? -24, rec: L.rec ?? "", rfrom: L.rfrom ?? 0, rto: L.rto ?? "", at: L.at ?? "", adjust: L.adjust ?? 0, room: !!L.room, room_db: L.room_db ?? -18, room_s: L.room_s ?? 0.35 });
@@ -1675,7 +1700,7 @@ function lineFixPanel(E, A) {
     return api("POST", `/api/activations/${A.id}/line-fixes`, { clip: { source: cs, id: cid }, from: L.from, to: L.to, mode: L.mode, fill_at: L.fill_at, duck_db: L.duck_db,
       recording: L.rec ? { source: rs, id: rid, at, from: L.rfrom, to: L.rto, adjust_db: L.adjust, room_db: L.room ? L.room_db : "", room_s: L.room_s } : null }); }, "Replacing the line in the background; the result is a new clip");
   return h("details", { class: "film", open: L.open || !!L.clip || undefined }, h("summary", {}, h("strong", {}, "Replace a spoken line (keep all the other sound)")),
-    h("p", { class: "muted small" }, "Mark the badly spoken stretch. It is removed and the hole filled with the quiet background from right next to it — or, over music or noise, only the speech frequencies are lowered there. The recording is laid in where you place it (to a tenth of a second), as loud as the original speech, with a little room echo if you want. The picture is copied without re-encoding; nothing outside the stretch changes. The result is a new clip; the original stays."),
+    h("p", { class: "muted small" }, "Mark the badly spoken stretch. It is removed and the hole filled with the quiet background from right next to it — or, over music or noise, only the speech frequencies are lowered there. The recording is laid in where you place it (to a hundredth of a second), as loud as the original speech, with a little room echo if you want. The picture is copied without re-encoding; nothing outside the stretch changes. The result is a new clip; the original stays."),
     h("div", { class: "row" }, h("select", { onchange: (ev) => { L.clip = ev.target.value; render(); } }, h("option", { value: "" }, "choose a clip with sound"), pics.map((x) => h("option", { value: `${x.source}:${x.id}`, selected: L.clip === `${x.source}:${x.id}` }, x.label)))),
     s ? h("div", {},
       h("div", { class: "row" }, h("video", { src: s.url, controls: true, preload: "metadata", style: "max-height:220px" })),
@@ -1684,6 +1709,7 @@ function lineFixPanel(E, A) {
         [{ from: at === "" ? null : at, to: at === "" ? null : at + recLen, color: "#2a7" }, { from: L.mode === "fill" && L.fill_at !== "" ? Number(L.fill_at) : null, to: Number(L.fill_at) + 0.4, color: "#68a" }]),
       h("div", { class: "row" },
         h("label", { class: "inline" }, "stretch from", inp("from", { min: 0 }), "s"), h("label", { class: "inline" }, "to", inp("to", { min: 0 }), "s")),
+      mouthFrames(A, s, L),
       h("div", { class: "row" },
         h("label", { class: "inline" }, h("input", { type: "radio", name: "lfmode", checked: L.mode === "fill", onchange: () => { L.mode = "fill"; render(); } }), "remove it and fill with the quiet background next to it"),
         L.mode === "fill" ? h("label", { class: "inline", title: "empty: the quietest 0.4 s within 3 s on either side" }, "background from", inp("fill_at", { min: 0, placeholder: "auto" }), "s (0.4 s)") : null),
@@ -1698,7 +1724,7 @@ function lineFixPanel(E, A) {
         h("audio", { src: r.url, controls: true, preload: "metadata" }),
         h("div", { class: "row" },
           h("label", { class: "inline" }, "use from", inp("rfrom", { min: 0 }), "s"), h("label", { class: "inline" }, "to", inp("rto", { min: 0, placeholder: secs(r.probe?.seconds) }), "s"),
-          h("label", { class: "inline" }, "place at", h("input", { class: "num", type: "number", step: 0.1, value: at, onchange: (ev) => { L.at = ev.target.value === "" ? "" : Math.round(Number(ev.target.value) * 10) / 10; render(); } }), "s"),
+          h("label", { class: "inline" }, "place at", h("input", { class: "num", type: "number", step: 0.01, value: at, onchange: (ev) => { L.at = ev.target.value === "" ? "" : Math.round(Number(ev.target.value) * 100) / 100; render(); } }), "s"),
           h("span", { class: at !== "" && L.to !== "" && at + recLen > Number(L.to) + 0.01 ? "gate small" : "muted small" }, at !== "" ? `${secs(recLen)} → ends at ${(at + recLen).toFixed(2)} s` : "")),
         h("div", { class: "row" },
           h("label", { class: "inline", title: "0 = as loud as the original speech" }, "level", inp("adjust", { step: 0.5, min: -20, max: 20 }), "dB from matched"),

@@ -55,6 +55,12 @@ The face from another angle, the hands, the thing they always carry. A prop draw
 The talent's identity is fixed; clothes, mood and place belong to each film. Redraw them from their FIRST sheet, never from a copy of a copy, which drifts:
 "The same [person] as in the picture, exactly the same face: [the features that make it them]. Change the rest: [this film's clothes, place, light, mood]." Then make this film's sheet from that, with the same sheet prompt. If the old sheet is sent to the video model instead, its clothes and grey wall come into the film.
 
+## For a film made by Seedance: the face from Seedream, text only
+What our voice test taught us (2026-12-12): Seedance refuses realistic faces drawn by Codex, as a close-up crop and as a whole sheet. It accepted a face Seedream made from text alone, sent exactly as returned. (An earlier test showed it also refuses a Seedream picture made from a photo.)
+So an avatar filmed with Seedance gets its sheet from Seedream (bytedance-seed/seedream-5-5 through OpenRouter's images API), from text only: no reference picture, the sheet prompt above written out in full words. The returned JPEG is kept exactly as it came: no crop, no resize, no re-encoding, and that same file goes to Seedance. Edits by another tool make it a new picture, and a face edited by Codex is a Codex face again.
+A Seedream picture is paid: it comes as a picture card with its price and maximum, and I approve it myself. I judge the face by eye before it goes into a film.
+Pictures with no face (places, objects, the product, a figure from behind) can still come from Codex.
+
 ## Codex as the image tool
 Run from an empty folder, with no OpenAI API key in the environment:
 codex exec --json --skip-git-repo-check -s read-only -i ref1.png -i ref2.png "Use your built-in image generation tool exactly once, with this prompt, verbatim: <prompt>"

@@ -250,34 +250,36 @@ try {
   check("an unclear answer counts as bought: held at the maximum", cu.held === true && /Counted as bought/.test(cu.error));
   r = await call("POST", `/api/clips/${rc.id === boughtId ? rc2.id : rc.id}/approve`, { code: "something else" });
   check("approval must name the card that was shown", r.status === 409);
-  // --- an audio reference: a public https URL fixed on the card, served only while that request is pending
+  // --- an audio file is kept (recordings for the voice), but no voice file goes with a film request (docs/craft/video-api.md)
   const kickFile = path.join(DATA, "kick.wav");
   execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "aevalsrc='0.9*exp(-mod(t,0.5)*18)*sin(2*PI*60*t)':s=44100:d=4", kickFile]);
   const aud = await (await fetch(`${B}/api/clips/audio?name=kick.wav`, { method: "POST", body: fs.readFileSync(kickFile) })).json();
   check("an audio reference is kept once with its hash and measured", /^aud_/.test(aud.id) && aud.probe.seconds === 4 && /^[0-9a-f]{64}$/.test(aud.sha256), JSON.stringify(aud));
   r = await call("POST", "/api/clips/cards", { ...omni, mode: "test", audios: [aud.id] });
-  check("a model without audio input takes no audio reference", r.status === 400 && /no audio reference/.test(r.body.error), r.body?.error);
+  check("no voice file goes with a film request (lines are repaired afterwards with the talent's own readings)", r.status === 400 && /No voice files go with a film request/.test(r.body.error), r.body?.error);
   // Seedance requests are written by the director: here its reply is scripted (no Claude in the smoke test) and the loop acts on it
   r = await call("POST", "/api/clips/cards", { model: "bytedance/seedance-2.5", prompt: "Typed by hand.", resolution: "480p", aspect_ratio: "9:16", duration: 4, sound: true, mode: "test" });
   check("a Seedance prompt can't be typed: the director writes it", r.status === 400 && /director/.test(r.body.error), r.body?.error);
   const DS = await import(path.join(ROOT, "server/director.js"));
-  const full = "A 4-second test, played straight. Framing and movement are yours.\n\nTHE PICTURES\nImage 1 is him.\n\nWHAT HAPPENS\nHe nods in the voice of Audio 1, lips matching it exactly.\n\nSOUND\nHis voice is Audio 1, unchanged. No music under the line.\n\nNEVER\nNo writing anywhere.";
-  check("the shape check finds nothing missing in a prompt in the note's shape", DS.shapeMissing(full, { seconds: 4, pictures: 1, audios: 1 }).length === 0);
-  check("…and names what is missing: opening, the framing line, parts, TIME only past 8 s, Audio 1",
-    ((ms) => ms.length === 6 && /opening/.test(ms[0]) && /Framing/.test(ms[1]) && /^TIME/.test(ms[2]) && ms[3] === "SOUND" && /never/.test(ms[4]) && /^Audio 1/.test(ms[5]))(DS.shapeMissing("THE PICTURE\nx\n\nWHAT HAPPENS\ny", { seconds: 12, pictures: 1, audios: 1 }))
-    && !DS.shapeMissing(full.replace("Framing and movement are yours", "Framing, movement and cuts are yours"), { seconds: 4, pictures: 1, audios: 1 }).length
-    && !DS.shapeMissing(full, { seconds: 8, pictures: 1, audios: 1 }).length, JSON.stringify(DS.shapeMissing("THE PICTURE\nx\n\nWHAT HAPPENS\ny", { seconds: 12, pictures: 1, audios: 1 })));
-  const dcard = { mode: "test", model: "bytedance/seedance-2.5", ask: "A nod test.", seconds: 4, resolution: "480p", aspect_ratio: "9:16", sound: true, audios: [aud.id], pictures: [{ image_id: good.image, name: "Image 1" }] };
+  const full = "A 4-second test, played straight. Framing and movement are yours.\n\nTHE PICTURES\nImage 1 is him.\n\nWHAT HAPPENS\nHe nods: \"Da.\" The line lasts about a second.\n\nSOUND\nHis voice, plain. No music under the line.\n\nNEVER\nNo writing anywhere.";
+  check("the shape check finds nothing missing in a prompt in the note's shape", DS.shapeMissing(full, { seconds: 4, pictures: 1 }).length === 0);
+  check("…and names what is missing: opening, the framing line, parts, TIME only past 8 s",
+    ((ms) => ms.length === 5 && /opening/.test(ms[0]) && /Framing/.test(ms[1]) && /^TIME/.test(ms[2]) && ms[3] === "SOUND" && /never/.test(ms[4]))(DS.shapeMissing("THE PICTURE\nx\n\nWHAT HAPPENS\ny", { seconds: 12, pictures: 1 }))
+    && !DS.shapeMissing(full.replace("Framing and movement are yours", "Framing, movement and cuts are yours"), { seconds: 4, pictures: 1 }).length
+    && !DS.shapeMissing(full, { seconds: 8, pictures: 1 }).length, JSON.stringify(DS.shapeMissing("THE PICTURE\nx\n\nWHAT HAPPENS\ny", { seconds: 12, pictures: 1 })));
+  const dcard = { mode: "test", model: "bytedance/seedance-2.5", ask: "A nod test.", seconds: 4, resolution: "480p", aspect_ratio: "9:16", sound: true, pictures: [{ image_id: good.image, name: "Image 1" }] };
+  r = await call("POST", "/api/clips/director/preview", { ...dcard, audios: [aud.id] });
+  check("…nor with a card the director writes", r.status === 400 && /No voice files/.test(r.body.error), r.body?.error);
   r = await call("POST", "/api/clips/director/preview", dcard);
-  check("the director is told what the owner wants, the talent's DNA, the pictures, Audio 1 (in its voice, lips matching, unchanged, no music) and the fixed settings",
+  check("the director is told what the owner wants, the talent's DNA, the pictures, how lines are made (no voice file, more time than a natural reading, TIME says how long each lasts) and the fixed settings",
     r.status === 200 && /WHAT THE OWNER WANTS, in their words:\n\nA nod test\./.test(r.body.text) && /THE TALENT:\n\S/.test(r.body.text) && /\[picture img_/.test(r.body.text)
-    && /Audio 1: “kick\.wav”, 4 s/.test(r.body.text) && /speaks in the voice of Audio 1, with lips matching it exactly; that the voice is unchanged; and that no music plays under the line/.test(r.body.text)
+    && /HOW THE SPOKEN LINES ARE MADE: no voice file goes with the request/.test(r.body.text) && /clearly more time than a natural reading of it takes, with a clear pause between lines, and in TIME say how long each line lasts/.test(r.body.text) && !/Audio 1/.test(r.body.text)
     && /THE SHAPE TO WRITE IN/.test(r.body.text) && /fixed the length: 4 seconds/.test(r.body.text), r.body?.error || r.body.text);
   const { db: ddb } = await import("../server/db.js");
   const scripted = async (prompt, extra = "", told = null) => {
     const st = (await call("POST", "/api/clips/director/preview", dcard)).status; // validates the card as the route does
     const cid = `conv_dsmoke${Math.random().toString(36).slice(2, 8)}`, at = new Date().toISOString();
-    const card = { ask: dcard.ask, pictures: dcard.pictures.map((p) => ({ ...p, note: null })), audios: [aud.id], fixed: { seconds: 4, resolution: "480p", aspect_ratio: "9:16", sound: true, seed: null }, mode: "test", take: 1, scenario: "ok" };
+    const card = { ask: dcard.ask, pictures: dcard.pictures.map((p) => ({ ...p, note: null })), audios: [], fixed: { seconds: 4, resolution: "480p", aspect_ratio: "9:16", sound: true, seed: null }, mode: "test", take: 1, scenario: "ok" };
     ddb.prepare("INSERT INTO conversations(id,activation_id,kind,extra,system,status,created_at,updated_at) VALUES(?,NULL,'director',?,?,'running',?,?)").run(cid, JSON.stringify({ model: "bytedance/seedance-2.5", card, ...(told ? { told } : {}) }), "x", at, at);
     const reply = `@@SHOOT nod\npictures: Image 1\n${extra}\n${prompt}\n\n@@FILM\n{}`;
     ddb.prepare("INSERT INTO messages(id,conversation_id,seq,role,content,text,created_at) VALUES(?,?,?,?,?,?,?)").run(`msg_${cid}0`, cid, 0, "user", JSON.stringify([{ type: "text", text: "opening" }]), "opening", at);
@@ -288,7 +290,7 @@ try {
   };
   const half = await scripted("He nods.");
   const told = half.c.messages.find((m) => m.note === "issues")?.text || "";
-  check("a prompt missing parts of the shape is sent back once, naming them", /doesn't have these parts of “A shape that has worked”: “Framing and movement are yours”.*THE PICTURES; WHAT HAPPENS; SOUND;.*Audio 1, by that name/.test(told) && !/TIME/.test(told), told || JSON.stringify(half.c?.job));
+  check("a prompt missing parts of the shape is sent back once, naming them", /doesn't have these parts of “A shape that has worked”: “Framing and movement are yours”.*THE PICTURES; WHAT HAPPENS; SOUND;/.test(told) && !/Audio/.test(told) && !/TIME/.test(told), told || JSON.stringify(half.c?.job));
   const done = await scripted(full);
   const acId = done.c.extra.handed?.cards?.[0];
   r = { status: acId ? 200 : 500, body: (await call("GET", "/api/clips")).body.test.find((x) => x.id === acId) || { error: JSON.stringify(done.c.extra.handed || done.c.job) } };
@@ -297,22 +299,6 @@ try {
   const offCard = (await call("GET", "/api/clips")).body.test.find((x) => x.id === off.c.extra.handed?.cards?.[0]);
   check("a setting the owner fixed stays the owner's on the card (and is among what the director is told)", offCard?.request.resolution === "480p" && (off.c.extra.handed?.issues || []).some((x) => /fixed the resolution at 480p, and this says 720p/.test(x)), JSON.stringify(off.c.extra.handed));
   await call("POST", `/api/clips/${offCard?.id}/withdraw`);
-  const ac = r.body, aref = JSON.parse(ac.display || "{}").input_references?.at(-1);
-  const pubUrl = aref?.audio_url?.url || "";
-  const pubPath = pubUrl.replace(/^https:\/\/[^/]+/, "");
-  check("the card's exact body has the audio as {type: audio_url, audio_url: {url}} at a public /pub/<token>/<name> address", r.status === 200 && aref?.type === "audio_url" && /^https:\/\/[^/]+\/pub\/[A-Za-z0-9_-]{43}\/kick\.wav$/.test(pubUrl), JSON.stringify(r.body?.error || aref));
-  check("…not served while the card waits for a click", (await fetch(B + pubPath)).status === 404);
-  await call("POST", `/api/clips/${ac.id}/approve`, { code: ac.approval_code });
-  await wait(ac.id, (c) => c?.status === "running");
-  const got = await fetch(B + pubPath);
-  check("…served while the request is pending, the same bytes", got.status === 200 && Buffer.from(await got.arrayBuffer()).equals(fs.readFileSync(kickFile)));
-  check("…and a wrong token or name gets nothing", (await fetch(B + pubPath.replace("kick.wav", "other.wav"))).status === 404 && (await fetch(`${B}/pub/${"A".repeat(43)}/kick.wav`)).status === 404);
-  await wait(ac.id, (c) => c?.status === "completed");
-  await new Promise((res) => setTimeout(res, 300));
-  const pubDir = path.join(DATA, "pub", pubPath.split("/")[2]);
-  const acDone = await wait(ac.id, (c) => c?.pub?.[0]?.status === "closed");
-  check("…then it's deleted once the request is over, and every fetch is written down", acDone.status === "completed" && (await fetch(B + pubPath)).status === 404 && !fs.existsSync(pubDir)
-    && acDone.pub[0].status === "closed" && acDone.pub[0].fetches.filter((f) => f.served).length === 1 && acDone.pub[0].fetches.length === 3, JSON.stringify(acDone.pub));
   // --- a picture bought through OpenRouter's images API: text only, one click, sent once, the bytes kept as returned
   r = await call("POST", `/api/talents/${syn.id}/image-cards`, { mode: "test", model: "bytedance-seed/seedream-5-5", prompt: "A sheet.", aspect_ratio: "3:2", output_format: "jpeg", refs: [good.image] });
   check("a picture card is text only: no reference picture", r.status === 400 && /text only/.test(r.body.error));
@@ -328,6 +314,14 @@ try {
     r.status === 200 && im2.status === 409 && imDone.status === "completed" && imImg?.sha256 === imDone.answer.sha256 && imImg.mime === "image/jpeg" && imImg.talent_id === syn.id, JSON.stringify(imDone));
   const { jpegFor } = await import("../server/clips.js");
   check("…and a JPEG picture goes to the video model byte for byte", (await jpegFor(imImg.id)).jpeg.sha256 === imImg.sha256);
+  // a face for Seedance comes from Seedream, text only (docs/craft/avatars.md); a Codex face is refused, a Codex picture without a face isn't
+  const { faceProblems } = await import("../server/clips.js");
+  const gRow = ddb.prepare("SELECT * FROM images WHERE id=?").get(good.image);
+  for (const [id, kind] of [["img_smokecodexsheet", "sheet"], ["img_smokecodexplace", "free"]]) ddb.prepare("INSERT OR IGNORE INTO images(id,talent_id,sha256,file,mime,bytes,source,kind,tool,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)").run(id, gRow.talent_id, gRow.sha256, gRow.file, gRow.mime, gRow.bytes, "codex", kind, "codex", gRow.created_at);
+  check("Seedance: a face drawn by Codex is refused, the Seedream text-only JPEG passes, a Codex picture without a face passes; other models aren't touched",
+    faceProblems("bytedance/seedance-2.5", [{ image_id: "img_smokecodexsheet", name: "Image 1" }]).length === 1 && /Seedance refuses faces drawn by Codex/.test(faceProblems("bytedance/seedance-2.5", [{ image_id: "img_smokecodexsheet" }])[0])
+    && !faceProblems("bytedance/seedance-2.5", [{ image_id: imImg.id }, { image_id: "img_smokecodexplace" }]).length && !faceProblems("google/gemini-omni-1.2-flash", [{ image_id: "img_smokecodexsheet" }]).length
+    && faceProblems("bytedance/seedance-2.5", [{ image_id: "img_smokecodexplace" }], ["img_smokecodexplace"]).length === 1);
 
 
   // --- editing (docs/craft/editing.md): exact words laid on, words repaired, sound put back, the label; every result a new file
@@ -491,6 +485,10 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
   check("the voice is made, named, and becomes the talent's voice (a new version) with the consent it was made under", rj.status === "done" && TV.voice?.how === "made" && TV.voice.voice_name === "RO Test (Nodd)" && TV.voice.consent_by === "Andrei" && !TV.problem && TV.history.length === 3, JSON.stringify([rj.error, TV.voice, TV.problem]));
   r = await call("POST", `/api/activations/${actId}/voice-cards`, { text: "Mai e o horă.", talent_id: syn.id, model_id: "eleven_v3", readings: 1, mode: "real" });
   check("a voice made by a test card is never used for a real one", r.status === 400 && /test card/.test(r.body.error), r.body.error);
+  // mouths are measured from frames: every frame around a moment, each with its time
+  r = await call("GET", `/api/activations/${actId}/mouth/video/${fixed.id}?at=1&before=0.2&after=0.2`);
+  const fps0 = (typeof fixed.probe === "string" ? JSON.parse(fixed.probe) : fixed.probe).fps;
+  check("the frames of the mouth around a moment: every frame, as one picture", r.status === 200 && r.body.from === 0.8 && r.body.to === 1.2 && r.body.frames === Math.round(0.4 * fps0) && /^data:image\/png;base64,iVBOR/.test(r.body.png), JSON.stringify(r.body).slice(0, 200));
   // replacing the line: the repaired clip has sound; the stretch 0.5–2.9 s gets the first reading
   const rd = readings[0];
   r = await call("POST", `/api/activations/${actId}/line-fixes`, { clip: { source: "video", id: fixed.id }, from: 0.5, to: 1.2, mode: "fill", recording: { source: "video", id: rd.id, at: 0.5 } });

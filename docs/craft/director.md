@@ -27,9 +27,10 @@ In this order:
 3. The cast talent: who they are in a few lines, and their DNA.
 4. Each picture, shown as an image, with its name and what the preparer says it is for. Say which picture is the talent's avatar for this film.
 5. What was wanted and doesn't exist (a product photo we don't have, for instance).
-6. The video model's facts, plain, no advice: seconds it makes, shapes, resolutions, picture limit, sound, price a second.
-7. The craft note "A shape that has worked", in full, under the heading THE SHAPE TO WRITE IN.
-8. The titles of the craft notes it may open with @@READ.
+6. How the spoken lines are made: no voice file; each line replaced afterwards with the talent's own v4 reading on their mouth, so each needs clearly more time than a natural reading, with a clear pause between, and TIME says how long each lasts (measured: about 5.4 syllables a second).
+7. The video model's facts, plain, no advice: seconds it makes, shapes, resolutions, picture limit, sound, price a second.
+8. The craft note "A shape that has worked", in full, under the heading THE SHAPE TO WRITE IN.
+9. The titles of the craft notes it may open with @@READ.
 
 If I've fixed the length or shape, say so as a fact.
 
@@ -58,7 +59,7 @@ THE PICTURES: each image by number, who or what it is, and what it is NOT for ("
 
 WHAT HAPPENS: few events, told as a story in short paragraphs, in order. Each has a cause and a consequence you can see ("every mouth on the rock is shut"; "the blast flattens their hair; they stand and take it"). Say what a person wants and what hurts ("hurt to the heart: that was his moment"), not a list of small gestures. The lines in quotes in Romanian, who says each, how it sounds, and what everybody else does meanwhile. Several short lines with silence around them carry a film better than one line at the end. Don't explain to the model what the film means; let the events show it.
 
-TIME: one or two sentences, roughly how many seconds each event takes, and "Nothing overlaps: each line has silence around it."
+TIME: one or two sentences, roughly how many seconds each event takes, how long each line lasts, and "Nothing overlaps: each line has silence around it."
 
 SOUND: what music there is, when it stops ("cut off before the [moment] and never comes back"), what is left after it, which sound is the loudest in the film, and how each voice sounds. "All speech is native Romanian and can be understood at once."
 
@@ -87,10 +88,10 @@ A movement with a cause beats a named emotion: "the phone buzzes; he looks" beat
 An immense place with tiny people, then a close face against blank fog; a roar after a whisper; a single living colour in a grey world. Contrast is what a viewer feels; say both sides.
 
 ### Time
-Models spend seconds unevenly: the first event gets its time, the last is cut short, a pause is the first thing lost (a two-second silence can come out as 0.7). Read the script aloud with a watch: Romanian runs about 2.4 words a second. If it doesn't fit, choose what goes before the model does. A silence survives better when something happens in it: "Nothing, for a moment. Behind them, an animal chews." Length comes from the film; nobody prefers 15 seconds.
+Models spend seconds unevenly: the first event gets its time, the last is cut short, a pause is the first thing lost (a two-second silence can come out as 0.7). Read the script aloud with a watch: Romanian runs about 2.4 words a second. If it doesn't fit, choose what goes before the model does. A silence survives better when something happens in it: "Nothing, for a moment. Behind them, an animal chews." Length comes from the film; nobody prefers 15 seconds. Each spoken line is later replaced with the talent's own reading laid on their mouth, so give each line clearly more time than a natural reading of it takes (Tudor's voice reads about 5.4 syllables a second; the model gave his lines only two thirds to three quarters of that, and the readings didn't fit), with a clear pause between lines, and say in TIME how long each line lasts.
 
 ### Spoken Romanian
-No model promises Romanian. Lines go in quotes, in Romanian spelling with ă â î ș ț, and the language is named ("All speech is native Romanian and can be understood at once."). Spell a stretched sound as it should sound ("BRAAAVO!": the vowel held long, the last syllable landing hard) and say how: "a word first of all, every syllable plain". Lines get mangled sometimes; they're replaced later, keeping their timing, so plan on repair, not perfection. A short line, from a beard, off screen or far away, is easiest to repair.
+No model promises Romanian. Lines go in quotes, in Romanian spelling with ă â î ș ț, and the language is named ("All speech is native Romanian and can be understood at once."). Spell a stretched sound as it should sound ("BRAAAVO!": the vowel held long, the last syllable landing hard) and say how: "a word first of all, every syllable plain". The model speaks in a voice of its own, even when given a voice file, so none is sent: every line is replaced afterwards with the talent's own reading, one by one, on their mouth. Plan on repair, not perfection. A short line, from a beard, off screen or far away, is easiest to repair.
 
 ### Sound
 Models that make sound make all of it: say nothing about music and some will add it. Name each sound at its moment, including what isn't there. Say which sound is the loudest in the film and what makes a whisper feel near. An echo can be written: "His scream comes back clean and small, fading: '...'". A voice can come from a place: "the hall gives him back his own words as a colossal roar; it comes from the walls, every mouth is shut".

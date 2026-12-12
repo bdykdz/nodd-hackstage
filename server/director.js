@@ -13,7 +13,7 @@ import { SECTIONS, assertPictureAllowed, loadTalent } from "./talents.js";
 import { DIRECTOR_SYSTEM } from "./prompts.js";
 import { assertCanCreate, briefView, latestBrief, talentsOf } from "./activations.js";
 import { addMessage, apiMessages, convView, messagesOf, newConversation, touch } from "./craft.js";
-import { DEFAULTS, OFFERED, clipView, dryBuild, jpegFor, limits, makeCard, models, priceOf } from "./clips.js";
+import { DEFAULTS, OFFERED, clipView, dryBuild, faceProblems, jpegFor, limits, makeCard, models, priceOf } from "./clips.js";
 
 const NOTES_DIR = "docs/craft/director-notes";
 const MAX_REPLIES = 16;
@@ -104,6 +104,8 @@ function talentForDirector(t) {
   return L.join("\n");
 }
 /** The video model's facts, plain: seconds, shapes, resolutions, picture limit, sound, price a second. */
+// A production fact (docs/craft/director-notes/time.md and spoken-romanian.md), measured on the voice test of 2026-12-12.
+export const LINES_FACT = `HOW THE SPOKEN LINES ARE MADE: no voice file goes with the request. The video model speaks the lines you write, in a voice of its own; afterwards each line is replaced, one by one, with the talent's own reading in their voice (ElevenLabs v4), laid on their mouth: it starts where the mouth opens and has to end where the mouth closes, and it can be sped up only a little. A natural reading in Romanian runs about 5.3 to 5.5 syllables a second (Tudor's voice: "Mai e o horă." about 0.9 s; "Mereu mai e o horă." about 1.3 s). In the last film the model gave each line only about two thirds to three quarters of that time, and the readings didn't fit his mouth. So give each line clearly more time than a natural reading of it takes, with a clear pause between lines, and in TIME say how long each line lasts.`;
 function modelFacts(m, shape) {
   const L = limits(m);
   const ar = L.aspect_ratios.includes(shape) ? shape : L.aspect_ratios[0];
@@ -149,6 +151,7 @@ async function openingMessage(a, t, film, m) {
   // 5. What was wanted and doesn't exist.
   blocks.push({ type: "text", text: `WANTED AND DOESN'T EXIST:\n${film.missing.length ? film.missing.map((x) => `- ${x}`).join("\n") : "(nothing listed)"}` });
   // 6. The video model's facts.
+  blocks.push({ type: "text", text: LINES_FACT });
   blocks.push({ type: "text", text: modelFacts(m, film.aspect_ratio || DEFAULTS.aspect_ratio) });
   // The user's addition: the note "A shape that has worked", in full, right after the model's facts (it stays openable too).
   blocks.push({ type: "text", text: `THE SHAPE TO WRITE IN\n\n${shapeNote()}` });
@@ -261,7 +264,7 @@ function resolve(shot, film, pics) {
   };
 }
 /** Which parts of the note "A shape that has worked" a Seedance prompt doesn't have (told once, as a note; never required). */
-export function shapeMissing(prompt, { seconds = 0, pictures = 0, audios = 0 } = {}) {
+export function shapeMissing(prompt, { seconds = 0, pictures = 0 } = {}) {
   const p = String(prompt || "");
   const paras = p.split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean);
   const HEADS = /^(THE PICTURES?|WHAT HAPPENS|TIME|SOUND|NEVER)\b/;
@@ -274,7 +277,6 @@ export function shapeMissing(prompt, { seconds = 0, pictures = 0, audios = 0 } =
   if (seconds > 8 && !head("TIME")) miss.push("TIME (the film is longer than 8 seconds)");
   if (!head("SOUND")) miss.push("SOUND");
   if (!head("NEVER") && !/\bnever\b|^no\b/i.test(paras.at(-1) || "")) miss.push("the last paragraph: what must never happen");
-  for (let i = 1; i <= audios; i++) if (!new RegExp(`\\bAudio ${i}\\b`).test(p)) miss.push(`Audio ${i}, by that name`);
   return miss;
 }
 const squash = (s) => String(s || "").replace(/\s+/g, " ").trim();
@@ -294,7 +296,6 @@ export async function dryRun(conv, filmJSON) {
     const { unknown, spec } = resolve(shot, film, pics);
     if (card) { // the owner fixed these for the card
       spec.duration ??= card.fixed.seconds; spec.resolution = card.fixed.resolution; spec.aspect_ratio = card.fixed.aspect_ratio; spec.sound = card.fixed.sound; spec.seed = card.fixed.seed;
-      spec.audios = card.audios;
     }
     const probs = [];
     if (card) for (const [k, v, mine] of [["shape", shot.settings.shape, card.fixed.aspect_ratio], ["resolution", shot.settings.resolution, card.fixed.resolution], ["sound", shot.settings.sound, card.fixed.sound]])
@@ -304,6 +305,7 @@ export async function dryRun(conv, filmJSON) {
     if (typeof shot.settings.sound === "string") probs.push(`“sound: ${shot.settings.sound}” should be on or off`);
     if (film.aspect_ratio && spec.aspect_ratio !== film.aspect_ratio) probs.push(`the owner fixed the shape at ${film.aspect_ratio}, and this says ${spec.aspect_ratio}`);
     for (const p of spec.pictures) { try { await jpegFor(p.image_id); } catch (e) { probs.push(`picture “${p.name}” can't be sent: ${e.message}`); } }
+    probs.push(...faceProblems(ex.model, spec.pictures, pics.filter((p) => p.avatar).map((p) => p.image_id)));
     const d = await dryBuild(ex.model, { ...spec, duration: typeof spec.duration === "number" ? spec.duration : null });
     probs.push(...d.problems);
     requests.push({ name: shot.name, seq: shot.seq, spec, problems: probs, price: d.price });
@@ -312,7 +314,7 @@ export async function dryRun(conv, filmJSON) {
     const words = String(spec.prompt || "").split(/\s+/).filter(Boolean).length;
     if (words > 900) issues.push(`The prompt for ${shot.name} is ${words} words; the note says past about 900, cut.`);
     if (/seedance/i.test(ex.model || "")) {
-      const miss = shapeMissing(spec.prompt, { seconds: spec.duration || 0, pictures: spec.pictures.length, audios: (spec.audios || []).length });
+      const miss = shapeMissing(spec.prompt, { seconds: spec.duration || 0, pictures: spec.pictures.length });
       if (miss.length) issues.push(`The prompt for ${shot.name} doesn't have these parts of “A shape that has worked”: ${miss.join("; ")}.`);
     }
   }
@@ -450,18 +452,12 @@ async function handOverCard(conv, last, dry) {
   for (const r of dry.requests) {
     if (r.problems.length) { handed.errors.push(`${r.name}: ${r.problems.join("; ")}`); continue; }
     try {
-      const c = await makeCard({ mode: ex.card.mode, model: ex.model, ...r.spec, audios: ex.card.audios, take: ex.card.take, scenario: ex.card.scenario, director_id: conv.id, shot_name: r.name });
+      const c = await makeCard({ mode: ex.card.mode, model: ex.model, ...r.spec, take: ex.card.take, scenario: ex.card.scenario, director_id: conv.id, shot_name: r.name });
       handed.cards.push(c.id);
     } catch (e) { handed.errors.push(`${r.name}: ${e.message}`); }
   }
   update("conversations", conv.id, { extra: JSON.stringify({ ...ex, handed }) });
   return handed.cards;
-}
-function voiceText(audios, talents) {
-  const who = talents.length === 1 ? talents[0].name : "the person speaking";
-  return [`THE VOICE FILES: this card carries ${audios.length === 1 ? "a voice file" : `${audios.length} voice files`}, sent after the pictures.`,
-    ...audios.map((a, i) => `- Audio ${i + 1}: “${a.name}”, ${JSON.parse(a.probe || "{}").seconds ?? "?"} s.`),
-    `The video model knows ${audios.length === 1 ? "it as Audio 1" : "them as Audio 1, Audio 2 and so on, in this order"}. Write that ${who} speaks in the voice of Audio 1${audios.length > 1 ? " (and so on)" : ""}, with lips matching it exactly; that the voice is unchanged; and that no music plays under the line.`].join("\n");
 }
 async function cardOpening(card, m) {
   const blocks = [{ type: "text", text: `Today's date is ${today()}.` }];
@@ -478,8 +474,7 @@ async function cardOpening(card, m) {
     blocks.push({ type: "text", text: `Picture “${p.name}”${owner ? `: ${owner.name}` : ""}.\nWhat the owner says it is for: ${p.note || "(nothing)"}` });
     blocks.push({ ...imageBlock(buf, img.mime), _ref: { image: img.id, talent: owner?.id } });
   }
-  const audios = card.audios.map((id) => one("SELECT * FROM audio_refs WHERE id=?", id));
-  if (audios.length) blocks.push({ type: "text", text: voiceText(audios, talents) });
+  blocks.push({ type: "text", text: LINES_FACT });
   blocks.push({ type: "text", text: modelFacts(m, card.fixed.aspect_ratio) });
   blocks.push({ type: "text", text: `THE SHAPE TO WRITE IN\n\n${shapeNote()}` });
   blocks.push({ type: "text", text: `The craft notes you can open with @@READ:\n${craftNotes(NOTES_DIR).map((n) => `- ${n.title}`).join("\n")}` });
@@ -498,9 +493,7 @@ async function cardFrom(body) {
   const pictures = (body.pictures || []).map((p, i) => ({ image_id: String(p.image_id || p), name: String(p.name || `Image ${i + 1}`).trim(), note: p.note ? String(p.note).trim() : null }));
   if (new Set(pictures.map((p) => p.name.toLowerCase())).size !== pictures.length || pictures.some((p) => !p.name || /[,\n]/.test(p.name))) throw httpError(400, "Each picture needs its own name, without commas.");
   for (const p of pictures) { const img = live("images", p.image_id); if (img.talent_id) { assertPictureAllowed(loadTalent(img.talent_id), "anthropic"); assertPictureAllowed(loadTalent(img.talent_id), "openrouter"); } readVerified(img); }
-  const audios = (body.audios || []).map((a) => String(a?.audio_id || a));
-  for (const id of audios) if (!one("SELECT 1 FROM audio_refs WHERE id=?", id)) throw httpError(400, `No audio reference ${id}.`);
-  if (audios.length && !L.audio) throw httpError(400, `${m.id} takes no audio reference.`);
+  if ((body.audios || []).length) throw httpError(400, "No voice files go with a film request: the video model made its own voice anyway. The director writes the lines; they're repaired afterwards with the talent's own v4 readings, line by line.");
   const seconds = Number(body.seconds ?? body.duration);
   if (!L.durations.includes(seconds)) throw httpError(400, `Fix the seconds (${L.durations[0]}–${L.durations.at(-1)}); they set the price.`);
   const fixed = { seconds, resolution: body.resolution || DEFAULTS.resolution, aspect_ratio: body.aspect_ratio || DEFAULTS.aspect_ratio,
@@ -508,7 +501,7 @@ async function cardFrom(body) {
     seed: body.seed === "" || body.seed == null ? null : Number(body.seed) };
   const d = await dryBuild(m.id, { prompt: "x", duration: seconds, resolution: fixed.resolution, aspect_ratio: fixed.aspect_ratio, sound: fixed.sound, seed: fixed.seed, pictures: [] });
   if (d.problems.length) throw httpError(400, d.problems.join("; "));
-  return { m, card: { ask, pictures, audios, fixed, mode: body.mode === "test" ? "test" : "real", take: Math.max(1, Math.floor(Number(body.take) || 1)), scenario: body.scenario || null } };
+  return { m, card: { ask, pictures, audios: [], fixed, mode: body.mode === "test" ? "test" : "real", take: Math.max(1, Math.floor(Number(body.take) || 1)), scenario: body.scenario || null } };
 }
 on("POST", "/api/clips/director", async ({ body }) => {
   const { m, card } = await cardFrom(body);

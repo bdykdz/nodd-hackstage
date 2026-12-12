@@ -1,7 +1,7 @@
 // Replacing a badly spoken line and keeping all the other sound (server/line.py does the sound):
 //  - a stretch [from, to] of the clip's sound is removed and the hole filled with the quiet background from right next
 //    to it, or — over music or noise — only the speech frequencies are lowered there;
-//  - a recording (uploaded, or a reading made with ElevenLabs) is laid in, placed to a tenth of a second, as loud as the
+//  - a recording (uploaded, or a reading made with ElevenLabs) is laid in, placed to a hundredth of a second, as loud as the
 //    original speech, with a little of the room's echo if you ask for it;
 //  - the picture is copied without re-encoding (its md5 is compared before and after), nothing outside the stretch is
 //    changed (checked sample by sample before encoding; after encoding, the encoder's own loss is measured and shown);
@@ -13,7 +13,7 @@ import { CACHE } from "./env.js";
 import { insert, newId, now, one } from "./db.js";
 import { on } from "./api.js";
 import { enqueue, jobView, registerHandler, setLive } from "./jobs.js";
-import { httpError } from "./media.js";
+import { httpError, sha256 } from "./media.js";
 import { VIDEO_DIR, hashFile, md5Picture, probe, py, runFile, sourcePath, sourceRow, storeOnce } from "./edits.js";
 
 const r2 = (x) => Math.round(Number(x) * 100) / 100;
@@ -37,13 +37,13 @@ on("POST", "/api/activations/:id/line-fixes", ({ params, body }) => {
   if (body.recording?.id) {
     const rs = sourceRow(body.recording, a.id);
     if (!rs.probe?.sound && rs.kind !== "audio") throw httpError(400, "That recording has no sound.");
-    const at = r1(num(body.recording, "at"));
+    const at = r2(num(body.recording, "at")); // to a hundredth: the line has to end where the mouth closes
     const rf = r2(num(body.recording, "from", 0)), rt = body.recording.to === "" || body.recording.to == null ? null : r2(num(body.recording, "to"));
     const room = body.recording.room_db === "" || body.recording.room_db == null ? null : Math.max(-40, Math.min(-6, num(body.recording, "room_db")));
     P.rec = { source: rs.source, id: rs.id, label: rs.label, at, from: rf, to: rt, adjust_db: Math.max(-20, Math.min(20, r1(num(body.recording, "adjust_db", 0)))),
       room_db: room, room_s: room == null ? null : Math.max(0.15, Math.min(1.2, num(body.recording, "room_s", 0.35))) };
     const len = (rt ?? rs.probe?.seconds ?? 0) - rf;
-    if (at < from || at + len > to + 0.01) throw httpError(400, `The recording (${len.toFixed(2)} s) placed at ${at.toFixed(1)} s ends at ${(at + len).toFixed(2)} s; it must lie inside the stretch ${from.toFixed(2)}–${to.toFixed(2)} s.`);
+    if (at < from || at + len > to + 0.01) throw httpError(400, `The recording (${len.toFixed(2)} s) placed at ${at.toFixed(2)} s ends at ${(at + len).toFixed(2)} s; it must lie inside the stretch ${from.toFixed(2)}–${to.toFixed(2)} s.`);
   }
   return { job: jobView(enqueue("line_fix", null, P, a.id)) };
 });
@@ -93,4 +93,28 @@ on("GET", "/api/activations/:id/peaks/:source/:sid", async ({ params }) => {
   const out = { seconds: n / 4000, peaks };
   fs.writeFileSync(memo, JSON.stringify(out));
   return out;
+});
+
+// docs/craft/editing.md, "Laying a reading on a mouth": mouths are measured from frames, not from the sound. Every frame
+// around a moment, each with its time, so that the end of a line can be put where the mouth closes.
+on("GET", "/api/activations/:id/mouth/:source/:sid", async ({ params, query }) => {
+  const s = sourceRow({ source: params.source, id: params.sid }, params.id);
+  if (s.kind === "audio") throw httpError(400, "Choose a clip with a picture.");
+  const p = sourcePath(s);
+  const at = num(query, "at"), before = Math.max(0, Math.min(1.5, num(query, "before", 0.4))), after = Math.max(0, Math.min(1.5, num(query, "after", 0.4)));
+  const from = Math.max(0, r2(at - before)), to = r2(at + after);
+  if (!(to > from)) throw httpError(400, "Nothing to show there.");
+  const fps = Number(String(s.probe?.fps || "24").split("/").reduce((a, b) => a / b)) || 24;
+  const n = Math.max(1, Math.round((to - from) * fps)), cols = Math.min(8, n), rows = Math.ceil(n / cols);
+  const memo = path.join(CACHE, "mouth", `${hashFile(p).slice(0, 16)}-${from}-${to}.png`);
+  fs.mkdirSync(path.dirname(memo), { recursive: true });
+  if (!fs.existsSync(memo)) {
+    const tmp = `${memo}.${process.pid}.tmp.png`;
+    await runFile("ffmpeg", ["-v", "error", "-y", "-i", p, "-vf",
+      `trim=start=${from}:end=${to},scale=240:-2,drawtext=text='%{pts\\:hms}':x=6:y=6:fontsize=20:fontcolor=white:box=1:boxcolor=black@0.65,tile=${cols}x${rows}:padding=4:color=white`,
+      "-frames:v", "1", tmp]);
+    fs.renameSync(tmp, memo);
+  }
+  const buf = fs.readFileSync(memo);
+  return { from, to, frames: n, fps, sha256: sha256(buf), png: `data:image/png;base64,${buf.toString("base64")}` };
 });
