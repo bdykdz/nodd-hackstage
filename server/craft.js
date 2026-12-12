@@ -10,7 +10,7 @@ import { today } from "./dates.js";
 import { assertPictureAllowed, loadTalent } from "./talents.js";
 import {
   BEGINNINGS_SYSTEM, COLLEAGUE_SYSTEM, CRITIC_SYSTEM, GO_ON, READERS_PREFIX, STARTING_POINTS_MINE, STARTING_POINTS_USER,
-  STOPPED_AT, THE_ONE_TO_MAKE, TREATMENT_SYSTEM, VIEWER_COPY, VIEWER_SYSTEM, startingPoint,
+  STOPPED_AT, THE_ONE_TO_MAKE, TREATMENT_SYSTEM, VIEWER_COPY, VIEWER_SYSTEM, readersMessage, startingPoint,
 } from "./prompts.js";
 import {
   assertCanCreate, brandText, briefJSON, fileBlock, talentBlocks, talentsOf, viewExtras, wishesText,
@@ -170,12 +170,27 @@ async function author({ conversationId, fromSeq = 0, parentId = null }, job) {
     // The last message is the author's: act on the move it ended with.
     const move = parseMove(last.text);
     if (move.kind === "TREATMENT" && move.payload) {
-      const prev = one("SELECT MAX(version) v FROM treatments WHERE activation_id=?", conv.activation_id).v || 0;
-      const used = { wishes: all("SELECT id FROM wishes WHERE activation_id=? AND deleted_at IS NULL", conv.activation_id).map((w) => w.id),
-        files: all("SELECT id FROM files WHERE activation_id=? AND deleted_at IS NULL", conv.activation_id).map((f) => f.id), brief_version: b.version };
-      const t = insert("treatments", { id: newId("trt"), activation_id: conv.activation_id, brief_id: b.id, version: prev + 1, text: move.payload, source: "model",
-        idea_id: conv.idea_id, parent_id: parentId, conversation_id: conv.id, used: JSON.stringify(used), job_id: job.id, created_at: now() });
-      run("UPDATE activations SET updated_at=? WHERE id=?", now(), conv.activation_id);
+      // Stored once per author message, so a restart never makes a second copy.
+      let t = one("SELECT * FROM treatments WHERE conversation_id=? AND json_extract(used,'$.seq')=?", conv.id, last.seq);
+      if (!t) {
+        const prev = one("SELECT MAX(version) v FROM treatments WHERE activation_id=?", conv.activation_id).v || 0;
+        const used = { wishes: all("SELECT id FROM wishes WHERE activation_id=? AND deleted_at IS NULL", conv.activation_id).map((w) => w.id),
+          files: all("SELECT id FROM files WHERE activation_id=? AND deleted_at IS NULL", conv.activation_id).map((f) => f.id), brief_version: b.version, seq: last.seq };
+        t = insert("treatments", { id: newId("trt"), activation_id: conv.activation_id, brief_id: b.id, version: prev + 1, text: move.payload, source: "model",
+          idea_id: conv.idea_id, parent_id: parentId, conversation_id: conv.id, used: JSON.stringify(used), job_id: job.id, created_at: now() });
+        run("UPDATE activations SET updated_at=? WHERE id=?", now(), conv.activation_id);
+      }
+      // After the first @@TREATMENT in a conversation, the critic and the cold viewer read it once, automatically, and both go back.
+      const first = !msgs.some((m) => m.role === "assistant" && m.seq < last.seq && m.marker === "TREATMENT");
+      if (first) {
+        setLive(job.id, "critic and cold viewer reading");
+        const [critic, viewer] = await Promise.all(["critic", "viewer"].map((k) => readVersion(t, k, job.id, { auto: true })));
+        usd += critic.usd + viewer.usd;
+        const seq = addMessage(conv.id, "user", readersMessage({ critic: critic.text, viewer: viewer.text }), { note: "auto_readers" });
+        for (const r of [critic.c, viewer.c]) update("conversations", r.id, { extra: JSON.stringify({ ...JSON.parse(one("SELECT extra FROM conversations WHERE id=?", r.id).extra), sent_seq: seq, sent_to: conv.id }) });
+        fromSeq = seq; parentId = t.id; // the answer is a new version beside this one, with a fresh run of replies
+        continue;
+      }
       touch(conv.id, "done");
       return { treatment: t.id, version: t.version, usd };
     }
@@ -238,33 +253,35 @@ on("POST", "/api/treatments/:id/readers", ({ params, body }) => {
   if (!t.brief_id) throw httpError(400, "This version has no brief to read it against.");
   return { jobs: kinds.map((kind) => jobView(enqueue("version_reader", null, { treatmentId: t.id, kind }, t.activation_id))) };
 });
-registerHandler("version_reader", async ({ treatmentId, kind }, job) => {
-  const t = live("treatments", treatmentId);
+/**
+ * Runs one reader ("critic" or "viewer") on a treatment version, in fresh conversations.
+ * After a restart, what this job already finished is reused. Returns the reader's conversation.
+ */
+async function readVersion(t, kind, jobId, extra = {}) {
   const b = live("briefs", t.brief_id);
-  const ctx = { jobId: job.id, activationId: t.activation_id };
-  // After a restart, reuse what this job already finished.
-  const once = async (k, system, userText, purpose, extra = {}) => {
-    let c = one("SELECT * FROM conversations WHERE kind=? AND json_extract(extra,'$.jobId')=? AND status='done'", k, job.id);
+  const ctx = { jobId, activationId: t.activation_id };
+  const once = async (k, system, userText, purpose, more = {}) => {
+    let c = one("SELECT * FROM conversations WHERE kind=? AND json_extract(extra,'$.jobId')=? AND json_extract(extra,'$.treatment_id')=? AND status='done'", k, jobId, t.id);
     if (c) return { c, text: messagesOf(c.id).find((m) => m.role === "assistant").text, usd: 0 };
-    c = newConversation({ activation_id: t.activation_id, kind: k, brief_id: b.id, system, extra: { jobId: job.id, treatment_id: t.id, by: "user", ...extra } });
+    c = newConversation({ activation_id: t.activation_id, kind: k, brief_id: b.id, system, extra: { jobId, treatment_id: t.id, by: "user", ...extra, ...more } });
     addMessage(c.id, "user", userText);
-    setLive(job.id, purpose);
     const r = await converse({ system, messages: apiMessages(c.id), purpose, ...ctx, conversationId: c.id, effort: "medium" });
     addMessage(c.id, "assistant", r.msg.content, { text: r.text });
     touch(c.id, "done");
     return { c, text: r.text, usd: r.usd };
   };
-  if (kind === "critic") {
-    const r = await once("critic", CRITIC_SYSTEM, dated(`THE BRIEF\n\n${briefJSON(b)}\n\nTHE DRAFT\n\n${t.text}`), "critic");
-    return { reader: r.c.id, usd: r.usd };
-  }
+  if (kind === "critic") return once("critic", CRITIC_SYSTEM, dated(`THE BRIEF\n\n${briefJSON(b)}\n\nTHE DRAFT\n\n${t.text}`), "critic");
   const copy = await once("viewer_copy", `Today's date is ${today()}.`, `${VIEWER_COPY}\n\n${t.text}`, "cold viewer (copy)");
   const seen = await once("viewer", VIEWER_SYSTEM, copy.text, "cold viewer", { copy_id: copy.c.id });
-  return { reader: seen.c.id, usd: copy.usd + seen.usd };
+  return { c: seen.c, text: seen.text, usd: copy.usd + seen.usd };
+}
+registerHandler("version_reader", async ({ treatmentId, kind }, job) => {
+  setLive(job.id, kind === "critic" ? "critic reading" : "cold viewer reading");
+  const r = await readVersion(live("treatments", treatmentId), kind, job.id);
+  return { reader: r.c.id, usd: r.usd };
 });
 
-const READER_LABEL = { critic: "The critic:", viewer: "The cold viewer:" };
-/** The readers you ticked (and your note, if any) go back into the author's conversation; its answer is a new version. */
+/** The readers you ticked (at most one critic and one viewer) and your note go back into the author's conversation. */
 on("POST", "/api/treatments/:id/send", ({ params, body }) => {
   const t = live("treatments", params.id);
   const conv = conversationOf(t);
@@ -275,13 +292,11 @@ on("POST", "/api/treatments/:id/send", ({ params, body }) => {
     const x = JSON.parse(r.extra || "{}");
     if (x.treatment_id !== t.id || !["critic", "viewer"].includes(r.kind) || r.status !== "done") throw httpError(400, "Those readers didn't read this version.");
   }
+  if (readers.filter((r) => r.kind === "critic").length > 1 || readers.filter((r) => r.kind === "viewer").length > 1) throw httpError(400, "Tick at most one critic and one viewer.");
   const note = String(body.note ?? "");
   if (!readers.length && !note.trim()) throw httpError(400, "Tick a reader, or write a note.");
-  const parts = [READERS_PREFIX];
-  if (!t.conversation_id) parts.push(`The version they read (edited since you handed it over):\n\n${t.text}`);
-  for (const r of readers) parts.push(`${READER_LABEL[r.kind]}\n\n${messagesOf(r.id).find((m) => m.role === "assistant").text}`);
-  if (note.trim()) parts.push(`A note from me:\n\n${note}`);
-  const seq = addMessage(conv.id, "user", parts.join("\n\n"), { note: "readers" });
+  const words = (kind) => { const r = readers.find((x) => x.kind === kind); return r ? messagesOf(r.id).find((m) => m.role === "assistant").text : null; };
+  const seq = addMessage(conv.id, "user", readersMessage({ critic: words("critic"), viewer: words("viewer"), note: note.trim() ? note : null }), { note: "readers" });
   for (const r of readers) update("conversations", r.id, { extra: JSON.stringify({ ...JSON.parse(r.extra), sent_seq: seq, sent_to: conv.id }) });
   touch(conv.id, "running");
   return { job: jobView(enqueue("treatment", null, { conversationId: conv.id, fromSeq: seq, parentId: t.id }, conv.activation_id)) };

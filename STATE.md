@@ -10,7 +10,7 @@ _Last updated 2026-12-12 · piece 1: talents · piece 2: avatar craft · piece 3
 ```bash
 npm install          # once; the only dependency is @anthropic-ai/sdk
 npm start            # http://127.0.0.1:4317  (PORT / HOST to change)
-node test/smoke.mjs  # 47 checks on a throwaway data folder; --codex <png> adds a real Codex edit (49)
+node test/smoke.mjs  # 50 checks on a throwaway data folder; --codex <png> adds a real Codex edit (52)
 ```
 
 Keys live in `.env` (git-ignored): `ANTHROPIC_API_KEY` (set), `OPENROUTER_API_KEY` and `ELEVENLABS_API_KEY` (empty, not used yet).
@@ -76,7 +76,11 @@ They never reach the page or Codex. All data is in `data/` (SQLite `nodd.db` and
   - no move, or more than one, gets asked which move it is.
   - **Limit:** twelve replies per run. Before the twelfth, it is asked to finish. If it still hasn't, the conversation shows "stopped after twelve replies" with a box to tell it to go on.
 - **Readers, each in a fresh conversation, with your exact prompts:** the critic (brief + draft), the cold viewer (one call copies out what is seen and heard; a new conversation gets only that copy), and the colleague (brief + ideas). What they say goes back to the author after your exact sentence "It's your film. Take what's right…".
-- **Readers you call yourself:** under any treatment version, "Run the critic", "Run the cold viewer" or "Both" (same exact prompts and fresh conversations as above). Tick the ones that should go back, optionally add a note of your own, and "Send to the author". This goes into that version's author conversation as one message: "It's your film…", then each ticked reader under "The critic:" / "The cold viewer:", then "A note from me:" with your note exactly as typed. If the version is your edit, the edited text is included first, because the author never saw it. The author's answer becomes a new version, labelled "answering readers on vN". A version you wrote from scratch has no author conversation: readers can read it, but there is nothing to send it into. Tested on the copy: critic and viewer on v2, both sent with a note, and the author answered with v9 (readers ≈ $0.16).
+- **Automatic first round:** after the author's first `@@TREATMENT` in a conversation, that version is saved, then the critic and the cold viewer read it once, automatically, and both go back. The author's answer becomes a new version beside it ("answering readers on vN"). Tested on the copy: v10, then both readers, then v11 (≈ $0.29 author + $0.15 readers).
+- **Readers you call yourself (later rounds):** under any treatment version, run the critic, the cold viewer or both. Tick at most one of each, optionally add a note, and "Send to the author".
+- **The message back** is your exact wording (`readersMessage` in `server/prompts.js`, checked by the smoke test): "Two people read it." / "One person read it.", then "A COLLEAGUE, who has the brief:" and/or "A VIEWER, told only what would be seen and heard:", then "A NOTE FROM ME:", then "It's your film. … Then end with @@TREATMENT and the whole treatment as it now stands." With only a note, it is the note and that last paragraph.
+- **What the author doesn't see:** for a version that is your edit, the message goes into the conversation the original came from, and the author is not shown your edited text (your wording has no place for it). Put it in your note if it matters. A version written from scratch has no author conversation, so it can be read but not sent.
+- **Restarts:** a version is saved once per author message, so a restart mid-round can't save it twice.
 - **On the page:** each treatment conversation shows its status, cost, what the author was given, every reply with its move, what each reader said (and the viewer's copy), and what the author did next.
 - **Stored:** every message sent and received (`conversations`, `messages`), each with its cost in the ledger. Pictures and PDFs are stored as references and hash- and consent-checked again whenever they're sent. A treatment run interrupted by a restart carries on from its stored messages (tested).
 - **Additions after the talent:** the brand (name, category, products, restrictions), your wishes and your files are added after the talent when present. The ideas doc doesn't mention them; I kept them because piece 3 asked that ideas and treatments read them.

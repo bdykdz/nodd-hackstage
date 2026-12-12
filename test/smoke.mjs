@@ -148,6 +148,13 @@ try {
   r = await call("POST", `/api/conversations/${conv.id}/reply`, { text: "  " });
   check("an empty answer is refused", r.status === 400);
 
+  // the message back to the author, in the user's exact wording
+  const LAST = "It's your film. Take what's right, leave what isn't and say why, or solve it another way; keeping it as it is, is fine. Then end with @@TREATMENT and the whole treatment as it now stands.";
+  check("message back: two readers and a note", P.readersMessage({ critic: "C", viewer: "V", note: "N  n" }) ===
+    `Two people read it.\n\nA COLLEAGUE, who has the brief:\nC\n\nA VIEWER, told only what would be seen and heard:\nV\n\nA NOTE FROM ME:\nN  n\n\n${LAST}`);
+  check("message back: one reader", P.readersMessage({ viewer: "V" }) === `One person read it.\n\nA VIEWER, told only what would be seen and heard:\nV\n\n${LAST}`);
+  check("message back: only a note", P.readersMessage({ note: "Just this." }) === `Just this.\n\n${LAST}`);
+
   // readers you run yourself on a version
   const mine = act.treatments.find((t) => t.text === "my own");
   r = await call("POST", `/api/treatments/${mine.id}/readers`, { kinds: ["colleague"] });

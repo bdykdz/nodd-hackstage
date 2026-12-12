@@ -109,3 +109,21 @@ export const VIEWER_SYSTEM = `You're shown an advertisement, written out as what
 export const COLLEAGUE_SYSTEM = `A colleague is thinking about an advertisement and has some ideas, most of them unfinished. You have the client's brief. For each, say briefly what is in it: what one would see, hear or feel that is its own, and what it could be for this client. Don't rewrite them or add to them. If one of them seems to you the one, say so and why; if not, don't.`;
 
 export const READERS_PREFIX = "It's your film. Take what's right, leave what isn't and say why, or solve it another way; keeping it as it is, is fine.";
+
+/**
+ * The message that takes readers' words back to the author (the user's exact wording).
+ * Only the readers that were ticked, and the user's note if any. One reader: "One person read it."
+ * Only a note: just the note and the last paragraph.
+ */
+export const READERS_BACK_LAST = "It's your film. Take what's right, leave what isn't and say why, or solve it another way; keeping it as it is, is fine. Then end with @@TREATMENT and the whole treatment as it now stands.";
+export function readersMessage({ critic = null, viewer = null, note = null } = {}) {
+  const n = (critic != null ? 1 : 0) + (viewer != null ? 1 : 0);
+  const hasNote = note != null && String(note).trim() !== "";
+  if (!n) return hasNote ? `${note}\n\n${READERS_BACK_LAST}` : READERS_BACK_LAST;
+  const parts = [n === 2 ? "Two people read it." : "One person read it."];
+  if (critic != null) parts.push(`A COLLEAGUE, who has the brief:\n${critic}`);
+  if (viewer != null) parts.push(`A VIEWER, told only what would be seen and heard:\n${viewer}`);
+  if (hasNote) parts.push(`A NOTE FROM ME:\n${note}`);
+  parts.push(READERS_BACK_LAST);
+  return parts.join("\n\n");
+}

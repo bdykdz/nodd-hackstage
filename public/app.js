@@ -817,7 +817,11 @@ function versionReaders(t) {
     jobLines(["version_reader"], (j) => j.status === "failed" && j.payload.treatmentId === t.id),
     rs.map((r) => h("div", { class: `msg nodd ${r.kind}`, style: "margin-left:0" },
       h("label", { class: "inline who" },
-        h("input", { type: "checkbox", checked: ticked.includes(r.id), onchange: (e) => { e.target.checked ? ticked.push(r.id) : ticked.splice(ticked.indexOf(r.id), 1); render(); } }),
+        h("input", { type: "checkbox", checked: ticked.includes(r.id), onchange: (e) => {
+          // at most one critic and one viewer go back together
+          for (const o of rs) if (o.kind === r.kind && ticked.includes(o.id)) ticked.splice(ticked.indexOf(o.id), 1);
+          if (e.target.checked) ticked.push(r.id);
+          render(); } }),
         `${r.kind === "critic" ? "The critic" : "The cold viewer"} · ${fmtTime(r.created_at)} · ${usd(r.usd)}${r.sent_seq != null ? " · sent to the author" : ""}`),
       r.copy ? h("details", {}, h("summary", { class: "small" }, "What the viewer was shown (the copy of what is seen and heard)"), h("div", { class: "msg-text" }, r.copy)) : null,
       h("div", { class: "msg-text" }, r.text))),
@@ -825,13 +829,13 @@ function versionReaders(t) {
       field(k("note"), "", { area: true, rows: 2, placeholder: "A note of your own (optional), sent exactly as typed" }),
       h("div", { class: "row", style: "margin-top:6px" },
         h("button", { class: "primary", disabled: conv.status === "running", onclick: send }, "Send to the author"),
-        h("span", { class: "muted small" }, conv.status === "running" ? "The author is working in that conversation." : `Goes into the same conversation after “It’s your film…”. Its answer becomes a new version beside v${t.version}.`)))
+        h("span", { class: "muted small" }, conv.status === "running" ? "The author is working in that conversation." : `One critic and one viewer at most. Goes into the same conversation; its answer becomes a new version beside v${t.version}.`)))
       : h("p", { class: "muted small" }, "You wrote this version from scratch, so there is no author conversation to send it into; the readers can still read it."));
 }
 
 const CONV_STATUS = { running: "working", questions: "has questions for you", unfinished: "stopped after twelve replies", done: "handed over", failed: "failed" };
 const NOTE_LABEL = { more: "Nodd: go on", read: "The craft note it asked for", critic: "Sent back: what the critic said", viewer: "Sent back: what the cold viewer made of it",
-  colleague: "Sent back: what the colleague saw", readers: "Sent back by you: the readers you ticked, and your note", which: "Nodd asked which move it is", user: "Your answer", treatment: "Nodd" };
+  colleague: "Sent back: what the colleague saw", readers: "Sent back by you: the readers you ticked, and your note", auto_readers: "Sent back automatically after the first treatment: the critic and the cold viewer", which: "Nodd asked which move it is", user: "Your answer", treatment: "Nodd" };
 function markedText(text) {
   return h("div", { class: "msg-text" }, String(text || "").split("\n").map((l) => /^\s*@@[A-Z]+/.test(l) ? h("div", { class: "move" }, l) : h("div", {}, l || "\u00a0")));
 }
