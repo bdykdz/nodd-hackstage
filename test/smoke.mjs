@@ -855,6 +855,24 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
         e1?.versions?.every((v) => v.card && ["running", "failed", "done"].includes(v.card.status)) && ["failed", "done"].includes(e2?.versions?.[0]?.card?.status) && n === 1,
         JSON.stringify({ c1: e1?.versions?.map((v) => v.card), c2: e2?.versions?.map((v) => v.card), n }));
     }
+    { // the roster (2.01–2.03) and checking the style profile: a change is a new line, the old one kept as removed
+      const R = await (await A("GET", "/agency/roster", null, cookie)).json();
+      const c = R.creators?.[0];
+      const v0 = c && await (await A("GET", `/agency/roster/${c.id}`, null, cookie)).json();
+      const added = await (await A("POST", `/agency/roster/${c.id}/style`, { section: "tone", text: "Calm, dry" }, cookie)).json();
+      const line = added.style.find((x) => x.key === "tone").lines.find((l) => l.text === "Calm, dry");
+      const changed = await (await A("PUT", `/agency/roster/${c.id}/style/${line.id}`, { text: "Calm, very dry" }, cookie)).json();
+      const nl = changed.style.find((x) => x.key === "tone").lines.find((l) => l.text === "Calm, very dry");
+      const { DatabaseSync } = await import("node:sqlite");
+      const old = new DatabaseSync(path.join(DATA, "nodd.db")).prepare("SELECT deleted_at FROM dna WHERE id=?").get(line.id);
+      const gone = await (await A("DELETE", `/agency/roster/${c.id}/style/${nl.id}`, null, cookie)).json();
+      const empty = await A("POST", `/agency/roster/${c.id}/style`, { section: "tone", text: " " }, cookie);
+      const nope = await A("GET", "/agency/roster/tal_nope", null, cookie);
+      check("roster: creators with Ready or not; a creator's page has the six rows; a line added, changed (a new line, the old kept) and removed; empty lines and unknown creators refused",
+        R.creators.length >= 1 && typeof c.ready === "boolean" && v0.style.map((x) => x.key).join() === "hooks,formats,tone,pacing,phrases,likes" && v0.setup.length === 4
+        && line && !line.proposed && nl && nl.id !== line.id && !!old?.deleted_at && !gone.style.find((x) => x.key === "tone").lines.some((l) => l.id === nl.id)
+        && empty.status === 400 && nope.status === 404, JSON.stringify({ c, keys: v0?.style?.map((x) => x.key) }));
+    }
     { // the language: kept per user; errors come as a key the app puts into words
       const bad = await A("PUT", "/agency/me", { lang: "fr" }, cookie), badJ = await bad.json();
       const ok = await A("PUT", "/agency/me", { lang: "ro" }, cookie), me = await (await A("GET", "/agency/me", null, cookie)).json();

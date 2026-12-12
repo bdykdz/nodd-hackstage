@@ -2,7 +2,7 @@
 // 1 the brief as the brand wrote it (Nodd reads brand, product, category, goal, placement), 2 deadline, 3 audience,
 // 4 brand rules (optional), 5 creator. "Find creators" saves the campaign.
 import { useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { AnimatePresence, motion } from "motion/react";
@@ -22,10 +22,11 @@ const fridayAfter = (d: Date) => plusDays(d, ((5 - d.getDay() + 7) % 7) || 7);
 
 export function NewBrief() {
   const nav = useNavigate(), qc = useQueryClient(), { t, te, dayLong, month } = useT();
+  const preset = new URLSearchParams(useLocation().search).get("creator") || ""; // "Start a campaign with …" on a creator's page
   const review = useQuery({ queryKey: ["review"], queryFn: () => api<Review>("GET", "/review") });
   const today = new Date(), thisFri = fridayAfter(today), nextFri = plusDays(thisFri, 7);
   const { register, watch, setValue } = useForm<Form>({
-    defaultValues: { text: "", due: iso(thisFri), dueMode: "this", country: "Romania", age: "18–24", gender: "All", rules: [], named: "no", creator: "" },
+    defaultValues: { text: "", due: iso(thisFri), dueMode: "this", country: "Romania", age: "18–24", gender: "All", rules: [], named: preset ? "yes" : "no", creator: preset },
   });
   const f = watch();
   const [step, setStep] = useState(0);

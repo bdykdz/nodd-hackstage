@@ -1,0 +1,176 @@
+// 2.02 a Ready creator · 2.03 a creator whose setup isn't finished. The profile, the style profile the agency checks (Nodd's
+// proposed lines are kept, changed or removed; the agency can add its own), the twin, the creator's rules (read only) and
+// past campaigns. Audience and followers wait for the TikTok package.
+import { useState } from "react";
+import { Link, useParams } from "react-router-dom";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { motion } from "motion/react";
+import { ArrowLeft, Check, PencilSimple, Plus, Sparkle, X } from "@phosphor-icons/react";
+import { api, type CreatorPage, type Review, type StyleLine } from "../api";
+import { TopNav } from "../components/TopNav";
+import { Spinner } from "../components/Spinner";
+import { Face, ReadyBadge } from "./Roster";
+import { first } from "./Campaign";
+import { useT } from "../i18n";
+
+export function Creator() {
+  const { id = "" } = useParams(), qc = useQueryClient(), { t, te, dayMonth, dayMonthYear } = useT();
+  const review = useQuery({ queryKey: ["review"], queryFn: () => api<Review>("GET", "/review") });
+  const q = useQuery({ queryKey: ["creator", id], queryFn: () => api<CreatorPage>("GET", `/roster/${id}`) });
+  const d = q.data;
+  const [editing, setEditing] = useState(false);
+  const act = useMutation({
+    mutationFn: ({ m, path, body }: { m: string; path: string; body?: unknown }) => api<CreatorPage>(m, `/roster/${id}${path}`, body),
+    onSuccess: (x) => { qc.setQueryData(["creator", id], x); qc.invalidateQueries({ queryKey: ["roster"] }); },
+  });
+  const edit = editing || !!d?.proposed;
+  return (
+    <div className="nd flex min-h-screen flex-col bg-bg">
+      <TopNav review={review.data?.review} />
+      {q.isPending ? <main className="flex-1" aria-busy="true" /> : q.isError ? <main className="p-8"><p className="body text-changes" role="alert">{te(q.error)}</p></main> : d && (
+        <div className="flex min-w-0 flex-1 flex-wrap">
+          <section className="flex min-w-0 flex-[1_1_560px] flex-col gap-6 p-8">
+            <div className="body-s flex items-center gap-1 text-ink-muted">
+              <Link to="/roster" className="inline-flex items-center gap-1 font-semibold text-ink no-underline"><ArrowLeft />{t("nav.roster")}</Link> / {d.name}
+            </div>
+            <div className="flex items-center gap-6">
+              <Face c={d} size={120} />
+              <div className="flex flex-col gap-2">
+                <h1 className="display-l m-0">{d.name}</h1>
+                <span className="flex flex-wrap items-center gap-3"><ReadyBadge ready={d.ready} /><span className="body-s text-ink-muted">{t("creator.joined", { date: dayMonth(d.joined) })}</span></span>
+              </div>
+            </div>
+
+            <div className="nd-card flex flex-col gap-3 p-6">
+              <span className="label">{t("creator.profile")}</span>
+              <Facts rows={[
+                [t("roster.niches"), d.niches || "—"],
+                [t("roster.audience"), d.audience || <span className="text-ink-muted">{t("roster.notKnown")}</span>],
+                [t("creator.followers"), d.followers || <span className="text-ink-muted">{t("roster.notKnown")}</span>],
+                ...(d.handle ? [[t("creator.handle"), d.handle] as [string, string]] : []),
+              ]} />
+            </div>
+
+            <div className="nd-card flex flex-col gap-4 p-6">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <span className="label">{t("creator.style")} <span className="caption font-normal text-ink-muted">· {t("creator.styleBy")}</span></span>
+                {!d.proposed && <button className="nd-btn nd-btn--ghost h-9" onClick={() => setEditing(!editing)}>{editing ? <><Check />{t("creator.done")}</> : <><PencilSimple />{t("creator.edit")}</>}</button>}
+              </div>
+              {!!d.proposed && (
+                <div className="nd-alert nd-alert--info"><span className="nd-alert__icon"><Sparkle weight="fill" /></span>
+                  <span className="nd-alert__text">{t("creator.proposed", { n: d.proposed, first: first(d.name) })}</span>
+                  <span className="nd-alert__actions"><button className="nd-btn nd-btn--primary h-9" disabled={act.isPending} onClick={() => act.mutate({ m: "POST", path: "/style/keep-all" })}>{act.isPending ? <Spinner /> : <Check />}{t("creator.looksRight")}</button></span>
+                </div>
+              )}
+              <div className="flex flex-col">
+                {d.style.map((s, i) => (
+                  <div key={s.key} className={`flex flex-wrap gap-x-6 gap-y-2 py-3 ${i ? "border-t border-line" : ""}`}>
+                    <span className="body-s w-[170px] flex-none text-ink-muted">{t(`style.${s.key}`)}</span>
+                    <div className="flex min-w-0 flex-[1_1_300px] flex-col gap-1.5">
+                      {!s.lines.length && !edit && <span className="body-s text-ink-muted">—</span>}
+                      {s.lines.map((l) => <Line key={l.id} l={l} edit={edit} busy={act.isPending}
+                        keep={() => act.mutate({ m: "POST", path: `/style/${l.id}/keep` })}
+                        change={(text) => act.mutate({ m: "PUT", path: `/style/${l.id}`, body: { text } })}
+                        remove={() => act.mutate({ m: "DELETE", path: `/style/${l.id}` })} />)}
+                      {edit && <AddLine busy={act.isPending} add={(text) => act.mutate({ m: "POST", path: "/style", body: { section: s.key, text } })} />}
+                    </div>
+                  </div>
+                ))}
+              </div>
+              {act.isError && <span className="body-s text-changes" role="alert">{te(act.error)}</span>}
+            </div>
+          </section>
+
+          <section className="flex min-w-0 flex-[1_1_520px] flex-col gap-6 p-8">
+            {!d.ready && (
+              <div className="nd-card flex flex-col gap-4 p-6">
+                <span className="label">{t("creator.setupTitle")}</span>
+                <ol className="m-0 flex list-none flex-col gap-3 p-0">
+                  {d.setup.map((s, i) => {
+                    const now = !s.done && d.setup.slice(0, i).every((x) => x.done);
+                    return (
+                      <li key={s.k} className={`body flex items-center gap-3 ${s.done ? "" : now ? "font-semibold" : "text-ink-muted"}`}>
+                        {s.done ? <span className="flex h-6 w-6 flex-none items-center justify-center rounded-full bg-surface-dark text-ink-inverse"><Check weight="bold" size={14} /></span>
+                          : <span className="flex h-6 w-6 flex-none items-center justify-center rounded-full" style={{ boxShadow: "inset 0 0 0 2px var(--line-control)" }}>{now && <span className="h-2.5 w-2.5 rounded-full bg-ink" />}</span>}
+                        {t(s.k, { first: first(d.name) })}
+                      </li>
+                    );
+                  })}
+                </ol>
+                <span className="body-s text-ink-muted">{t("creator.setupNote", { first: first(d.name) })}</span>
+              </div>
+            )}
+            <div className="nd-card flex flex-col gap-4 p-6">
+              <span className="label">{t("creator.twin")}</span>
+              {d.photo ? <div className="flex flex-col gap-2">
+                <img src={d.photo} alt="" className="block h-[280px] w-[210px] object-cover" style={{ objectPosition: "center 25%", borderRadius: "var(--radius-m) var(--radius-m) var(--radius-m) var(--radius-tail)" }} />
+                <span className="caption text-ink-muted">{t("camp.twin", { name: first(d.name) })}</span></div>
+                : <span className="body-s text-ink-muted">{t("creator.noTwin")}</span>}
+              <span className="caption text-ink-muted">{t("creator.looksLater")}</span>
+            </div>
+            <div className="nd-card flex flex-col gap-3 p-6">
+              <span className="label">{t("creator.rules")} <span className="caption font-normal text-ink-muted">· {t("creator.rulesBy")}</span></span>
+              <Facts rows={[
+                [t("creator.refused"), d.rules.refused.length ? d.rules.refused.join(", ") : t("brief.none")],
+                [t("creator.permission"), d.rules.synthetic ? t("allow.synthetic") : d.rules.until ? dayMonthYear(d.rules.until) : "—"],
+                [t("creator.exclusive"), d.rules.exclusive.length ? d.rules.exclusive.map((e) => [e.brand, e.category && t("creator.forCat", { cat: e.category }), e.until && t("creator.until", { date: dayMonthYear(e.until) })].filter(Boolean).join(" ")).join("; ") : t("brief.none")],
+              ]} />
+            </div>
+            {!!d.past.length && (
+              <div className="nd-card flex flex-col gap-3 p-6">
+                <span className="label">{t("creator.past")}</span>
+                <Facts rows={d.past.map((p) => [p.brand, <Link key={p.id} to={`/campaigns/${p.id}`} className="text-ink">{p.title || t("creator.campaign")}</Link>])} />
+              </div>
+            )}
+            <div className="mt-auto flex flex-wrap items-center justify-end gap-3">
+              <Link className="nd-btn nd-btn--primary" to={`/campaigns/new?creator=${d.id}`} aria-disabled={!d.ready} style={d.ready ? undefined : { opacity: 0.45, pointerEvents: "none" }}><Plus />{t("creator.start", { first: first(d.name) })}</Link>
+            </div>
+          </section>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Facts({ rows }: { rows: [string, React.ReactNode][] }) {
+  return (
+    <dl className="m-0 flex flex-col gap-2.5">
+      {rows.map(([k, v], i) => <div key={i} className="flex gap-6"><dt className="body-s w-[150px] flex-none text-ink-muted">{k}</dt><dd className="body-s m-0 min-w-0">{v}</dd></div>)}
+    </dl>
+  );
+}
+
+function Line({ l, edit, busy, keep, change, remove }: { l: StyleLine; edit: boolean; busy: boolean; keep: () => void; change: (t: string) => void; remove: () => void }) {
+  const { t } = useT();
+  const [text, setText] = useState<string | null>(null);
+  if (text != null) return (
+    <form className="flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); if (text.trim()) { change(text); setText(null); } }}>
+      <input className="nd-input h-10 flex-1" value={text} autoFocus onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === "Escape" && setText(null)} aria-label={t("creator.changeLine")} />
+      <button type="submit" className="nd-btn nd-btn--primary nd-btn--icon h-10 w-10" disabled={busy || !text.trim()} aria-label={t("creator.save")}><Check /></button>
+      <button type="button" className="nd-btn nd-btn--ghost nd-btn--icon h-10 w-10" onClick={() => setText(null)} aria-label={t("common.cancel")}><X /></button>
+    </form>
+  );
+  return (
+    <motion.div layout className="group flex items-start gap-2">
+      <span className={`body-s min-w-0 flex-1 ${l.proposed ? "rounded-s bg-accent-soft/40 px-2 py-0.5" : ""}`}>{l.text}{l.proposed && <span className="caption ml-2 text-ink-muted">{t("creator.proposedTag")}</span>}</span>
+      {edit && <span className="flex flex-none gap-1">
+        {l.proposed && <button className="nd-btn nd-btn--ghost nd-btn--icon h-8 w-8" disabled={busy} onClick={keep} aria-label={t("creator.keep")} title={t("creator.keep")}><Check /></button>}
+        <button className="nd-btn nd-btn--ghost nd-btn--icon h-8 w-8" disabled={busy} onClick={() => setText(l.text)} aria-label={t("creator.changeLine")} title={t("creator.changeLine")}><PencilSimple /></button>
+        <button className="nd-btn nd-btn--ghost nd-btn--icon h-8 w-8" disabled={busy} onClick={remove} aria-label={t("creator.remove")} title={t("creator.remove")}><X /></button>
+      </span>}
+    </motion.div>
+  );
+}
+
+function AddLine({ busy, add }: { busy: boolean; add: (t: string) => void }) {
+  const { t } = useT();
+  const [text, setText] = useState<string | null>(null);
+  if (text == null) return <button className="nd-btn nd-btn--ghost h-8 self-start px-2" onClick={() => setText("")}><Plus />{t("creator.addLine")}</button>;
+  return (
+    <form className="flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); if (text.trim()) { add(text); setText(null); } }}>
+      <input className="nd-input h-10 flex-1" value={text} autoFocus onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === "Escape" && setText(null)} aria-label={t("creator.addLine")} />
+      <button type="submit" className="nd-btn nd-btn--primary nd-btn--icon h-10 w-10" disabled={busy || !text.trim()} aria-label={t("common.add")}><Check /></button>
+      <button type="button" className="nd-btn nd-btn--ghost nd-btn--icon h-10 w-10" onClick={() => setText(null)} aria-label={t("common.cancel")}><X /></button>
+    </form>
+  );
+}

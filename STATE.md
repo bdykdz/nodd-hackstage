@@ -315,6 +315,8 @@ The real UI, built from the agency handoff (46 screens, the build spec, the desi
 - *Creators reach Nodd past Cloudflare Access* through a bypass the user sets for /c/*, /api/creator/* and /api/auth/*; Better Auth with the emailed code protects them (creator emails to be allowed once invites exist).
 - *TikTok:* the user brings a package (pg dumps) with the creators' TikTok data; nothing reads TikTok until then. The user also gives the reference photos; real people's photos still go only to Higgsfield. Smoke: 240 checks.
 
+**2.01–2.03 Roster (2026-12-12; server/agency-roster.js, /roster and /roster/:id):** every creator with niches, audience (not known until the TikTok package), past brands and Ready or "Setup not finished"; a creator's page with the profile, the style profile (six rows; Nodd's proposed lines are kept, changed or removed one by one, or all kept with "Looks right"; the agency adds its own; a changed line is a new line and the old one is kept as removed), the setup steps when not Ready, the twin's picture, their rules read only, past campaigns, and "Start a campaign with …" (opens the new brief with them named). The TikTok package and adding a creator with the invite (2.04–2.07) are on hold until the user puts the package on the VPS. Smoke: 241 checks.
+
 ### To fix in the agency app (noted 2026-12-12)
 - "Invite" on the shortlist picks the creator straight away: a real invite (4.01 invite sent, waiting; 4.02 declined) needs creators who sign in.
 - The shortlist knows no audience figures (followers, ages, views): Nodd has none for its creators yet, so the reasons come only from DNA, rules and past campaigns.
