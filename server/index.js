@@ -19,9 +19,12 @@ import { approvalFile, exportExtra, exportFile, uploadVideo, videoFile } from ".
 import { audioRefFile, chosenVersionFile, clipFile, pubFile, uploadAudioRef } from "./clips.js";
 import { readVerified } from "./media.js";
 import { startWorker } from "./jobs.js";
+import { agencyApi } from "./agency.js";
 
 const PUBLIC = path.join(ROOT, "public");
-const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml" };
+const WEB = path.join(ROOT, "web", "dist"); // the agency app (npm run build in web/), served at /app
+const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml",
+  ".png": "image/png", ".jpg": "image/jpeg", ".woff2": "font/woff2", ".json": "application/json; charset=utf-8" };
 
 function send(res, status, body, type = "application/json; charset=utf-8") {
   res.writeHead(status, { "content-type": type, "cache-control": "no-store" });
@@ -80,6 +83,7 @@ const server = http.createServer(async (req, res) => {
       const up = req.method === "POST" && url.pathname.match(/^\/api\/activations\/([^/]+)\/videos$/);
       if (up) return send(res, 200, await uploadVideo(req, up[1], url.searchParams.get("name"), url.searchParams.get("song") ? "song" : "upload")); // raw bytes, streamed to disk
       const body = ["POST", "PATCH", "PUT"].includes(req.method) ? await readBody(req) : {};
+      if (await agencyApi(req, res, url, body, send)) return;
       return send(res, 200, await handleApi(req, url, body));
     }
     const m = url.pathname.match(/^\/media\/(img_[a-f0-9]+)$/);
@@ -107,6 +111,14 @@ const server = http.createServer(async (req, res) => {
     const am = url.pathname.match(/^\/a\/([a-f0-9]{48})(?:\/(film|approved))?$/);
     if (am && am[2]) return sendFile(req, res, approvalFile(am[1], am[2]));
     if (am) return send(res, 200, fs.readFileSync(path.join(PUBLIC, "approve.html")), TYPES[".html"]);
+    if (url.pathname === "/app" || url.pathname.startsWith("/app/")) { // the agency app: its files, else its index.html (client-side routes)
+      let f = path.normalize(path.join(WEB, url.pathname.slice(4) || "/"));
+      if (!f.startsWith(WEB) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) f = path.join(WEB, "index.html");
+      if (!fs.existsSync(f)) return send(res, 503, "The agency app isn't built yet (cd web && npm run build).", "text/plain; charset=utf-8");
+      const hashed = /\/assets\/.+-[A-Za-z0-9_-]{8,}\.(js|css)$/.test(f);
+      res.writeHead(200, { "content-type": TYPES[path.extname(f)] || "application/octet-stream", "cache-control": hashed ? "public, max-age=31536000, immutable" : "no-store" });
+      return res.end(fs.readFileSync(f));
+    }
     let file = path.normalize(path.join(PUBLIC, url.pathname === "/" ? "index.html" : url.pathname));
     if (!file.startsWith(PUBLIC) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(PUBLIC, "index.html");
     send(res, 200, fs.readFileSync(file), TYPES[path.extname(file)] || "application/octet-stream");

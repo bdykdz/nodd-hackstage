@@ -1,0 +1,81 @@
+/* Nodd — generated from tokens.json */
+:root, [data-theme="light"] {
+  --bg: #EEEDE8;
+  --surface: #FFFFFF;
+  --surface-sunk: #E1E0DA;
+  --surface-dark: #111214;
+  --surface-dark-raised: #26272C;
+  --ink: #111214;
+  --ink-muted: #575965;
+  --ink-inverse: #FFFFFF;
+  --ink-inverse-muted: #B9BAC2;
+  --accent: #2639D9;
+  --on-accent: #FFFFFF;
+  --accent-soft: #C5D3FF;
+  --accent-bright: #6F82FF;
+  --approved: var(--accent);
+  --approved-soft: #E3E8FF;
+  --changes: #A63D10;
+  --changes-soft: #FBE2D5;
+  --waiting: var(--ink-muted);
+  --waiting-soft: var(--surface-sunk);
+  --expired: #8A1C1C;
+  --expired-soft: #F7DEDE;
+  --change-mark: #FFE58A;
+  --line: #DCDBD5;
+  --line-control: #767884;
+  --focus: var(--accent);
+  --focus-on-dark: var(--accent-soft);
+  --scrim: rgba(17, 18, 20, 0.48);
+  --shadow-hairline: 0 0 0 1px #DCDBD5;
+  --shadow-lift: 0 14px 30px -18px rgba(17, 18, 20, 0.35);
+  --shadow-float: 0 18px 40px -20px rgba(17, 18, 20, 0.4);
+}
+:root {
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
+  --radius-xs: 6px;
+  --radius-s: 10px;
+  --radius-m: 18px;
+  --radius-l: 26px;
+  --radius-xl: 30px;
+  --radius-tail: 8px;
+  --radius-pill: 999px;
+  --duration-instant: 120ms;
+  --duration-quick: 200ms;
+  --duration-move: 320ms;
+  --duration-moment: 1200ms;
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ease-enter: cubic-bezier(0.05, 0.7, 0.1, 1);
+  --ease-exit: cubic-bezier(0.3, 0, 0.8, 0.15);
+  --touch-min: 44px;
+  --control-h: 44px;
+  --control-h-touch: 56px;
+  --tabbar-h: 64px;
+  --phone-w: 390px;
+  --content-max: 1200px;
+  --font-display: "Unbounded", "Arial Black", system-ui, sans-serif;
+  --font-sans: "Geist", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+.display-xl { font-family: var(--font-display); font-size: 56px; line-height: 1.0; font-weight: 800; letter-spacing: -0.03em; }
+.display-l { font-family: var(--font-display); font-size: 40px; line-height: 1.05; font-weight: 800; letter-spacing: -0.03em; }
+.display-m { font-family: var(--font-display); font-size: 30px; line-height: 1.1; font-weight: 800; letter-spacing: -0.02em; }
+.display-s { font-family: var(--font-display); font-size: 26px; line-height: 1.15; font-weight: 800; letter-spacing: -0.02em; }
+.title { font-family: var(--font-sans); font-size: 18px; line-height: 1.35; font-weight: 600; }
+.body-l { font-family: var(--font-sans); font-size: 18px; line-height: 1.5; font-weight: 400; }
+.body { font-family: var(--font-sans); font-size: 16px; line-height: 1.5; font-weight: 400; }
+.body-s { font-family: var(--font-sans); font-size: 14px; line-height: 1.45; font-weight: 400; }
+.label { font-family: var(--font-sans); font-size: 15px; line-height: 1.2; font-weight: 600; }
+.caption { font-family: var(--font-sans); font-size: 12px; line-height: 1.35; font-weight: 500; }
+.overline { font-family: var(--font-sans); font-size: 12px; line-height: 1.2; font-weight: 700; letter-spacing: 0.08em; }
+.script { font-family: var(--font-sans); font-size: 19px; line-height: 1.4; font-weight: 500; }
+.timecode { font-family: var(--font-mono); font-size: 13px; line-height: 1.3; font-weight: 500; }

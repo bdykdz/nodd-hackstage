@@ -1,0 +1,58 @@
+/* The design system first (tokens, then the nd- components), then Tailwind with its theme mapped to the same tokens. */
+@import "./ds/bundle.css";
+@import "./ds/tokens.css";
+@import "tailwindcss";
+
+@theme inline {
+  --color-*: initial;
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-sunk: var(--surface-sunk);
+  --color-surface-dark: var(--surface-dark);
+  --color-surface-dark-raised: var(--surface-dark-raised);
+  --color-ink: var(--ink);
+  --color-ink-muted: var(--ink-muted);
+  --color-ink-inverse: var(--ink-inverse);
+  --color-ink-inverse-muted: var(--ink-inverse-muted);
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-on-accent: var(--on-accent);
+  --color-changes: var(--changes);
+  --color-expired: var(--expired);
+  --color-line: var(--line);
+  --color-line-control: var(--line-control);
+  --spacing: var(--space-1);
+  --radius-xs: var(--radius-xs);
+  --radius-s: var(--radius-s);
+  --radius-m: var(--radius-m);
+  --radius-l: var(--radius-l);
+  --radius-xl: var(--radius-xl);
+  --radius-tail: var(--radius-tail);
+  --radius-pill: var(--radius-pill);
+  --shadow-hairline: var(--shadow-hairline);
+  --shadow-lift: var(--shadow-lift);
+  --shadow-float: var(--shadow-float);
+  --font-display: var(--font-display);
+  --font-sans: var(--font-sans);
+  --font-mono: var(--font-mono);
+  --container-content: var(--content-max);
+  --ease-standard: var(--ease-standard);
+  --ease-enter: var(--ease-enter);
+  --ease-exit: var(--ease-exit);
+}
+
+html, body { margin: 0; background: var(--bg); }
+a { color: inherit; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+/* the signature corner on card-like surfaces drawn here (nd-card has it already) */
+.corner-l { border-radius: var(--radius-l) var(--radius-l) var(--radius-l) var(--radius-tail); }
+.corner-m { border-radius: var(--radius-m) var(--radius-m) var(--radius-m) var(--radius-tail); }
+/* hover: one step on the surface scale; outline buttons darken the border to ink */
+.nd-btn--outline:hover { box-shadow: inset 0 0 0 1.5px var(--ink); }
+.nd-btn--ghost:hover { background: var(--surface-sunk); }
+.row-link:hover { background: var(--bg); }
+.card-link:hover { box-shadow: var(--shadow-hairline), var(--shadow-lift); }
+.nd-btn[aria-disabled="true"], .nd-btn:disabled { pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { * { transition-duration: var(--duration-quick) !important; animation: none !important; } }
+/* the design system's .overline is a type style; Tailwind also has an `overline` text-decoration utility */
+.overline { text-decoration-line: none; }

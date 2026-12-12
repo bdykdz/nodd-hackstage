@@ -1,0 +1,27 @@
+import { Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import { api, type Me } from "./api";
+import { SignIn } from "./pages/SignIn";
+import { Campaigns } from "./pages/Campaigns";
+
+export function useMe() {
+  return useQuery({ queryKey: ["me"], queryFn: () => api<Me>("GET", "/me"), staleTime: 60_000 });
+}
+
+/** Signed-in screens only; anyone else goes to /sign-in and comes back after. */
+function Signed({ children }: { children: React.ReactNode }) {
+  const me = useMe(), loc = useLocation();
+  if (me.isPending) return <div className="nd min-h-screen bg-bg" aria-busy="true" />;
+  if (me.isError) return <Navigate to="/sign-in" replace state={{ from: loc.pathname + loc.search }} />;
+  return <>{children}</>;
+}
+
+export function App() {
+  return (
+    <Routes>
+      <Route path="/sign-in" element={<SignIn />} />
+      <Route path="/campaigns" element={<Signed><Campaigns /></Signed>} />
+      <Route path="*" element={<Navigate to="/campaigns" replace />} />
+    </Routes>
+  );
+}

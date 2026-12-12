@@ -9,7 +9,8 @@ const ROOT = path.resolve(import.meta.dirname, "..");
 const DATA = path.join(ROOT, ".cache", "test-data");
 fs.rmSync(DATA, { recursive: true, force: true });
 const PORT = 4391, B = `http://127.0.0.1:${PORT}`;
-const srv = spawn("node", ["server/index.js"], { cwd: ROOT, env: { ...process.env, PORT, NODD_DATA: DATA, NODD_VIDEO_MODELS: "test/fixtures/video-models.json", OPENROUTER_API_KEY: "dummy-smoke-never-sent", HIGGSFIELD_API_KEY: "dummy-smoke-never-sent", NODD_FAKE_OPENROUTER: "1", NODD_NO_CLAUDE: "1", ELEVENLABS_API_KEY: "dummy-smoke-never-sent", NODD_FAKE_ELEVENLABS: "1" }, stdio: ["ignore", "pipe", "inherit"] });
+const srv = spawn("node", ["server/index.js"], { cwd: ROOT, env: { ...process.env, PORT, NODD_DATA: DATA, NODD_VIDEO_MODELS: "test/fixtures/video-models.json", OPENROUTER_API_KEY: "dummy-smoke-never-sent", HIGGSFIELD_API_KEY: "dummy-smoke-never-sent", AGENCY_EMAILS: "as@smoke.test", NODD_FAKE_OPENROUTER: "1", NODD_NO_CLAUDE: "1", ELEVENLABS_API_KEY: "dummy-smoke-never-sent", NODD_FAKE_ELEVENLABS: "1" }, stdio: ["ignore", "pipe", "inherit"] });
+let srvOut = ""; srv.stdout.on("data", (d) => { srvOut += d; });
 await new Promise((r) => srv.stdout.on("data", (d) => String(d).includes("running") && r()));
 
 const call = async (m, p, body) => {
@@ -776,6 +777,27 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
   const shapeDoc = ddoc.split("### A shape that has worked\n")[1].split("\n### ")[0].trim();
   check("the opening message has the note “A shape that has worked” in full, after the model facts, under THE SHAPE TO WRITE IN",
     shapeDoc.startsWith("Write in this shape unless the film clearly needs another") && op.includes(`THE SHAPE TO WRITE IN\n\n${shapeDoc}`) && at("THE VIDEO MODEL") < at("THE SHAPE TO WRITE IN") && at("THE SHAPE TO WRITE IN") < at("The craft notes you can open with @@READ:") && /\n- A shape that has worked\n/.test(op));
+
+  // --- the agency app: email, then a 6-digit code; everything else needs the session
+  {
+    const A = (m, p, body, cookie) => fetch(`${B}/api/agency${p}`, { method: m, headers: { "content-type": "application/json", ...(cookie ? { cookie } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    const no = await A("GET", "/campaigns");
+    await A("POST", "/sign-in/code", { email: "someone@else.test" });
+    const sent = await (await A("POST", "/sign-in/code", { email: "AS@smoke.test" })).json();
+    await new Promise((res) => setTimeout(res, 200));
+    const code = [...srvOut.matchAll(/code for as@smoke\.test: (\d{6})/g)].at(-1)?.[1];
+    const wrong = await A("POST", "/sign-in/verify", { email: "as@smoke.test", code: code === "000000" ? "111111" : "000000" });
+    const good = await A("POST", "/sign-in/verify", { email: "as@smoke.test", code });
+    const cookie = (good.headers.get("set-cookie") || "").split(";")[0];
+    const again = await A("POST", "/sign-in/verify", { email: "as@smoke.test", code });
+    const camp = await (await A("GET", "/campaigns", null, cookie)).json();
+    check("agency sign-in: nothing without a session; a code only for listed emails; a wrong code refused; the right one once; then campaigns",
+      no.status === 401 && sent.sent && !/someone@else/.test(srvOut.match(/code for someone@else[^\n]*/)?.[0] || "") && wrong.status === 401 && good.status === 200
+      && /HttpOnly/.test(good.headers.get("set-cookie")) && again.status === 401 && Array.isArray(camp.campaigns) && camp.stages.length === 6
+      && camp.campaigns.every((c) => camp.stages.includes(c.stage)), JSON.stringify({ no: no.status, wrong: wrong.status, good: good.status, again: again.status, camp }).slice(0, 400));
+    await A("POST", "/sign-out", {}, cookie);
+    check("…and signing out ends the session", (await A("GET", "/me", null, cookie)).status === 401);
+  }
 
   // --- optional: one real Codex edit with a reference picture
   if (process.argv.includes("--codex")) {
