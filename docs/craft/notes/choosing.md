@@ -1,0 +1,2 @@
+### Choosing
+The model's own taste is steady: what everybody recognises at once, what fits the seconds, a pun on the product's name. Its stated reason is usually "every Romanian knows this". Asked blind, it never picks a wordless or purely visual beginning, and the best beginnings are often among those it throws away. So beginnings are shown to a person, raw, not only polished write-ups. If no person is there, ask which one made it stop, and why it could only be this client's.

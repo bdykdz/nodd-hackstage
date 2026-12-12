@@ -1,0 +1,2 @@
+### Writing spoken lines
+Lines people like are short, said TO somebody, true for the person saying them, with the joke underneath. In the treatment, name the words that mustn't move and leave the rest to the actor; say what to lose if time runs short (a pause before a punchline is the first thing a video model cuts). Write in Romanian from the start and read it aloud with a watch: about 2.4 words a second, and pauses are time. A slogan after the joke can cool it; sometimes the slogan is the point. A short line, off screen or far away, is much easier to repair later.

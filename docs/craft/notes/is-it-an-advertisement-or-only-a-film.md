@@ -1,0 +1,2 @@
+### Is it an advertisement, or only a film?
+Models are strong at what happens, and look for the product's role in words. A handy question: if somebody retells it tomorrow, does the product get retold? Ways the product gets in: the service is the plot (its reminder changes what happens); one line does two jobs ("I tried it. It works." proves the pen and says I love you); the product's look is the world (at night only the product's one colour shows); the need without a promise; a contrast (a solemn genre for a playful product). This is not a menu.
