@@ -18,7 +18,9 @@ db.exec(`CREATE TABLE IF NOT EXISTS image_cards(
   price_basis TEXT NOT NULL, ledger_id TEXT, cost_usd REAL, cost_note TEXT, image_id TEXT, answer TEXT, error TEXT, log TEXT,
   created_at TEXT NOT NULL, approved_at TEXT, sent_at TEXT, finished_at TEXT)`);
 
-try { db.exec("ALTER TABLE image_cards ADD COLUMN refs TEXT"); } catch {} // JSON [{image_id, sha256, bytes}]: the picture an edit is made from
+try { db.exec("ALTER TABLE image_cards ADD COLUMN refs TEXT"); } catch {}
+// One card, several pictures: the model makes one picture a request, so the same exact body is sent `count` times, each once, in order.
+for (const col of ["count INTEGER", "sent_count INTEGER", "image_ids TEXT", "answers TEXT"]) { try { db.exec(`ALTER TABLE image_cards ADD COLUMN ${col}`); } catch {} } // JSON [{image_id, sha256, bytes}]: the picture an edit is made from
 
 // The body as shown keeps the reference as a name; the exact body puts the picture's checked bytes in its place.
 const refName = (r) => `<${r.image_id} · image/jpeg · ${r.bytes.toLocaleString("en")} bytes · sha256 ${r.sha256}>`;
@@ -42,7 +44,8 @@ const FAKE_ALL = !!process.env.NODD_FAKE_OPENROUTER && !!process.env.NODD_VIDEO_
 const key = () => process.env.OPENROUTER_API_KEY;
 const live = (id) => { const c = one("SELECT * FROM image_cards WHERE id=?", id); if (!c) throw httpError(404, "No such image card."); return c; };
 const log = (c, line) => run("UPDATE image_cards SET log=COALESCE(log,'')||? WHERE id=?", `${now()} ${line}\n`, c.id);
-const codeOf = (model, bodySha, max) => sha256(Buffer.from(JSON.stringify([ADDRESS, model, bodySha, max.toFixed(2)])));
+const codeOf = (model, bodySha, max, count = 1) => sha256(Buffer.from(JSON.stringify(count > 1 ? [ADDRESS, model, bodySha, max.toFixed(2), count] : [ADDRESS, model, bodySha, max.toFixed(2)])));
+const countOf = (c) => c.count || 1;
 
 /** The model's parameters and prices, read from OpenRouter (free). */
 async function modelInfo(id) {
@@ -59,7 +62,7 @@ async function modelInfo(id) {
 function view(c) {
   const cap = getSetting("video.cap_usd"), used = committed();
   const after = used + c.max_usd;
-  return { ...c, body: JSON.parse(c.body), refs: refsOf(c), answer: c.answer ? JSON.parse(c.answer) : null, code: c.approval_code.slice(0, 12), address: ADDRESS,
+  return { ...c, body: JSON.parse(c.body), refs: refsOf(c), count: countOf(c), image_ids: c.image_ids ? JSON.parse(c.image_ids) : (c.image_id ? [c.image_id] : []), answers: c.answers ? JSON.parse(c.answers) : null, answer: c.answer ? JSON.parse(c.answer) : null, code: c.approval_code.slice(0, 12), address: ADDRESS,
     cap: c.mode === "real" && c.status === "card" ? { cap, used, after, over: cap == null || after > cap + 1e-9,
       text: cap == null ? "No spending cap set yet." : after > cap + 1e-9 ? `This card would go over your cap: $${used.toFixed(2)} + at most $${c.max_usd.toFixed(2)} = $${after.toFixed(2)}, cap $${cap.toFixed(2)}.`
         : `Cap $${cap.toFixed(2)} · $${used.toFixed(2)} already spent or held · this card at most $${c.max_usd.toFixed(2)} → at most $${after.toFixed(2)}.` } : null };
@@ -94,15 +97,17 @@ on("POST", "/api/talents/:id/image-cards", async ({ params, body }) => {
   const top = Math.max(...outs.map((p) => Number(p.cost_usd)));
   const ins = info.pricing.filter((p) => p.billable === "input_image");
   const inTop = ins.length ? Math.max(...ins.map((p) => Number(p.cost_usd))) : 0;
-  const est = top + refs.length * inTop;
+  const count = Math.max(1, Math.min(4, Math.floor(Number(body.count) || 1)));
+  const each = top + refs.length * inTop, est = each * count;
   const basis = `${outs.map((p) => `$${Number(p.cost_usd).toFixed(3)} a picture${p.variant ? ` (${p.variant.replace(/_/g, " ")})` : ""}`).join(" or ")}; `
-    + (refs.length ? `${refs.length} picture sent in at $${inTop.toFixed(3)}${ins.length ? "" : " (no input charge listed)"}. One picture out, priced at the highest, plus the input: $${est.toFixed(3)}.` : `no picture is sent in, so no input charge. One picture, priced at the highest: $${top.toFixed(3)}.`);
+    + (refs.length ? `${refs.length} picture sent in at $${inTop.toFixed(3)}${ins.length ? "" : " (no input charge listed)"}. One picture out, priced at the highest, plus the input: $${each.toFixed(3)}.` : `no picture is sent in, so no input charge. One picture, priced at the highest: $${top.toFixed(3)}.`)
+    + (count > 1 ? ` ${count} pictures: the model makes one a request, so this exact body is sent ${count} times, each once, in order: $${est.toFixed(3)}.` : "");
   const shown = refs.length ? { ...req, input_references: refs.map((r) => ({ type: "image_url", image_url: { url: refName(r) } })) } : req;
   const draft = { body: JSON.stringify(shown), refs: refs.length ? JSON.stringify(refs) : null };
   const text = exactText(draft);
   const bodySha = sha256(Buffer.from(text));
   const max = cents(est * MARGIN);
-  const c = insert("image_cards", { id: newId("imc"), mode, status: "card", talent_id: t.id, model, body: draft.body, refs: draft.refs, body_sha256: bodySha, approval_code: codeOf(model, bodySha, max),
+  const c = insert("image_cards", { id: newId("imc"), mode, status: "card", talent_id: t.id, model, body: draft.body, refs: draft.refs, count, body_sha256: bodySha, approval_code: codeOf(model, bodySha, max, count),
     estimate_usd: est, max_usd: max, price_basis: basis, created_at: now() });
   log(c, "card made (nothing sent)");
   return view(live(c.id));
@@ -121,7 +126,7 @@ on("POST", "/api/image-cards/:id/approve", ({ params, body }) => {
   let c = live(params.id);
   if (c.status !== "card") throw httpError(409, c.status === "withdrawn" ? "This card was withdrawn; it can't be approved." : "This card was already approved. To buy again, make a new card.");
   if (String(body.code ?? "") !== c.approval_code) throw httpError(409, "That isn't the card you were shown (the code doesn't fit).");
-  if (sha256(Buffer.from(exactText(c))) !== c.body_sha256 || codeOf(c.model, c.body_sha256, c.max_usd) !== c.approval_code) throw httpError(409, "Something in this request changed since the card was made. Nothing was sent.");
+  if (sha256(Buffer.from(exactText(c))) !== c.body_sha256 || codeOf(c.model, c.body_sha256, c.max_usd, countOf(c)) !== c.approval_code) throw httpError(409, "Something in this request changed since the card was made. Nothing was sent.");
   if (c.mode === "real" && !key()) throw httpError(400, "OPENROUTER_API_KEY isn't set in .env. Nothing was sent.");
   db.exec("BEGIN IMMEDIATE");
   try {
@@ -156,40 +161,54 @@ async function send(c) {
 }
 registerHandler("image_send", async ({ cardId }, job) => {
   let c = live(cardId);
-  const unknown = (why) => { update("image_cards", c.id, { status: "unknown", error: `${why} Counted as bought (held at the card's maximum); not sent again.`, finished_at: now() }); log(c, `unknown: ${why}`); return { status: "unknown" }; };
+  const n = countOf(c);
+  const done = () => (c.image_ids ? JSON.parse(c.image_ids) : []);
+  const answers = () => (c.answers ? JSON.parse(c.answers) : []);
+  const unknown = (why) => { update("image_cards", c.id, { status: "unknown", error: `${why} Counted as bought (held at the card's maximum); not sent again.${done().length ? ` Saved before that: ${done().join(", ")}.` : ""}`, finished_at: now() }); log(c, `unknown: ${why}`); return { status: "unknown" }; };
   if (c.status === "sending") return unknown("The server stopped while sending; I can't tell whether a picture was made.");
   if (c.status !== "approved") return { status: c.status, note: "not sent again" };
-  update("image_cards", c.id, { status: "sending", sent_at: now() }); // recorded before anything leaves
-  setLive(job.id, "sending (once)");
-  log(c, c.mode === "real" ? "sending to OpenRouter (once)" : "sending to the test transport");
-  let res;
-  try { res = await send(c); } catch (e) { return unknown(`No clear answer (${e.name === "TimeoutError" ? "timed out" : e.message}).`); }
-  let j = null; try { j = JSON.parse(res.text); } catch {}
-  if (res.status >= 400 && res.status < 500) {
-    const msg = j?.error?.message || res.text.slice(0, 500);
-    update("image_cards", c.id, { status: "refused", error: `Refused (${res.status}): ${msg}`, finished_at: now() });
-    settle(c, 0, `refused with ${res.status}: not billed`);
-    log(c, `refused ${res.status}`);
-    return { status: "refused" };
+  update("image_cards", c.id, { status: "sending", sent_at: now(), sent_count: 0 }); // recorded before anything leaves
+  for (let k = 0; k < n; k++) {
+    c = live(c.id);
+    update("image_cards", c.id, { sent_count: k + 1 }); // each request counted before it leaves
+    setLive(job.id, n > 1 ? `sending ${k + 1} of ${n} (each once)` : "sending (once)");
+    log(c, `${c.mode === "real" ? "sending to OpenRouter" : "sending to the test transport"} (request ${k + 1} of ${n}, once)`);
+    let res;
+    try { res = await send(c); } catch (e) { return unknown(`No clear answer to request ${k + 1} of ${n} (${e.name === "TimeoutError" ? "timed out" : e.message}).`); }
+    let j = null; try { j = JSON.parse(res.text); } catch {}
+    if (res.status >= 400 && res.status < 500) {
+      const msg = j?.error?.message || res.text.slice(0, 500);
+      log(c, `request ${k + 1} refused ${res.status}`);
+      if (!done().length) { // nothing made: not billed; the rest is not sent
+        update("image_cards", c.id, { status: "refused", error: `Refused (${res.status}): ${msg}${n > 1 && k + 1 < n ? ` The other ${n - k - 1} requests were not sent.` : ""}`, finished_at: now() });
+        settle(c, 0, `refused with ${res.status}: not billed`);
+        return { status: "refused" };
+      }
+      update("image_cards", c.id, { error: `Request ${k + 1} of ${n} refused (${res.status}): ${msg}. The rest were not sent.` });
+      break;
+    }
+    const item = j?.data?.[0];
+    if (res.status !== 200 || !item?.b64_json) return unknown(`OpenRouter answered request ${k + 1} of ${n} with ${res.status} and no picture: ${res.text.slice(0, 300)}`);
+    const buf = Buffer.from(item.b64_json, "base64"); // the bytes exactly as returned
+    const answer = { created: j.created, media_type: item.media_type || null, bytes: buf.length, sha256: sha256(buf), usage: j.usage || null, pictures_returned: j.data.length };
+    let img;
+    try {
+      const refs = refsOf(c);
+      img = storeImage(buf, { talent_id: c.talent_id, source: "openrouter", tool: "seedream", kind: "sheet", prompt: JSON.parse(c.body).prompt, job_id: job.id,
+        ...(refs.length ? { parent_id: refs[0].image_id, refs: JSON.stringify(refs.map((r) => r.image_id)) } : {}),
+        note: `Made by ${c.model} ${refs.length ? `editing its own picture ${refs[0].image_id}` : "from text alone"} (card ${c.id}${n > 1 ? `, picture ${k + 1} of ${n}` : ""}); saved byte for byte as returned (sha256 ${answer.sha256}), never cropped, resized or re-encoded.` });
+    } catch (e) { update("image_cards", c.id, { answers: JSON.stringify([...answers(), answer]) }); c = live(c.id); return unknown(`A picture came back but couldn't be saved: ${e.message}.`); }
+    if (img.sha256 !== answer.sha256) throw new Error("the saved picture isn't the returned bytes");
+    const ids = [...done(), img.id], ans = [...answers(), answer];
+    update("image_cards", c.id, { image_id: ids[0], image_ids: JSON.stringify(ids), answers: JSON.stringify(ans), answer: JSON.stringify(ans[0]) });
+    logEvent(c.talent_id, "image.bought", { card: c.id, image: img.id, model: c.model, sha256: answer.sha256 });
+    log(c, `picture ${img.id} saved (${buf.length} bytes, ${answer.media_type}), price ${typeof answer.usage?.cost === "number" ? `$${answer.usage.cost}` : "not given"}`);
   }
-  const item = j?.data?.[0];
-  if (res.status !== 200 || !item?.b64_json) return unknown(`OpenRouter answered ${res.status} without a picture: ${res.text.slice(0, 300)}`);
-  const buf = Buffer.from(item.b64_json, "base64"); // the bytes exactly as returned
-  const answer = { created: j.created, media_type: item.media_type || null, bytes: buf.length, sha256: sha256(buf), usage: j.usage || null, pictures_returned: j.data.length };
-  let img;
-  try {
-    const refs = refsOf(c);
-    img = storeImage(buf, { talent_id: c.talent_id, source: "openrouter", tool: "seedream", kind: "sheet", prompt: JSON.parse(c.body).prompt, job_id: job.id,
-      ...(refs.length ? { parent_id: refs[0].image_id, refs: JSON.stringify(refs.map((r) => r.image_id)) } : {}),
-      note: `Made by ${c.model} ${refs.length ? `editing its own picture ${refs[0].image_id}` : "from text alone"} (card ${c.id}); saved byte for byte as returned (sha256 ${answer.sha256}), never cropped, resized or re-encoded.` });
-  } catch (e) { update("image_cards", c.id, { status: "unknown", answer: JSON.stringify(answer), error: `A picture came back but couldn't be saved: ${e.message}. Held at the maximum.`, finished_at: now() }); return { status: "unknown" }; }
-  if (img.sha256 !== answer.sha256) throw new Error("the saved picture isn't the returned bytes");
-  update("image_cards", c.id, { status: "completed", image_id: img.id, answer: JSON.stringify(answer), finished_at: now() });
   c = live(c.id);
-  const cost = j.usage?.cost;
-  if (typeof cost === "number") settle(c, cost, "OpenRouter's price in the answer");
-  else if (c.mode === "real") update("image_cards", c.id, { cost_note: "no price in the answer: held at the card's maximum until settled" });
-  logEvent(c.talent_id, "image.bought", { card: c.id, image: img.id, model: c.model, sha256: answer.sha256 });
-  log(c, `picture ${img.id} saved (${buf.length} bytes, ${answer.media_type}), price ${typeof cost === "number" ? `$${cost}` : "not given"}`);
-  return { status: "completed", image: img.id };
+  update("image_cards", c.id, { status: "completed", finished_at: now() });
+  c = live(c.id);
+  const costs = answers().map((a) => a.usage?.cost);
+  if (costs.length && costs.every((x) => typeof x === "number")) settle(c, Math.round(costs.reduce((a, b) => a + b, 0) * 1e6) / 1e6, costs.length > 1 ? `OpenRouter's prices in the answers (${costs.map((x) => `$${x}`).join(" + ")})` : "OpenRouter's price in the answer");
+  else if (c.mode === "real") update("image_cards", c.id, { cost_note: "a price missing from an answer: held at the card's maximum until settled" });
+  return { status: "completed", images: done() };
 });

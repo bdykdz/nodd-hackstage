@@ -1066,11 +1066,11 @@ function imageCardView(c) {
     (c.refs || []).length ? h("div", {}, h("p", { class: "small" }, "The picture sent in (its exact bytes), to be edited:"), c.refs.map((r) => h("img", { src: `/media/${r.image_id}`, style: "max-width:320px;border-radius:6px" }))) : null,
     h("p", { class: "small" }, `Price: ${c.price_basis} Maximum: $${c.max_usd.toFixed(2)} (+20%, rounded up). Approval code ${c.code}…`),
     c.cap ? h("p", { class: "small" }, c.cap.text) : null,
-    c.image_id ? h("div", {}, h("img", { src: `/media/${c.image_id}`, style: "max-width:100%;border-radius:6px" }), h("p", { class: "muted small" }, `${c.image_id} · ${c.answer?.media_type} · ${c.answer?.bytes?.toLocaleString("en")} bytes · sha256 ${c.answer?.sha256} (as returned, unmodified)`)) : null,
+    (c.image_ids || []).map((id, i) => { const a = (c.answers || [c.answer])[i] || {}; return h("div", {}, c.image_ids.length > 1 ? h("p", { class: "small" }, h("strong", {}, `Picture ${i + 1} of ${c.count}`)) : null, h("img", { src: `/media/${id}`, style: "max-width:100%;border-radius:6px" }), h("p", { class: "muted small" }, `${id} · ${a.media_type} · ${a.bytes?.toLocaleString("en")} bytes · sha256 ${a.sha256} (as returned, unmodified)`)); }),
     c.cost_usd != null ? h("p", { class: "small" }, `Price: $${c.cost_usd} (${c.cost_note})`) : c.cost_note ? h("p", { class: "small" }, c.cost_note) : null,
     c.error ? h("p", { class: "gate" }, c.error) : null,
     c.status === "card" ? h("div", { class: "row" },
-      h("button", { class: "primary", disabled: c.mode === "real" && c.cap?.over, onclick: approve }, `Approve: buy this exact picture, at most $${c.max_usd.toFixed(2)}`),
+      h("button", { class: "primary", disabled: c.mode === "real" && c.cap?.over, onclick: approve }, c.count > 1 ? `Approve: buy these ${c.count} pictures (${c.count} requests, each once), at most $${c.max_usd.toFixed(2)}` : `Approve: buy this exact picture, at most $${c.max_usd.toFixed(2)}`),
       h("button", { class: "ghost", onclick: withdraw }, "Withdraw")) : null);
 }
 const settingsLine = (rq, c) => `${rq.model} · ${rq.resolution} · ${rq.duration} s · ${rq.aspect_ratio} · ${"generate_audio" in rq ? (rq.generate_audio ? "sound on" : "silent") : "sound on (always)"}${rq.seed != null ? ` · seed ${rq.seed}` : ""}${c.take ? ` · take ${c.take}` : ""}`;

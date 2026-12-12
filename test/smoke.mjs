@@ -314,6 +314,13 @@ try {
     r.status === 200 && im2.status === 409 && imDone.status === "completed" && imImg?.sha256 === imDone.answer.sha256 && imImg.mime === "image/jpeg" && imImg.talent_id === syn.id, JSON.stringify(imDone));
   const { jpegFor } = await import("../server/clips.js");
   check("…and a JPEG picture goes to the video model byte for byte", (await jpegFor(imImg.id)).jpeg.sha256 === imImg.sha256);
+  // one card, three pictures: the same exact body sent three times, each once, one click, priced as three
+  r = await call("POST", `/api/talents/${syn.id}/image-cards`, { mode: "test", model: "bytedance-seed/seedream-5-5", prompt: "A neutral sheet.", aspect_ratio: "3:2", output_format: "jpeg", count: 3 });
+  const tri = r.body;
+  check("a card for 3 pictures: one body, sent 3 times, the maximum for 3", r.status === 200 && tri.count === 3 && tri.max_usd === 0.13 && /sent 3 times, each once/.test(tri.price_basis), JSON.stringify(r.body).slice(0, 300));
+  r = await call("POST", `/api/image-cards/${tri.id}/approve`, { code: tri.approval_code });
+  let triDone; for (let i = 0; i < 40; i++) { await new Promise((res) => setTimeout(res, 300)); triDone = (await call("GET", `/api/image-cards/${tri.id}`)).body; if (["completed", "unknown", "refused"].includes(triDone.status)) break; }
+  check("…one click: three pictures saved, each as returned", triDone.status === "completed" && triDone.image_ids.length === 3 && new Set(triDone.image_ids).size === 3 && triDone.sent_count === 3 && (await call("POST", `/api/image-cards/${tri.id}/approve`, { code: tri.approval_code })).status === 409, JSON.stringify(triDone).slice(0, 300));
   // Seedream editing its own picture of the same talent: that picture alone goes in, as its exact bytes
   r = await call("POST", `/api/talents/${syn.id}/image-cards`, { mode: "test", model: "bytedance-seed/seedream-5-5", prompt: "Edit this sheet.", aspect_ratio: "3:2", output_format: "jpeg", edit_of: good.image });
   check("only a Seedream picture bought here can be edited by Seedream", r.status === 400 && /Only a Seedream picture/.test(r.body.error), r.body?.error);
