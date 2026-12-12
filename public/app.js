@@ -83,8 +83,8 @@ async function refresh() {
     else if (view.route === "activations") data = { activations: await api("GET", "/api/activations") };
     else if (view.route === "newActivation") data = { brands: await api("GET", "/api/brands"), talents: await api("GET", "/api/talents") };
     else if (view.route === "activation") {
-      const [a, f, e, v] = await Promise.all([api("GET", `/api/activations/${view.id}`), api("GET", `/api/activations/${view.id}/film`), api("GET", `/api/activations/${view.id}/edits`), api("GET", `/api/activations/${view.id}/voice`)]);
-      data = { ...a, filmData: f, editData: e, voiceData: v };
+      const [a, f, e, v, p] = await Promise.all([api("GET", `/api/activations/${view.id}`), api("GET", `/api/activations/${view.id}/film`), api("GET", `/api/activations/${view.id}/edits`), api("GET", `/api/activations/${view.id}/voice`), api("GET", `/api/activations/${view.id}/pictures`)]);
+      data = { ...a, filmData: f, editData: e, voiceData: v, prepData: p };
       if (!voiceAccount) loadVoiceAccount();
     }
     else { const [t, v] = await Promise.all([api("GET", `/api/talents/${view.id}`), api("GET", `/api/talents/${view.id}/voice`)]); data = { ...t, voiceData: v }; if (view.tab === "rules" && !voiceAccount) loadVoiceAccount(); }
@@ -108,6 +108,7 @@ function schedulePoll() {
     || data?.briefs?.[0]?.check_status === "running"
     || [...(data?.real || []), ...(data?.test || []), ...(data?.filmData?.films || []).flatMap((f) => f.cards)].some((c) => ["approved", "submitting", "running"].includes(c.status))
     || data?.filmData?.jobs?.some((j) => j.status === "queued" || j.status === "running")
+    || data?.prepData?.jobs?.some((j) => j.status === "queued" || j.status === "running")
     || data?.editData?.jobs?.some((j) => j.status === "queued" || j.status === "running")
     || [...(data?.voiceData?.cards || [])].some((c) => ["approved", "sending"].includes(c.status));
   if (busy) pollTimer = setTimeout(refresh, 2000);
@@ -1165,6 +1166,7 @@ function filmPanel(ready, why) {
     h("label", { style: "margin-top:10px;display:block" }, "Wanted and doesn't exist (one per line, e.g. a product photo we don't have)"),
     field(k("missing"), F.film.missing.join("\n"), { area: true, rows: 2 }),
     h("button", { style: "margin-top:6px", onclick: save }, "Save the settings"),
+    prepPanel(ready, why, ts, tv, opt, k),
     h("h3", { style: "margin-top:18px" }, `Pictures for this film (${F.pictures.length})`),
     h("p", { class: "muted small" }, "The director sees each with its name and your note, and lists them by name, in the order the model gets them. Mark one as the talent's avatar for this film; mark a stand-in that isn't the client's product."),
     F.pictures.map((p) => h("div", { class: "film-pic" },
@@ -1187,6 +1189,65 @@ function filmPanel(ready, why) {
     F.jobs.filter((j) => j.status === "failed" && !ui[`dismiss:${j.id}`]).map((j) => h("div", { class: "conflict stop" }, `The director failed: ${j.error}`, h("button", { class: "ghost", onclick: () => { ui[`dismiss:${j.id}`] = 1; render(); } }, "Dismiss"))),
     F.conversations.map((c) => directorConv(c, F)),
     F.films.map((f) => filmView(f, F)));
+}
+// ---------- the picture preparer (docs/craft/pictures.md): it decides, draws with Codex, hands over; you choose ----------
+function prepPanel(ready, why, ts, tv, opt, kf) {
+  const P = data.prepData;
+  if (!P) return null;
+  const A = data.activation;
+  const busy = P.jobs.some((j) => j.status === "queued" || j.status === "running");
+  const start = () => act(() => api("POST", `/api/activations/${A.id}/pictures`, { treatment_id: tv.id, allowance: val(kf("allowance"), P.allowance) }), "The picture preparer is reading it");
+  return h("div", {},
+    h("h3", { style: "margin-top:18px" }, "Pictures for the director"),
+    h("p", { class: "muted small" }, "A model reads the treatment, decides which pictures would help (or none beyond the sheet), draws them with Codex (free), looks at them and hands over what each is for. You see every version side by side and choose; the chosen ones become the film's pictures below, with its note."),
+    ts.length ? h("div", { class: "row" },
+      h("label", { class: "inline" }, "Pictures in all, at most", h("input", { type: "number", min: 0, max: 60, style: "width:64px", value: val(kf("allowance"), P.allowance), oninput: (e) => { drafts[kf("allowance")] = e.target.value; } })),
+      h("button", { class: "accent", disabled: !ready || busy, title: why, onclick: start }, `Prepare pictures for treatment v${tv.version}`),
+      h("span", { class: "muted small" }, "Claude Opus; at most 24 replies. Nothing is bought.")) : null,
+    P.jobs.filter((j) => j.status === "failed" && !ui[`dismiss:${j.id}`]).map((j) => h("div", { class: "conflict stop" }, `The picture preparer failed: ${j.error}`, h("button", { class: "ghost", onclick: () => { ui[`dismiss:${j.id}`] = 1; render(); } }, "Dismiss"))),
+    P.conversations.map((c) => prepConv(c, P)));
+}
+const PREP_NOTE = { pictures: "Nodd: what was drawn, and the pictures it asked to see", read: "The craft note it asked for", nodd: "Nodd", user: "You" };
+function prepConv(c, P) {
+  const k = (f) => `prep:${c.id}:${f}`;
+  const F = data.filmData;
+  const job = P.jobs.find((j) => j.payload.conversationId === c.id && (j.status === "running" || j.status === "queued"));
+  const open = ui[k("open")] ?? false;
+  const lastA = [...c.messages].reverse().find((m) => m.role === "assistant");
+  const qs = c.status === "questions" && lastA ? lastA.text.split(/^[ \t*`]*@@QUESTIONS.*$/m).pop().trim() : null;
+  const pkg = c.extra.package;
+  const made = c.versions.filter((v) => v.label);
+  const names = [...new Set(made.map((v) => v.name.toLowerCase()))];
+  const inFilm = new Set(F.pictures.map((p) => p.image_id));
+  const forOf = (label) => pkg?.assets?.find((x) => x.label && x.label.toLowerCase() === label.toLowerCase())?.for;
+  const choose = (label, name) => act(() => api("POST", `/api/pictures/${c.id}/choose`, { label, name }), "Given to the director");
+  const tile = (v, label, src) => h("div", { class: "clip-pic", style: "width:220px" },
+    h("img", { src, style: "width:100%;height:auto", onclick: () => lightbox(src) }),
+    h("div", { class: "small" }, h("strong", {}, label), forOf(label) ? h("div", {}, `For: ${forOf(label)}`) : null),
+    inFilm.has(v.image_id) ? h("div", { class: "small ok" }, "in the film") : h("button", { class: "ghost small", onclick: () => choose(label, v.name || label) }, "Give to the director"));
+  return h("div", { class: `conv ${c.status}` },
+    h("div", { class: "conv-head" }, h("strong", {}, `Pictures · treatment v${c.extra.treatment_version} · for ${c.extra.model}`),
+      h("span", { class: `status ${c.status === "done" ? "ok" : c.status === "failed" ? "no" : ""}` }, { running: "working", questions: "has questions for you", unfinished: "stopped after 24 replies", done: "handed over", failed: "failed" }[c.status] || c.status),
+      job ? h("span", { class: "job-line", style: "margin:0" }, h("span", { class: "spin" }), job.live || "working") : null,
+      h("span", { class: "muted small" }, `${fmtTime(c.created_at)} · ${c.messages.filter((m) => m.role === "assistant").length} replies · ${made.length} of ${c.extra.allowance} pictures · ${usd(c.usd)}`),
+      h("div", { class: "spacer" }), h("button", { class: "ghost", onclick: () => { ui[k("open")] = !open; render(); } }, open ? "Hide the conversation" : "The conversation")),
+    qs ? h("div", { class: "notice" }, h("strong", {}, "It asks:"), h("div", { class: "msg-text" }, qs)) : null,
+    pkg ? h("div", { class: "notice" }, h("strong", {}, "Its hand-over"),
+      h("ul", {}, (pkg.assets || []).map((x) => h("li", {}, x.label ? h("strong", {}, x.label) : h("em", {}, "we haven't got it"), ": ", x.for || "",
+        !x.label && x.for ? h("button", { class: "ghost small", style: "margin-left:6px", onclick: () => act(() => api("PUT", `/api/activations/${data.activation.id}/film`, { ...F.film, missing: [...F.film.missing, x.for] }), "Added to what's wanted and doesn't exist") }, "Add to “wanted and doesn't exist”") : null))),
+      pkg.notes ? h("div", { class: "msg-text" }, h("strong", {}, "For the director (it goes with the pictures you choose): "), typeof pkg.notes === "string" ? pkg.notes : JSON.stringify(pkg.notes, null, 2)) : null) : null,
+    made.length ? h("div", {}, h("h4", {}, "Every version, side by side"),
+      names.map((n) => h("div", { style: "margin:8px 0" }, h("div", { class: "row", style: "flex-wrap:wrap;align-items:flex-start" },
+        made.filter((v) => v.name.toLowerCase() === n).sort((a, b) => a.version - b.version).map((v) => tile(v, v.label, `/media/${v.image_id}`)))))) : null,
+    c.versions.filter((v) => v.error).map((v) => h("div", { class: "conflict info small" }, `${v.name}: ${v.error}`)),
+    c.status !== "running" ? h("div", {}, field(k("say"), "", { area: true, rows: 2, placeholder: c.status === "questions" ? "Your answer, exactly as typed" : "Steer it in your own words (it goes into the same conversation)" }),
+      h("button", { class: "primary", style: "margin-top:6px", onclick: () => act(() => api("POST", `/api/pictures/${c.id}/reply`, { text: val(k("say")) }).then(() => clear(k("say"))), "Sent") }, c.status === "questions" ? "Answer" : "Send")) : null,
+    open ? h("div", { class: "transcript" }, c.messages.map((m) => {
+      if (m.seq === 0) return h("details", { class: "msg given" }, h("summary", {}, "What it was given", m.pictures ? ` (with ${m.pictures} picture${m.pictures > 1 ? "s" : ""})` : ""), h("div", { class: "msg-text" }, m.text));
+      if (m.role === "assistant") return h("div", { class: "msg author" }, h("div", { class: "who" }, `The picture preparer · reply ${c.messages.filter((x) => x.role === "assistant" && x.seq <= m.seq).length}`), markedText(m.text));
+      return h("div", { class: `msg nodd ${m.note || ""}` }, h("div", { class: "who" }, PREP_NOTE[m.note] || "Nodd"),
+        m.note === "read" ? h("details", {}, h("summary", {}, m.text.split("\n")[0].replace(/^#+\s*/, "")), h("div", { class: "msg-text" }, m.text)) : h("div", { class: "msg-text" }, m.text || (m.pictures ? `(${m.pictures} picture${m.pictures > 1 ? "s" : ""})` : "")));
+    })) : null);
 }
 const DIR_NOTE = { issues: "Nodd: the requests built dry and priced, and what it should know (said once)", see: "The pictures it asked to see again", read: "The craft note it asked for", nodd: "Nodd", user: "Your answer" };
 function directorConv(c, F) {

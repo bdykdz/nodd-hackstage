@@ -1,0 +1,2 @@
+### What sneaks in with a picture
+A reference gives everything in it. A room with sunbeams puts sunbeams in every shot; a person in a red jacket arrives in the jacket; an object on a table brings the table. Saying what a picture is for helps and doesn't always win. Cheaper: draw it without the unwanted thing, or don't send it. When a picture is drawn from others, say which of their parts are NOT wanted: "the people in the reference pictures are NOT in it; they only show the clothes and craft."

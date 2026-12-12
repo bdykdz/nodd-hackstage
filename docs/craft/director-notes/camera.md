@@ -1,2 +1,2 @@
 ### Camera
-If you do direct the camera, one wish per shot; two often contradict. Some models drift closer unasked: if a distance must hold, say so early. Left and right of the picture, not metres or "camera left". Usually leave framing to the model and fix the events.
+If you do direct the camera, one wish per shot; two often contradict. Some models drift closer unasked: if a distance must hold, say so early. Left and right of the picture, not metres or "camera left". Usually leave framing to the model and fix the events. Something seen, not a rule: in the wardrobe test of 2026-12-12 he was framed whole, so his face was small and his line barely read; the shoes added nothing to a line. How to frame each moment stays your call.

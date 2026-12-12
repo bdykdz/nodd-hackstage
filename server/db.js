@@ -179,6 +179,11 @@ db.exec(`CREATE TABLE IF NOT EXISTS music_choices(
 addColumn("clips", "music", "TEXT");          // the card's line on sound, as it stood when the card was made
 addColumn("clips", "director_id", "TEXT");    // the director conversation that wrote a card made without an activation
 addColumn("clips", "chosen_version", "TEXT"); // JSON: a version made from the film (data/clips/versions) chosen as its result; the film stays
+// docs/craft/pictures.md: the picture preparer's versions (name-1, name-2 …), one row per draw and per picture it returned.
+db.exec(`CREATE TABLE IF NOT EXISTS prep_pictures(
+  id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, seq INTEGER NOT NULL, idx INTEGER NOT NULL, name TEXT NOT NULL,
+  from_names TEXT, from_ids TEXT, prompt TEXT NOT NULL, job_id TEXT, image_id TEXT, version INTEGER, label TEXT, error TEXT, created_at TEXT NOT NULL)`);
+addColumn("film_pictures", "prep_id", "TEXT"); // the preparer conversation a chosen picture came from
 for (const [c, t] of [["music", "TEXT"], ["clean_file", "TEXT"], ["clean_sha256", "TEXT"], ["clean_bytes", "INTEGER"], ["clean_note", "TEXT"]]) addColumn("exports", c, t);
 addColumn("rights_register", "music", "TEXT");
 // Audio references for a video request (Seedance takes audio only from a public https URL). Each file is kept once

@@ -1,0 +1,2 @@
+### The thing the story turns on
+Alone, on plain grey or in the place, sharp and large, with its real size stated ("an ordinary slim can that fits in one hand"). If the client has a photograph, that is the product: clean it (remove the table and reflections) and use it; never mix two designs. Anything drawn from words is a stand-in and is called one. A short readable text on it: name each diacritic ("ă with a breve"). Stills usually get it; video often breaks it.

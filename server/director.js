@@ -55,8 +55,9 @@ function assertPictureName(activationId, name, except) {
   if (/[,\n]/.test(name)) throw httpError(400, "A picture's name can't contain a comma or a line break (the director lists names separated by commas).");
   if (filmPictures(activationId).some((p) => p.id !== except && p.name.toLowerCase() === name.toLowerCase())) throw httpError(409, `There is already a picture called “${name}”.`);
 }
-on("POST", "/api/activations/:id/film/pictures", ({ params, body }) => {
-  const a = live("activations", params.id);
+on("POST", "/api/activations/:id/film/pictures", ({ params, body }) => addFilmPicture(live("activations", params.id), body));
+/** A picture chosen for the film (by the user, from a talent's pictures or from the picture preparer's versions). */
+export function addFilmPicture(a, body) {
   const img = live("images", String(body.image_id));
   if (!talentsOf(a.id).some((t) => t.id === img.talent_id)) throw httpError(400, "Only pictures of this activation's talents can be chosen for now.");
   const name = String(body.name ?? "").trim();
@@ -65,8 +66,8 @@ on("POST", "/api/activations/:id/film/pictures", ({ params, body }) => {
   const sort = (one("SELECT MAX(sort) s FROM film_pictures WHERE activation_id=?", a.id).s ?? 0) + 1;
   if (body.avatar) run("UPDATE film_pictures SET avatar=0 WHERE activation_id=?", a.id);
   return insert("film_pictures", { id: newId("fpic"), activation_id: a.id, image_id: img.id, name, note: String(body.note ?? "").trim() || null,
-    avatar: body.avatar ? 1 : 0, stand_in: body.stand_in ? 1 : 0, sort, created_at: now() });
-});
+    avatar: body.avatar ? 1 : 0, stand_in: body.stand_in ? 1 : 0, sort, created_at: now(), prep_id: body.prep_id || null });
+}
 on("PATCH", "/api/film/pictures/:id", ({ params, body }) => {
   const p = live("film_pictures", params.id);
   const f = {};
@@ -86,7 +87,7 @@ on("DELETE", "/api/film/pictures/:id", ({ params }) => {
 
 // ---------- the opening message ----------
 const titleOf = (text) => (String(text).split("\n").find((l) => l.trim()) || "").replace(/^[\s#*_]+|[\s#*_]+$/g, "");
-function talentForDirector(t) {
+export function talentForDirector(t) {
   const L = [`${t.name || "(unnamed)"}${t.handle ? ` (${t.handle})` : ""}: ${t.kind || "kind not set"}${t.category ? `, ${t.category}` : ""}.`];
   if (t.origin === "synthetic") L.push(`An invented person, not a real human being.${t.invented_note ? ` ${t.invented_note}` : ""}`);
   if (t.origin === "real") L.push("A real person, filmed with written consent.");
@@ -148,6 +149,11 @@ async function openingMessage(a, t, film, m) {
     blocks.push({ ...imageBlock(buf, img.mime), _ref: { image: img.id, talent: owner?.id } });
   }
   if (!pics.length) blocks.push({ type: "text", text: "THE PICTURES: none." });
+  // What the picture preparer added for the director, with the pictures chosen from its work (docs/craft/pictures.md).
+  for (const id of [...new Set(pics.map((p) => p.prep_id).filter(Boolean))]) {
+    const notes = JSON.parse(one("SELECT extra FROM conversations WHERE id=?", id)?.extra || "{}").package?.notes;
+    if (notes && String(notes).trim()) blocks.push({ type: "text", text: `WHAT THE PICTURE PREPARER ADDS:\n${typeof notes === "string" ? notes : JSON.stringify(notes, null, 2)}` });
+  }
   // 5. What was wanted and doesn't exist.
   blocks.push({ type: "text", text: `WANTED AND DOESN'T EXIST:\n${film.missing.length ? film.missing.map((x) => `- ${x}`).join("\n") : "(nothing listed)"}` });
   // 6. The video model's facts.

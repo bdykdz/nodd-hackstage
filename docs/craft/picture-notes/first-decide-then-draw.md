@@ -1,0 +1,2 @@
+### First decide, then draw
+The best time is spent before any picture: about ninety seconds of deciding. Who are these people, what do they own, and who made it? What is this place made of, and why is it like that? What must be kept from pictures we already have? What has to be noticed, and can it have a colour nothing else has? What would spoil the story if it were seen? How far from ordinary life should this be? One human fact settles a dozen surfaces.

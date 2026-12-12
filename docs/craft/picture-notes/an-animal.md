@@ -1,0 +1,2 @@
+### An animal
+An ordinary real animal photographed with the dignity of a monument, "not cute, not human, not smiling", at the height of its own eyes, alone, whole, a little off centre, with exactly what it is doing ("jaw a little sideways in the middle of chewing, one stalk of grass at the corner of its mouth, looking at us with complete and polite indifference"). Name the breed, and its coat in detail.

@@ -66,6 +66,11 @@ Tested the same day: Seedream editing its own text-only sheet (same face, new cl
 The avatar sheet is neutral: drawn by Seedream from text only, in plain clothes that are easy to dress over (a plain mid-grey crew-neck t-shirt, plain dark jeans, plain dark shoes; nothing round the neck, no watch, no jewellery, nothing in the hands). Draw three, I choose one; it becomes the talent's face for good, since it can't be drawn again identically. Only then is the DNA confirmed.
 For a film, the clothes are separate pictures with no face in them: a flat lay, a headless dummy, or a crop below the neck, drawn with Codex (free). They go to the video model as extra pictures after the sheet, and the prompt says so: "in this film Tudor wears the clothes in Image 2; the t-shirt, jeans and grey studio of Image 1 are not in the film; the dummy and its stand are not in the film."
 Tested 2026-12-12 (clip_a6c01a55fa90, 4 s, 480p, $0.42): Seedance accepted the neutral sheet with a Codex suit on a headless dummy, and dressed him from the suit picture: charcoal jacket worn open, white shirt open at the collar, black belt; no trace of the grey t-shirt, no dummy, the face his.
+Something that worked: clothes other than the sheet's can come from a picture with no face. Showing only what the film will see seemed enough.
+Where the clothes come from:
+- Clothes I or the client give (merch, a uniform, the client's own garment): their photo is the reference, and they must appear exactly as they are, like any product. If the photo shows a person's face, use a product-only photo (a flat lay, a mannequin) or a crop below the neck; if there's none, ask me.
+- Clothes the film needs but nobody gave: drawn with Codex, no face.
+- A film that doesn't care about clothes: none sent.
 
 ## Codex as the image tool
 Run from an empty folder, with no OpenAI API key in the environment:

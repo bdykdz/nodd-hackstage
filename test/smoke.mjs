@@ -695,6 +695,22 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
   check("a picture is chosen for the film with a name and a note", r.status === 200 && r.body.avatar === 1);
   r = await call("POST", `/api/activations/${actId}/film/pictures`, { image_id: good.image, name: "Sheet b" });
   check("picture names are unique in a film", r.status === 409);
+
+  // --- the picture preparer (docs/craft/pictures.md): exact text, notes, moves, the opening
+  const PX = await import(path.join(ROOT, "server/pictures.js"));
+  const pdoc = fs.readFileSync(path.join(ROOT, "docs/craft/pictures.md"), "utf8");
+  check("the picture preparer's system prompt is the doc's, exactly", pdoc.split("## System prompt, exactly\n\n")[1].split("\n\n## The program's part")[0] === P.PICTURES_SYSTEM);
+  check("[N] and [M] are filled in, nothing else changes", PX.picturesSystem(30, 16) === P.PICTURES_SYSTEM.replace("[N]", "30").replace("[M]", "16") && !/\[[NM]\]/.test(PX.picturesSystem(30, 16)));
+  const pnotes = fs.readdirSync(path.join(ROOT, "docs/craft/picture-notes")).map((f) => fs.readFileSync(path.join(ROOT, "docs/craft/picture-notes", f), "utf8"));
+  check("each picture craft note is saved as written, one per file", pnotes.length === 15 && pnotes.every((n) => pdoc.includes(n.trim())));
+  check("its notes open by title, the avatar notes too", /about ninety seconds/.test(PX.pictureNoteByTitle("First decide, then draw")?.text) && /Seedream/.test(PX.pictureNoteByTitle("A neutral avatar and a wardrobe pack per film (for Seedance)")?.text) && PX.pictureNotes().length === 15 + (fs.readFileSync(path.join(ROOT, "docs/craft/avatars.md"), "utf8").match(/^## /gm) || []).length);
+  const pm = PX.parseMoves("Thinking.\n@@MAKE kitchen\nfrom: tudor-sheet, “can-2”\nVertical 2:3 photograph.\n\nNo people.\n**@@SEE** kitchen-1, tudor-sheet\n@@READ Colour\n@@PACKAGE\n{\"assets\": [{\"for\": \"the place\", \"file\": \"kitchen-1\"}, {\"for\": \"the real can\"}], \"notes\": \"n\"}");
+  const mk = PX.parseMake(pm[0]);
+  check("preparer moves: MAKE (name, from, the prompt verbatim), SEE, READ, PACKAGE", pm.map((x) => x.kind).join(" ") === "MAKE SEE READ PACKAGE" && mk.name === "kitchen" && mk.from.join("|") === "tudor-sheet|can-2" && mk.prompt === "Vertical 2:3 photograph.\n\nNo people." && PX.parsePackage(pm[3]).assets.length === 2);
+  r = await call("GET", `/api/activations/${actId}/pictures/preview?treatment_id=${mine.id}`);
+  check("the preparer's opening: treatment, required words, the talent with the first sheet, the client's pictures, the video model, the note titles", r.status === 200 && /THE TREATMENT:/.test(r.body.text) && /REQUIRED, exactly/.test(r.body.text) && /THE TALENT/.test(r.body.text) && /first sheet, the picture “[^”]+-sheet”:\n\n\[picture img_/.test(r.body.text) && /THE CLIENT'S OWN PICTURES/.test(r.body.text) && /THE VIDEO MODEL: bytedance\/seedance-2\.5\./.test(r.body.text) && /- First decide, then draw/.test(r.body.text) && /takes at most 30 pictures/.test(r.body.system) && /make 16 pictures in all/.test(r.body.system), r.body.error || r.body.text?.slice(0, 300));
+  r = await call("GET", `/api/activations/${actId}/pictures/preview?treatment_id=${mine.id}&allowance=99`);
+  check("the allowance is checked", r.status === 400);
   r = await call("GET", `/api/activations/${actId}/director/preview?treatment_id=${mine.id}`);
   const op = r.body.text || "";
   const at = (s) => op.indexOf(s);
