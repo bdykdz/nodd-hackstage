@@ -684,10 +684,33 @@ export function clipFile(id) {
   if (sha256(fs.readFileSync(p)) !== c.sha256) throw httpError(409, "The film file changed since it was stored (hash mismatch) — refused.");
   return { path: p, mime: c.mime };
 }
+// A version made from a film (kept beside it in data/clips/versions, with a .json naming its sha256) chosen as the film's result.
+const VERSIONS_DIR = path.join(DATA, "clips", "versions");
+function versionFile(c, name) {
+  if (!/^[a-z0-9-]+$/.test(String(name || ""))) throw httpError(400, "Name the version, e.g. voice-tudor-v2.");
+  const base = path.join(VERSIONS_DIR, `${c.id}.${name}`), mp4 = `${base}.mp4`, meta = `${base}.json`;
+  if (!fs.existsSync(mp4) || !fs.existsSync(meta)) throw httpError(404, `No version “${name}” of ${c.id}.`);
+  const m = JSON.parse(fs.readFileSync(meta, "utf8"));
+  if (m.version_of !== c.id || sha256(fs.readFileSync(mp4)) !== m.sha256) throw httpError(409, `The version “${name}” changed since it was made (hash mismatch) — refused.`);
+  return { path: mp4, sha256: m.sha256, meta: m };
+}
+on("POST", "/api/clips/:id/chosen-version", ({ params, body }) => {
+  const c = live(params.id);
+  if (c.status !== "completed") throw httpError(409, "Only a finished film has versions.");
+  const v = versionFile(c, body.name);
+  const chosen = { name: String(body.name), file: path.basename(v.path), sha256: v.sha256, chosen_at: now(), note: body.note ? String(body.note).slice(0, 300) : null, how: v.meta.how || null };
+  run("UPDATE clips SET chosen_version=? WHERE id=?", JSON.stringify(chosen), c.id);
+  return clipView(one("SELECT * FROM clips WHERE id=?", c.id));
+});
+export function chosenVersionFile(id) {
+  const c = one("SELECT * FROM clips WHERE id=?", id);
+  if (!c?.chosen_version) throw httpError(404, "No chosen version.");
+  return { path: versionFile(c, JSON.parse(c.chosen_version).name).path, mime: "video/mp4" };
+}
 function clipView(c) { // eslint-disable-line
   const job = one("SELECT * FROM jobs WHERE kind IN ('clip_submit','clip_poll') AND json_extract(payload,'$.clipId')=? ORDER BY created_at DESC LIMIT 1", c.id);
   return { ...c, request: JSON.parse(c.request), probe: c.probe ? JSON.parse(c.probe) : null, talent_ids: JSON.parse(c.talent_ids || "[]"), cap: c.mode === "real" && c.status === "card" ? capLine(c.max_usd) : null,
-    record: c.record ? JSON.parse(c.record) : null, held: c.mode === "real" && BOUGHT.includes(c.status) && c.cost_usd == null,
+    record: c.record ? JSON.parse(c.record) : null, chosen_version: c.chosen_version ? JSON.parse(c.chosen_version) : null, held: c.mode === "real" && BOUGHT.includes(c.status) && c.cost_usd == null,
     code: c.approval_code ? c.approval_code.slice(0, 12) : null, job: job ? jobView(job) : null,
     pub: all("SELECT token, name, status, fetches, closed_at, closed_why FROM pub_files WHERE clip_id=?", c.id).map((p) => ({ ...p, token: undefined, fetches: JSON.parse(p.fetches || "[]") })) };
 }

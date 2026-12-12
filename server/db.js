@@ -178,6 +178,7 @@ db.exec(`CREATE TABLE IF NOT EXISTS music_choices(
   rights_confirmed INTEGER, confirmed_by TEXT, created_at TEXT NOT NULL, UNIQUE(activation_id, version))`);
 addColumn("clips", "music", "TEXT");          // the card's line on sound, as it stood when the card was made
 addColumn("clips", "director_id", "TEXT");    // the director conversation that wrote a card made without an activation
+addColumn("clips", "chosen_version", "TEXT"); // JSON: a version made from the film (data/clips/versions) chosen as its result; the film stays
 for (const [c, t] of [["music", "TEXT"], ["clean_file", "TEXT"], ["clean_sha256", "TEXT"], ["clean_bytes", "INTEGER"], ["clean_note", "TEXT"]]) addColumn("exports", c, t);
 addColumn("rights_register", "music", "TEXT");
 // Audio references for a video request (Seedance takes audio only from a public https URL). Each file is kept once

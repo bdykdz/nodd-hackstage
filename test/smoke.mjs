@@ -500,6 +500,22 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
   check("the line replaced: a new clip, picture copied (same md5), every sample outside the stretch unchanged before encoding, the encoder's loss measured, a before/after picture, the original untouched",
     rj.status === "done" && lf?.origin === "line" && lf.report.picture_unchanged && lf.report.outside_unchanged_before_encoding && lf.report.outside_same_16bit && lf.report.encoded.difference_below_sound_db > 30
     && Math.abs(lf.report.recording.level_after_db - lf.report.original_speech_db) < 3 && (await fetch(B + lf.check)).status === 200 && execFileSync("sha256sum", [path.join(DATA, "videos", fixed.file)]).toString().startsWith(fixed.sha256), JSON.stringify(rj.error || lf?.report));
+  // several lines in one run, each on its own mouth window, over the same room sound; one sped up 10%, pitch unchanged
+  const two = (l2) => call("POST", `/api/activations/${actId}/line-fixes`, { clip: { source: "video", id: fixed.id }, mode: "fill", lines: [
+    { from: 0.2, to: 1.0, recording: { source: "video", id: rd.id, at: 0.3, from: 0, to: 0.5 } }, l2] });
+  r = await two({ from: 1.4, to: 2.4, recording: { source: "video", id: rd.id, at: 1.5, from: 0, to: 0.5, speed_up_percent: 15 } });
+  check("a speed-up over 10% is refused", r.status === 400 && /0 to 10%/.test(r.body.error), r.body.error);
+  r = await two({ from: 0.9, to: 2.4, recording: { source: "video", id: rd.id, at: 1.5, from: 0, to: 0.5 } });
+  check("overlapping stretches are refused", r.status === 400 && /overlap/.test(r.body.error), r.body.error);
+  r = await two({ from: 1.4, to: 2.4, mouth_closes: 1.9, recording: { source: "video", id: rd.id, at: 1.5, from: 0, to: 0.5, speed_up_percent: 10 } });
+  rj = await waitJob(r.body.job.id);
+  E = (await call("GET", `/api/activations/${actId}/edits`)).body;
+  const lfm = E.videos.find((v) => v.id === rj.result?.video), LM = lfm?.report.lines || [];
+  check("two lines in one run: one room sound, each recording in its own stretch, the second sped up 10% (shorter by that, pitch unchanged), its end against the mouth, the speed-up on the version, nothing else changed",
+    rj.status === "done" && LM.length === 2 && !!lfm.report.fill && LM[0].recording.tempo === 1 && LM[1].recording.tempo === 1.1 && LM[1].recording.sped_up_percent === 10
+    && Math.abs(LM[1].recording.seconds - 0.5 / 1.1) < 0.03 && LM[1].recording.past_mouth_s != null && Math.abs(LM[1].recording.past_mouth_s - (1.5 + LM[1].recording.seconds - 1.9)) < 0.005
+    && /2 lines replaced/.test(lfm.label || lfm.name) && /\+10% speed, pitch unchanged/.test(lfm.label || lfm.name) && lfm.report.outside_unchanged_before_encoding && lfm.report.picture_unchanged && lfm.report.encoded.outside.length === 3,
+    JSON.stringify({ name: lfm?.label || lfm?.name, enc: lfm?.report.encoded, past: LM[1]?.recording, out: lfm?.report.outside_unchanged_before_encoding }).slice(0, 900));
   r = await call("POST", `/api/activations/${actId}/line-fixes`, { clip: { source: "video", id: fixed.id }, from: 0.4, to: 2.9, mode: "speech", duck_db: -30 });
   rj = await waitJob(r.body.job.id);
   E = (await call("GET", `/api/activations/${actId}/edits`)).body;

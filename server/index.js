@@ -13,7 +13,7 @@ import "./voice.js";
 import "./linefix.js";
 import "./imagecards.js";
 import { approvalFile, exportExtra, exportFile, uploadVideo, videoFile } from "./edits.js";
-import { audioRefFile, clipFile, pubFile, uploadAudioRef } from "./clips.js";
+import { audioRefFile, chosenVersionFile, clipFile, pubFile, uploadAudioRef } from "./clips.js";
 import { readVerified } from "./media.js";
 import { startWorker } from "./jobs.js";
 
@@ -88,6 +88,8 @@ const server = http.createServer(async (req, res) => {
     // films, hash-checked, with byte ranges so the player can seek
     const cm = url.pathname.match(/^\/clips\/(clip_[a-f0-9]+)$/);
     if (cm) return sendFile(req, res, clipFile(cm[1]));
+    const cv = url.pathname.match(/^\/clips\/(clip_[a-f0-9]+)\/chosen$/);
+    if (cv) return sendFile(req, res, chosenVersionFile(cv[1]));
     const aud = url.pathname.match(/^\/audio\/(aud_[a-f0-9]+)$/);
     if (aud) return sendFile(req, res, audioRefFile(aud[1]));
     const pm = url.pathname.match(/^\/pub\/([^/]+)\/([^/]+)$/); // public (Cloudflare Access bypass): an audio reference, only while its request is pending

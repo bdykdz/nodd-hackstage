@@ -1093,6 +1093,8 @@ function clipCard(c, { keySet = data.keySet } = {}) {
     c.file ? h("div", { class: "clip-film" }, h("video", { src: `/clips/${c.id}`, controls: true, preload: "metadata" }),
       p ? h("p", { class: "small" }, "What arrived: ", p.error || `${p.seconds} s · ${p.width}×${p.height} · ${p.sound ? "with sound" : "silent"}`,
         p.error ? "" : h("span", { class: "muted" }, ` (card: ${rq.duration} s · ${c.size.replace("x", "×")} · ${"generate_audio" in rq ? (rq.generate_audio ? "with sound" : "silent") : "with sound"})`)) : null) : null,
+    c.chosen_version ? h("div", { class: "clip-film" }, h("p", { class: "small" }, h("strong", {}, `Chosen version: ${c.chosen_version.name}`), ` · ${fmtTime(c.chosen_version.chosen_at)}${c.chosen_version.note ? ` · ${c.chosen_version.note}` : ""}`),
+      h("video", { src: `/clips/${c.id}/chosen`, controls: true, preload: "metadata" }), c.chosen_version.how ? h("p", { class: "muted small" }, c.chosen_version.how) : null) : null,
     c.status === "completed" && c.film_id ? h("div", { class: "row" },
         h("button", { onclick: () => act(() => api("POST", `/api/clips/${c.id}/choose`).then((r) => { if (r.waiting) toast(r.waiting); }), "This take goes into the film; the edit is being made") }, c.chosen_at ? "Use this take again" : "Use this take"),
         c.chosen_at ? h("span", { class: "muted small" }, `Chosen ${fmtTime(c.chosen_at)}.`) : h("span", { class: "muted small" }, "Makes the edit again from the director's hand-over with this take (Claude: some cents).")) : null,
@@ -1648,10 +1650,12 @@ function voicePanel(A) {
 }
 function lineReport(r) {
   const out = [];
-  if (r.recording) out.push(`recording ${r.recording.gain_db >= 0 ? "+" : ""}${r.recording.gain_db} dB (matched to the original speech ${r.original_speech_db} dB${r.recording.adjust_db ? `, yours ${r.recording.adjust_db >= 0 ? "+" : ""}${r.recording.adjust_db}` : ""})${r.recording.room ? `, room ${r.recording.room.wet_db} dB / ${r.recording.room.decay_s} s` : ""}`);
+  const recLine = (rc, orig, n) => `${n ? `line ${n}: ` : ""}recording ${rc.at != null ? `at ${Number(rc.at).toFixed(2)} s, ` : ""}${rc.gain_db >= 0 ? "+" : ""}${rc.gain_db} dB (matched to the original speech ${orig} dB${rc.adjust_db ? `, yours ${rc.adjust_db >= 0 ? "+" : ""}${rc.adjust_db}` : ""})${rc.room ? `, room ${rc.room.wet_db} dB / ${rc.room.decay_s} s` : ""}${rc.tempo > 1 ? `, sped up ${rc.sped_up_percent}% (pitch unchanged)` : ""}${rc.past_mouth_s != null ? `, ends ${Math.abs(rc.past_mouth_s).toFixed(2)} s ${rc.past_mouth_s > 0 ? "after" : "before"} the mouth closes (${rc.mouth_closes.toFixed(2)} s)` : ""}`;
+  if ((r.lines || []).length > 1) r.lines.forEach((l, i) => out.push(l.recording ? recLine(l.recording, l.original_speech_db, i + 1) : `line ${i + 1}: ${secs(l.from)}–${secs(l.to)} removed`));
+  else if (r.recording) out.push(recLine(r.recording, r.original_speech_db, 0));
   if (r.fill) out.push(`background from ${secs(r.fill.from)}–${secs(r.fill.to)}`);
   if (r.speech_lowered) out.push(`speech band ${r.speech_lowered.lo_hz}–${r.speech_lowered.hi_hz} Hz lowered ${r.speech_lowered.by_db} dB`);
-  out.push(`picture copied (md5 same)`, `outside the stretch: same samples before encoding${r.encoded?.difference_below_sound_db != null ? `; after AAC 256 kbps the difference is ${r.encoded.difference_below_sound_db} dB below the sound` : ""}`);
+  out.push(`picture copied (md5 same)`, `outside the ${(r.lines || []).length > 1 ? "stretches" : "stretch"}: same samples before encoding${r.encoded?.difference_below_sound_db != null ? `; after AAC 256 kbps the difference is ${r.encoded.difference_below_sound_db} dB below the sound` : ""}`);
   return out.join(" · ");
 }
 function waveSel(url, seconds, sel, onPick, marks = []) {
@@ -1688,25 +1692,31 @@ function mouthFrames(A, s, L) {
 }
 function lineFixPanel(E, A) {
   const L = ui.lf ||= {};
-  Object.assign(L, { clip: L.clip ?? "", from: L.from ?? "", to: L.to ?? "", mode: L.mode ?? "", fill_at: L.fill_at ?? "", duck_db: L.duck_db ?? -24, rec: L.rec ?? "", rfrom: L.rfrom ?? 0, rto: L.rto ?? "", at: L.at ?? "", adjust: L.adjust ?? 0, room: !!L.room, room_db: L.room_db ?? -18, room_s: L.room_s ?? 0.35 });
+  Object.assign(L, { clip: L.clip ?? "", from: L.from ?? "", to: L.to ?? "", mode: L.mode ?? "", fill_at: L.fill_at ?? "", duck_db: L.duck_db ?? -24, rec: L.rec ?? "", rfrom: L.rfrom ?? 0, rto: L.rto ?? "", at: L.at ?? "", adjust: L.adjust ?? 0, room: !!L.room, room_db: L.room_db ?? -18, room_s: L.room_s ?? 0.35, speed: L.speed ?? 0, mclose: L.mclose ?? "", lines: L.lines ?? [] });
   const pics = [...E.clips, ...E.videos].filter((x) => x.probe?.sound);
   const s = pics.find((x) => `${x.source}:${x.id}` === L.clip);
   const recs = E.sounds;
   const r = recs.find((x) => `${x.source}:${x.id}` === L.rec);
-  const recLen = r ? (L.rto === "" ? r.probe?.seconds || 0 : Number(L.rto)) - Number(L.rfrom || 0) : 0;
+  const recLen0 = r ? (L.rto === "" ? r.probe?.seconds || 0 : Number(L.rto)) - Number(L.rfrom || 0) : 0;
+  const recLen = recLen0 / (1 + Number(L.speed || 0) / 100); // sped up at most 10%, pitch unchanged
   const at = L.at === "" ? (L.from === "" ? "" : Number(L.from)) : Number(L.at);
+  // several lines in one run: each kept here with its own stretch, recording, place, speed-up and where the mouth closes
+  const current = () => L.from === "" || L.to === "" ? null : { from: L.from, to: L.to, mouth_closes: L.mclose, label: r ? r.label : "(removed)",
+    recording: L.rec ? (([rs, rid]) => ({ source: rs, id: rid, at, from: L.rfrom, to: L.rto, speed_up_percent: Number(L.speed || 0), adjust_db: L.adjust, room_db: L.room ? L.room_db : "", room_s: L.room_s }))(L.rec.split(":")) : null };
+  const keep = () => { const c = current(); if (!c) return; L.lines.push(c); Object.assign(L, { from: "", to: "", at: "", rec: "", rfrom: 0, rto: "", speed: 0, mclose: "", mouth_at: undefined }); render(); };
   const inp = (f, attrs = {}) => h("input", { class: "num", type: "number", step: 0.01, value: L[f] ?? "", ...attrs, onchange: (ev) => { L[f] = ev.target.value === "" ? "" : Number(ev.target.value); render(); } });
-  const go = () => act(() => { const [cs, cid] = L.clip.split(":"), [rs, rid] = (L.rec || ":").split(":");
-    return api("POST", `/api/activations/${A.id}/line-fixes`, { clip: { source: cs, id: cid }, from: L.from, to: L.to, mode: L.mode, fill_at: L.fill_at, duck_db: L.duck_db,
-      recording: L.rec ? { source: rs, id: rid, at, from: L.rfrom, to: L.rto, adjust_db: L.adjust, room_db: L.room ? L.room_db : "", room_s: L.room_s } : null }); }, "Replacing the line in the background; the result is a new clip");
+  const go = () => act(async () => { const [cs, cid] = L.clip.split(":");
+    const lines = [...L.lines, current()].filter(Boolean).map(({ label, ...x }) => x);
+    const res = await api("POST", `/api/activations/${A.id}/line-fixes`, { clip: { source: cs, id: cid }, mode: L.mode, fill_at: L.fill_at, duck_db: L.duck_db, lines });
+    L.lines = []; return res; }, "Replacing the lines in the background; the result is a new clip");
   return h("details", { class: "film", open: L.open || !!L.clip || undefined }, h("summary", {}, h("strong", {}, "Replace a spoken line (keep all the other sound)")),
-    h("p", { class: "muted small" }, "Mark the badly spoken stretch. It is removed and the hole filled with the quiet background from right next to it — or, over music or noise, only the speech frequencies are lowered there. The recording is laid in where you place it (to a hundredth of a second), as loud as the original speech, with a little room echo if you want. The picture is copied without re-encoding; nothing outside the stretch changes. The result is a new clip; the original stays."),
+    h("p", { class: "muted small" }, "Mark the badly spoken stretch (or several, one line each: keep one and mark the next). It is removed and the hole filled with the quiet background from right next to it — or, over music or noise, only the speech frequencies are lowered there. The recording is laid in where you place it (to a hundredth of a second), as loud as the original speech, with a little room echo if you want. The picture is copied without re-encoding; nothing outside the stretch changes. The result is a new clip; the original stays."),
     h("div", { class: "row" }, h("select", { onchange: (ev) => { L.clip = ev.target.value; render(); } }, h("option", { value: "" }, "choose a clip with sound"), pics.map((x) => h("option", { value: `${x.source}:${x.id}`, selected: L.clip === `${x.source}:${x.id}` }, x.label)))),
     s ? h("div", {},
       h("div", { class: "row" }, h("video", { src: s.url, controls: true, preload: "metadata", style: "max-height:220px" })),
       h("div", { class: "small muted" }, "Drag on the waveform to mark the stretch (orange); green is where the recording will sit."),
       waveSel(`/api/activations/${A.id}/peaks/${s.source}/${s.id}`, s.probe.seconds, [L.from === "" ? null : Number(L.from), L.to === "" ? null : Number(L.to)], (a, b) => { L.from = a; L.to = b; render(); },
-        [{ from: at === "" ? null : at, to: at === "" ? null : at + recLen, color: "#2a7" }, { from: L.mode === "fill" && L.fill_at !== "" ? Number(L.fill_at) : null, to: Number(L.fill_at) + 0.4, color: "#68a" }]),
+        [...L.lines.map((x) => ({ from: Number(x.from), to: Number(x.to), color: "#d9a066" })), { from: at === "" ? null : at, to: at === "" ? null : at + recLen, color: "#2a7" }, { from: L.mode === "fill" && L.fill_at !== "" ? Number(L.fill_at) : null, to: Number(L.fill_at) + 0.4, color: "#68a" }]),
       h("div", { class: "row" },
         h("label", { class: "inline" }, "stretch from", inp("from", { min: 0 }), "s"), h("label", { class: "inline" }, "to", inp("to", { min: 0 }), "s")),
       mouthFrames(A, s, L),
@@ -1725,12 +1735,21 @@ function lineFixPanel(E, A) {
         h("div", { class: "row" },
           h("label", { class: "inline" }, "use from", inp("rfrom", { min: 0 }), "s"), h("label", { class: "inline" }, "to", inp("rto", { min: 0, placeholder: secs(r.probe?.seconds) }), "s"),
           h("label", { class: "inline" }, "place at", h("input", { class: "num", type: "number", step: 0.01, value: at, onchange: (ev) => { L.at = ev.target.value === "" ? "" : Math.round(Number(ev.target.value) * 100) / 100; render(); } }), "s"),
+          h("label", { class: "inline", title: "rubberband: the pitch and the voice stay the same" }, "speed up", inp("speed", { step: 1, min: 0, max: 10 }), "% (at most 10, pitch unchanged)"),
           h("span", { class: at !== "" && L.to !== "" && at + recLen > Number(L.to) + 0.01 ? "gate small" : "muted small" }, at !== "" ? `${secs(recLen)} → ends at ${(at + recLen).toFixed(2)} s` : "")),
+        h("div", { class: "row" },
+          h("label", { class: "inline", title: "measured from the frames above, not from the waveform" }, "the mouth closes at", inp("mclose", { min: 0 }), "s"),
+          at !== "" && L.mclose !== "" ? h("span", { class: Math.abs(at + recLen - Number(L.mclose)) > 0.1 ? "gate small" : "muted small" }, `the reading ends ${Math.abs(at + recLen - Number(L.mclose)).toFixed(2)} s ${at + recLen > Number(L.mclose) ? "after" : "before"} the mouth closes`) : null),
         h("div", { class: "row" },
           h("label", { class: "inline", title: "0 = as loud as the original speech" }, "level", inp("adjust", { step: 0.5, min: -20, max: 20 }), "dB from matched"),
           h("label", { class: "inline" }, h("input", { type: "checkbox", checked: L.room, onchange: (ev) => { L.room = ev.target.checked; render(); } }), "a little room echo"),
           L.room ? [h("label", { class: "inline" }, "echo", inp("room_db", { step: 1, min: -40, max: -6 }), "dB under the voice"), h("label", { class: "inline" }, "decay", inp("room_s", { step: 0.05, min: 0.15, max: 1.2 }), "s")] : null)) : null,
-      h("div", { class: "row" }, h("button", { disabled: L.from === "" || L.to === "" || !L.mode, onclick: go }, "Replace (makes a new clip)"))) : null);
+      L.lines.length ? h("div", {}, h("h4", {}, `Lines kept for this run (${L.lines.length})`), L.lines.map((x, i) => h("div", { class: "row small" },
+        `${i + 1}. ${Number(x.from).toFixed(2)}–${Number(x.to).toFixed(2)} s · ${x.label}${x.recording ? ` at ${Number(x.recording.at).toFixed(2)} s${x.recording.speed_up_percent ? `, +${x.recording.speed_up_percent}%` : ""}` : ""}${x.mouth_closes !== "" ? ` · mouth closes ${Number(x.mouth_closes).toFixed(2)} s` : ""}`,
+        h("button", { class: "ghost", onclick: () => { L.lines.splice(i, 1); render(); } }, "remove")))) : null,
+      h("div", { class: "row" },
+        h("button", { class: "ghost", disabled: L.from === "" || L.to === "", onclick: keep }, "Keep this line and mark another"),
+        h("button", { disabled: (!L.lines.length && (L.from === "" || L.to === "")) || !L.mode, onclick: go }, L.lines.length ? `Replace ${L.lines.length + (current() ? 1 : 0)} lines over the same room sound (makes a new clip)` : "Replace (makes a new clip)"))) : null);
 }
 function talentVoicePanel(t) {
   const VD = data.voiceData;

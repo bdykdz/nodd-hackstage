@@ -20,31 +20,46 @@ const r2 = (x) => Math.round(Number(x) * 100) / 100;
 const r1 = (x) => Math.round(Number(x) * 10) / 10;
 const num = (b, k, def) => { if (b[k] === "" || b[k] == null) { if (def !== undefined) return def; throw httpError(400, `Missing ${k}.`); } const v = Number(b[k]); if (!Number.isFinite(v)) throw httpError(400, `${k} isn't a number.`); return v; };
 
+/** One line: its stretch, its recording (placed to 0.01 s, sped up at most 10% with the pitch unchanged), where the mouth closes. */
+function lineOf(L, a, src, n) {
+  const from = r2(num(L, "from")), to = r2(num(L, "to"));
+  const tag = n ? `Line ${n}: ` : "";
+  if (!(from >= 0 && to > from + 0.05 && to <= (src.probe.seconds || 0) + 0.01)) throw httpError(400, `${tag}the stretch must go from < to, inside the clip.`);
+  if (to - from > 20) throw httpError(400, `${tag}one line at a time: at most 20 s.`);
+  const out = { from, to, rec: null, mouth_closes: L.mouth_closes === "" || L.mouth_closes == null ? null : r2(num(L, "mouth_closes")) };
+  if (L.recording?.id) {
+    const rs = sourceRow(L.recording, a.id);
+    if (!rs.probe?.sound && rs.kind !== "audio") throw httpError(400, `${tag}that recording has no sound.`);
+    const at = r2(num(L.recording, "at")); // to a hundredth: the line has to end where the mouth closes
+    const rf = r2(num(L.recording, "from", 0)), rt = L.recording.to === "" || L.recording.to == null ? null : r2(num(L.recording, "to"));
+    const speed = num(L.recording, "speed_up_percent", 0);
+    if (!(speed >= 0 && speed <= 10)) throw httpError(400, `${tag}the speed-up is 0 to 10% (pitch unchanged).`);
+    const tempo = Math.round((1 + speed / 100) * 1000) / 1000;
+    const room = L.recording.room_db === "" || L.recording.room_db == null ? null : Math.max(-40, Math.min(-6, num(L.recording, "room_db")));
+    out.rec = { source: rs.source, id: rs.id, label: rs.label, at, from: rf, to: rt, tempo, adjust_db: Math.max(-20, Math.min(20, r1(num(L.recording, "adjust_db", 0)))),
+      room_db: room, room_s: room == null ? null : Math.max(0.15, Math.min(1.2, num(L.recording, "room_s", 0.35))) };
+    const len = ((rt ?? rs.probe?.seconds ?? 0) - rf) / tempo;
+    if (at < from || at + len > to + 0.01) throw httpError(400, `${tag}the recording (${len.toFixed(2)} s${tempo > 1 ? `, sped up ${r1(speed)}%` : ""}) placed at ${at.toFixed(2)} s ends at ${(at + len).toFixed(2)} s; it must lie inside the stretch ${from.toFixed(2)}–${to.toFixed(2)} s.`);
+  }
+  return out;
+}
 on("POST", "/api/activations/:id/line-fixes", ({ params, body }) => {
   const a = one("SELECT * FROM activations WHERE id=?", params.id);
   if (!a) throw httpError(404, "No such activation.");
   const src = sourceRow(body.clip || {}, a.id);
   if (src.kind === "audio") throw httpError(400, "Choose a clip with a picture.");
   if (!src.probe?.sound) throw httpError(400, "That clip has no sound.");
-  const from = r2(num(body, "from")), to = r2(num(body, "to"));
-  if (!(from >= 0 && to > from + 0.05 && to <= (src.probe.seconds || 0) + 0.01)) throw httpError(400, "The stretch must go from < to, inside the clip.");
-  if (to - from > 20) throw httpError(400, "One line at a time: at most 20 s.");
   const mode = body.mode === "speech" ? "speech" : body.mode === "fill" ? "fill" : null;
   if (!mode) throw httpError(400, "Choose: fill with the background next to it, or lower only the speech frequencies (over music or noise).");
-  const P = { activationId: a.id, clip: { source: src.source, id: src.id, label: src.label }, from, to, mode,
+  // several lines in one run (each on its own mouth window, over the same room sound), or the one line of before
+  const many = Array.isArray(body.lines) && body.lines.length;
+  if (many && body.lines.length > 12) throw httpError(400, "At most 12 lines in one run.");
+  const lines = (many ? body.lines : [{ from: body.from, to: body.to, recording: body.recording, mouth_closes: body.mouth_closes }]).map((L, i) => lineOf(L, a, src, many ? i + 1 : 0)).sort((x, y) => x.from - y.from);
+  for (let i = 1; i < lines.length; i++) if (lines[i].from < lines[i - 1].to) throw httpError(400, `The stretches ${lines[i - 1].from.toFixed(2)}–${lines[i - 1].to.toFixed(2)} s and ${lines[i].from.toFixed(2)}–${lines[i].to.toFixed(2)} s overlap.`);
+  const P = { activationId: a.id, clip: { source: src.source, id: src.id, label: src.label }, mode, lines,
+    from: lines[0].from, to: lines.at(-1).to, rec: lines.length === 1 ? lines[0].rec : null,
     fill_at: mode === "fill" && body.fill_at !== "" && body.fill_at != null ? r2(num(body, "fill_at")) : null,
-    duck_db: mode === "speech" ? Math.max(-60, Math.min(-3, num(body, "duck_db", -24))) : null, rec: null };
-  if (body.recording?.id) {
-    const rs = sourceRow(body.recording, a.id);
-    if (!rs.probe?.sound && rs.kind !== "audio") throw httpError(400, "That recording has no sound.");
-    const at = r2(num(body.recording, "at")); // to a hundredth: the line has to end where the mouth closes
-    const rf = r2(num(body.recording, "from", 0)), rt = body.recording.to === "" || body.recording.to == null ? null : r2(num(body.recording, "to"));
-    const room = body.recording.room_db === "" || body.recording.room_db == null ? null : Math.max(-40, Math.min(-6, num(body.recording, "room_db")));
-    P.rec = { source: rs.source, id: rs.id, label: rs.label, at, from: rf, to: rt, adjust_db: Math.max(-20, Math.min(20, r1(num(body.recording, "adjust_db", 0)))),
-      room_db: room, room_s: room == null ? null : Math.max(0.15, Math.min(1.2, num(body.recording, "room_s", 0.35))) };
-    const len = (rt ?? rs.probe?.seconds ?? 0) - rf;
-    if (at < from || at + len > to + 0.01) throw httpError(400, `The recording (${len.toFixed(2)} s) placed at ${at.toFixed(2)} s ends at ${(at + len).toFixed(2)} s; it must lie inside the stretch ${from.toFixed(2)}–${to.toFixed(2)} s.`);
-  }
+    duck_db: mode === "speech" ? Math.max(-60, Math.min(-3, num(body, "duck_db", -24))) : null };
   return { job: jobView(enqueue("line_fix", null, P, a.id)) };
 });
 
@@ -52,27 +67,33 @@ registerHandler("line_fix", async (P, job) => {
   const done = one("SELECT id FROM videos WHERE json_extract(params,'$.job')=?", job.id);
   if (done) return { video: done.id };
   const srcPath = sourcePath(P.clip);
+  const lines = P.lines || [{ from: P.from, to: P.to, rec: P.rec }];
   const id = newId("vid");
   const wav = path.join(VIDEO_DIR, `.lf-${id}.wav`), sheet = path.join(VIDEO_DIR, `.lf-${id}.png`), tmp = path.join(VIDEO_DIR, `.lf-${id}.mp4`);
   try {
-    setLive(job.id, "cutting the stretch and laying the recording in");
-    const rep = await py("line.py", { job: "fix", src: srcPath, out_wav: wav, sheet, from: P.from, to: P.to, mode: P.mode, fill_at: P.fill_at, duck_db: P.duck_db,
-      rec: P.rec ? { path: sourcePath(P.rec), at: P.rec.at, from: P.rec.from, to: P.rec.to, adjust_db: P.rec.adjust_db, room_db: P.rec.room_db, room_s: P.rec.room_s } : null }, 10 * 60 * 1000);
+    setLive(job.id, lines.length > 1 ? `cutting ${lines.length} stretches and laying the recordings in` : "cutting the stretch and laying the recording in");
+    const rep = await py("line.py", { job: "fix", src: srcPath, out_wav: wav, sheet, mode: P.mode, fill_at: P.fill_at, duck_db: P.duck_db,
+      lines: lines.map((L) => ({ from: L.from, to: L.to, mouth_closes: L.mouth_closes ?? null,
+        rec: L.rec ? { path: sourcePath(L.rec), at: L.rec.at, from: L.rec.from, to: L.rec.to, tempo: L.rec.tempo || 1, adjust_db: L.rec.adjust_db, room_db: L.rec.room_db, room_s: L.rec.room_s } : null })) }, 10 * 60 * 1000);
     setLive(job.id, "copying the picture, encoding the sound");
     await runFile("ffmpeg", ["-v", "error", "-y", "-i", srcPath, "-i", wav, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "256k", "-ar", String(rep.sample_rate),
       "-map_metadata", "0", "-movflags", "+faststart", tmp]);
     const before = await md5Picture(srcPath), after = await md5Picture(tmp);
     if (before !== after) throw new Error(`The picture changed (md5 ${before} → ${after}); nothing was kept.`);
-    setLive(job.id, "measuring the sound outside the stretch");
-    rep.encoded = await py("line.py", { job: "verify", src: srcPath, out: tmp, from: P.from, to: P.to }, 5 * 60 * 1000);
+    setLive(job.id, "measuring the sound outside the stretches");
+    rep.encoded = await py("line.py", { job: "verify", src: srcPath, out: tmp, stretches: lines.map((L) => [L.from, L.to]) }, 5 * 60 * 1000);
     Object.assign(rep, { picture_md5: before, picture_unchanged: true, check: `/videos/${id}/check` });
     const sha = hashFile(tmp), bytes = fs.statSync(tmp).size, outProbe = await probe(tmp);
     const file = `${id}.mp4`, check = `${id}.check.png`;
     storeOnce(tmp, path.join(VIDEO_DIR, file));
     storeOnce(sheet, path.join(VIDEO_DIR, check));
-    insert("videos", { id, activation_id: P.activationId, name: `${P.clip.label} · line replaced ${P.from.toFixed(2)}–${P.to.toFixed(2)} s${P.rec ? ` with “${P.rec.label}”` : " (removed)"}`,
-      file, sha256: sha, bytes, probe: JSON.stringify(outProbe), kind: "video", origin: "line", parent: JSON.stringify(P.clip), params: JSON.stringify({ ...P, job: job.id }),
-      report: JSON.stringify(rep), check_file: check, created_at: now() });
+    // the name says what was done, the speed-up included
+    const sp = (L) => (L.rec?.tempo > 1 ? `, +${r1((L.rec.tempo - 1) * 100)}% speed, pitch unchanged` : "");
+    const name = lines.length === 1
+      ? `${P.clip.label} · line replaced ${P.from.toFixed(2)}–${P.to.toFixed(2)} s${lines[0].rec ? ` with “${lines[0].rec.label}”${sp(lines[0])}` : " (removed)"}`
+      : `${P.clip.label} · ${lines.length} lines replaced: ${lines.map((L) => `${L.from.toFixed(2)}–${L.to.toFixed(2)} s${L.rec ? ` “${L.rec.label}”${sp(L)}` : " (removed)"}`).join("; ")}`;
+    insert("videos", { id, activation_id: P.activationId, name, file, sha256: sha, bytes, probe: JSON.stringify(outProbe), kind: "video", origin: "line", parent: JSON.stringify(P.clip),
+      params: JSON.stringify({ ...P, job: job.id }), report: JSON.stringify(rep), check_file: check, created_at: now() });
     return { video: id, ...rep };
   } finally { for (const p of [wav, sheet, tmp]) fs.rmSync(p, { force: true }); }
 });
