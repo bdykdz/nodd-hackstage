@@ -149,6 +149,11 @@ export const en: Dict = {
   "match.creators": { one: "1 creator", other: "{n} creators" },
   "match.help": "What would help",
   "match.wouldFit": "{n} would fit",
+  "match.manual": "Pick a creator yourself",
+  "match.manualSub": "Creators whose setup is finished, with the reason Nodd left each one out. You decide.",
+  "match.leftBecause": "Left out: {why}",
+  "match.manualWarn": "Nodd left {first} out: {why}. If you pick them, the brief's rule check runs again with {first} and stops the brief if their own rules really refuse it.",
+  "match.pickAnyway": "Pick {first}",
   "match.again": "Find creators again",
 
   "m.readingBrief": "Reading the brief",

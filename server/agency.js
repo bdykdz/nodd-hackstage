@@ -83,7 +83,7 @@ export async function agencyApi(req, res, url, body, send) {
     if (!a) throw E(404, "err.noCampaign", {}, "No such campaign.");
     if (M === "GET" && mm[2] === "match") { send(res, 200, matchView(a)); return true; }
     if (M === "POST" && mm[2] === "match") { startMatch(a, L); send(res, 200, matchView(a)); return true; }
-    if (M === "POST" && mm[2] === "pick") { send(res, 200, pick(a, body?.talent_id)); return true; }
+    if (M === "POST" && mm[2] === "pick") { send(res, 200, pick(a, body?.talent_id, !!body?.manual)); return true; }
   }
   const cm = p.match(/^\/campaigns\/([\w-]+)(\/.*)?$/);
   if (cm && cm[1] !== "new") {
@@ -177,12 +177,17 @@ function matchView(a) {
     job: j ? { id: j.id, status: j.status, steps: Array.isArray(j.live) ? j.live : [], result: j.result, error: j.error } : null,
   };
 }
-/** Invite (for now: pick). Creators can't sign in to Nodd yet, so the pick takes effect at once and the rule check runs with them. */
-function pick(a, talentId) {
+/** Invite (for now: pick). Creators can't sign in to Nodd yet, so the pick takes effect at once and the rule check runs with them.
+ * manual: nobody fitted (3.09), so the agency picks a Ready creator from its roster itself; the brief's rule check then runs
+ * with them as for any pick, and stops the brief if their own rules really refuse it. */
+function pick(a, talentId, manual = false) {
   if (one("SELECT 1 FROM activation_talents WHERE activation_id=?", a.id)) throw E(409, "err.hasCreator", {}, "This campaign already has its creator.");
   const m = matchJob(a.id);
   const list = m?.status === "done" ? JSON.parse(m.result).shortlist : [];
-  if (!list.some((c) => c.id === talentId)) throw E(400, "err.fromShortlist", {}, "Pick a creator from the shortlist.");
+  if (manual) {
+    if (m?.status !== "done" || list.length) throw E(400, "err.fromShortlist", {}, "Pick a creator from the shortlist.");
+    if (!one("SELECT 1 FROM talents WHERE id=? AND withdrawn_at IS NULL", talentId)) throw E(400, "err.notOnRoster", {}, "That creator isn't on your roster.");
+  } else if (!list.some((c) => c.id === talentId)) throw E(400, "err.fromShortlist", {}, "Pick a creator from the shortlist.");
   const t = loadTalent(talentId);
   if (!readiness(t).usable) throw E(409, "err.notReady", { name: t.name }, `${t.name} isn't ready any more; find creators again.`);
   insert("activation_talents", { activation_id: a.id, talent_id: t.id, position: 0 });

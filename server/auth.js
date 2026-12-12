@@ -11,30 +11,18 @@ import { emailOTP } from "better-auth/plugins";
 import { getMigrations } from "better-auth/db/migration";
 import { fromNodeHeaders, toNodeHandler } from "better-auth/node";
 import { ALLOWED_ORIGINS, DATA, PUBLIC_URL } from "./env.js";
+import { codeEmail, mailLang, sendMail } from "./mail.js";
 
 export const allowedEmail = (email) => String(process.env.AGENCY_EMAILS || "").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean)
   .includes(String(email || "").trim().toLowerCase());
 
-/** The code goes by email through Resend (RESEND_API_KEY, RESEND_FROM in .env). Never awaited by the sign-in, and the code
- * itself is never logged once email is set up. NODD_NO_EMAIL (the smoke test) writes it to the log instead. */
-function sendCode(email, code) {
-  if (process.env.NODD_NO_EMAIL || !process.env.RESEND_API_KEY) {
+/** The code goes by email through Resend (RESEND_API_KEY, RESEND_FROM in .env), in the design system and in the language the
+ * sign-in page was in (server/mail.js). Never awaited by the sign-in, and the code itself is never logged once email is set
+ * up. NODD_NO_EMAIL (the smoke test) writes it to the log, and the email to .cache/mail/, instead. */
+function sendCode(email, code, lang) {
+  if (process.env.NODD_NO_EMAIL || !process.env.RESEND_API_KEY)
     console.log(`[sign-in] code for ${email}: ${code} (${process.env.NODD_NO_EMAIL ? "test, no email" : "RESEND_API_KEY isn't set"})`);
-    return;
-  }
-  const text = `Your Nodd sign-in code is ${code}.\n\nIt works once, for 15 minutes. If you didn't ask for it, ignore this email.`;
-  const html = `<div style="font-family:system-ui,sans-serif;color:#111214;max-width:440px">
-<p style="font-size:16px;margin:0 0 16px">Your Nodd sign-in code:</p>
-<p style="font:700 32px/1 ui-monospace,Menlo,monospace;letter-spacing:6px;margin:0 0 16px">${code}</p>
-<p style="font-size:14px;color:#575965;margin:0">It works once, for 15 minutes. If you didn't ask for it, ignore this email.</p></div>`;
-  fetch("https://api.resend.com/emails", {
-    method: "POST", signal: AbortSignal.timeout(20000),
-    headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, "content-type": "application/json" },
-    body: JSON.stringify({ from: process.env.RESEND_FROM || "Nodd <no-reply@bdycot.com>", to: [email], subject: "Your Nodd sign-in code", text, html }),
-  }).then(async (r) => {
-    const j = await r.json().catch(() => ({}));
-    console.log(r.ok ? `[sign-in] code emailed to ${email} (Resend ${j.id})` : `[sign-in] Resend refused the email to ${email} (${r.status}): ${j.message || ""}`);
-  }).catch((e) => console.log(`[sign-in] couldn't reach Resend for ${email}: ${e.message}`));
+  sendMail({ to: email, ...codeEmail({ to: email, code, lang }), tag: "sign-in code" });
 }
 
 if (!process.env.BETTER_AUTH_SECRET) throw new Error("BETTER_AUTH_SECRET isn't set in .env.");
@@ -50,9 +38,11 @@ const options = {
   session: { expiresIn: 30 * 24 * 3600, updateAge: 24 * 3600 },
   plugins: [emailOTP({
     otpLength: 6, expiresIn: 15 * 60, allowedAttempts: 5, storeOTP: "hashed",
-    async sendVerificationOTP({ email, otp, type }) {
+    async sendVerificationOTP({ email, otp, type }, ctx) {
       if (type !== "sign-in") return;
-      if (allowedEmail(email)) sendCode(email, otp);
+      const h = ctx?.headers || ctx?.request?.headers; // the sign-in page says which language it's in
+      const lang = mailLang(h?.get?.("x-nodd-lang") || (/^ro\b/i.test(h?.get?.("accept-language") || "") ? "ro" : "en"));
+      if (allowedEmail(email)) sendCode(email, otp, lang);
       else console.log(`[sign-in] ${email} isn't in AGENCY_EMAILS; no code sent`);
     },
   })],

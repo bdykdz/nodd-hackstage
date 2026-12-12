@@ -148,6 +148,11 @@ export const ro: Dict = {
   "match.creators": { one: "1 creator", few: "{n} creatori", other: "{n} de creatori" },
   "match.help": "Ce ar ajuta",
   "match.wouldFit": { one: "1 s-ar potrivi", few: "{n} s-ar potrivi", other: "{n} s-ar potrivi" },
+  "match.manual": "Alege tu un creator",
+  "match.manualSub": "Creatorii cu configurarea gata, cu motivul pentru care Nodd l-a exclus pe fiecare. Tu decizi.",
+  "match.leftBecause": "Exclus: {why}",
+  "match.manualWarn": "Nodd l-a exclus pe {first}: {why}. Dacă îl alegi, verificarea regulilor rulează din nou cu {first} și oprește brieful dacă regulile lui chiar îl refuză.",
+  "match.pickAnyway": "Alege-l pe {first}",
   "match.again": "Caută din nou",
 
   "m.readingBrief": "Citesc brieful",

@@ -41,7 +41,7 @@ export function Match() {
                 <Finding d={d!} brand={brand} failed={job?.status === "failed" ? job.error || t("match.stoppedPlain") : !job ? t("match.notStarted") : null} retry={() => again.mutate()} retrying={again.isPending} />
               ) : res && res.shortlist.length ? (
                 <Shortlist d={d!} res={res} brand={brand} onPicked={() => { qc.invalidateQueries(); nav("/campaigns"); }} />
-              ) : res ? <Nobody res={res} brand={brand} retry={() => again.mutate()} retrying={again.isPending} /> : null}
+              ) : res ? <Nobody d={d!} res={res} brand={brand} retry={() => again.mutate()} retrying={again.isPending} onPicked={() => { qc.invalidateQueries(); nav(`/campaigns/${id}`); }} /> : null}
             </motion.div>
           </AnimatePresence>
         </div>
@@ -168,8 +168,11 @@ function Face({ p, size }: { p: Pick; size: number }) {
     : <span className="nd-avatar" style={{ width: size, height: size, background: "var(--surface-sunk)", fontSize: 16 }}>{initials(p.name)}</span>;
 }
 
-function Nobody({ res, brand, retry, retrying }: { res: NonNullable<NonNullable<Data["job"]>["result"]>; brand: string; retry: () => void; retrying: boolean }) {
-  const { t, tc } = useT();
+function Nobody({ d, res, brand, retry, retrying, onPicked }: { d: Data; res: NonNullable<NonNullable<Data["job"]>["result"]>; brand: string; retry: () => void; retrying: boolean; onPicked: () => void }) {
+  const { t, tc, te } = useT();
+  const [sel, setSel] = useState<string | null>(null);
+  const chosen = res.leftOut.find((x) => x.id === sel);
+  const pick = useMutation({ mutationFn: (talent_id: string) => api("POST", `/campaigns/${d.campaign.id}/pick`, { talent_id, manual: true }), onSuccess: onPicked });
   return (
     <>
       <section className="flex min-w-0 flex-[1_1_460px] flex-col gap-6 p-8">
@@ -198,8 +201,28 @@ function Nobody({ res, brand, retry, retrying }: { res: NonNullable<NonNullable<
             ))}</div>
           </div>
         )}
+        {!!res.leftOut.length && (
+          <div className="nd-card flex flex-col gap-3 p-6">
+            <div className="flex flex-col gap-1"><span className="label">{t("match.manual")}</span><span className="body-s text-ink-muted">{t("match.manualSub")}</span></div>
+            <div role="radiogroup" aria-label={t("match.manual")} className="flex flex-col">
+              {res.leftOut.map((x) => (
+                <button key={x.id} type="button" role="radio" aria-checked={sel === x.id} onClick={() => setSel(x.id)}
+                  className="flex items-center gap-3 rounded-m px-3 py-2.5 text-left transition-colors"
+                  style={{ background: sel === x.id ? "var(--surface-sunk)" : "transparent", boxShadow: sel === x.id ? "inset 0 0 0 2px var(--ink)" : "none" }}>
+                  <Face p={{ ...x, photo: x.photo ?? null } as unknown as Pick} size={40} />
+                  <span className="flex min-w-0 flex-col gap-0.5"><span className="label">{x.name}{x.handle ? <span className="caption ml-2 text-ink-muted">@{x.handle.replace(/^@/, "")}</span> : null}</span>
+                    <span className="body-s text-ink-muted">{t("match.leftBecause", { why: tc(x.why) })}</span></span>
+                </button>
+              ))}
+            </div>
+            {chosen && <div className="nd-alert" role="note"><span className="nd-alert__icon"><Warning /></span>
+              <span className="nd-alert__text">{t("match.manualWarn", { first: first(chosen.name), why: tc(chosen.why) })}</span></div>}
+            {pick.isError && <span className="body-s text-changes" role="alert">{te(pick.error)}</span>}
+          </div>
+        )}
         <div className="flex flex-wrap justify-end gap-3">
-          <button type="button" className="nd-btn nd-btn--primary" onClick={retry} disabled={retrying}>{retrying ? <Spinner /> : <ArrowsClockwise />}{t("match.again")}</button>
+          <button type="button" className={`nd-btn ${chosen ? "nd-btn--outline" : "nd-btn--primary"}`} onClick={retry} disabled={retrying}>{retrying ? <Spinner /> : <ArrowsClockwise />}{t("match.again")}</button>
+          {chosen && <button type="button" className="nd-btn nd-btn--primary" disabled={pick.isPending} onClick={() => pick.mutate(chosen.id)}>{pick.isPending ? <Spinner /> : <Check />}{t("match.pickAnyway", { first: first(chosen.name) })}</button>}
         </div>
       </section>
     </>

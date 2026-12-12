@@ -30,7 +30,7 @@ export type Creator = { id: string; name: string; handle: string | null; photo: 
 export const campaignHref = (c: { id: string; stage: Stage }) => (c.stage === "Match" ? `/campaigns/${c.id}/match` : `/campaigns/${c.id}`);
 export type Step = Code & { state: "done" | "now" | "todo" };
 export type Pick = { id: string; name: string; handle: string | null; photo: string | null; score: number; line: string; why: string[]; tags: { k: string; v: string }[]; allow: Code[]; possible: string[]; named: boolean };
-export type MatchResult = { brand: string; checked: number; shortlist: Pick[]; leftOut: { id: string; name: string; why: Code }[]; notReady: { id: string; name: string }[];
+export type MatchResult = { brand: string; checked: number; shortlist: Pick[]; leftOut: { id: string; name: string; handle?: string | null; photo?: string | null; why: Code }[]; notReady: { id: string; name: string }[];
   named: { id: string; name: string; eligible: boolean; why: Code | null } | null; reasons: { why: Code; names: string[] }[]; help: (Code & { fits: number })[] };
 export type Match = { campaign: Campaign; picked: { id: string; name: string } | null;
   brief: Brief | null;

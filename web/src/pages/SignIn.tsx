@@ -8,7 +8,7 @@ import { Envelope, Warning } from "@phosphor-icons/react";
 import { authClient } from "../auth";
 import { Spinner } from "../components/Spinner";
 import { LangPicker } from "../components/LangPicker";
-import { useT } from "../i18n";
+import { getLang, useT } from "../i18n";
 
 const fade = { initial: { opacity: 0, y: 8 }, animate: { opacity: 1, y: 0 }, exit: { opacity: 0 }, transition: { duration: 0.2 } };
 
@@ -37,7 +37,7 @@ function EmailStep({ onSent }: { onSent: (email: string) => void }) {
   const send = handleSubmit(async ({ email }) => {
     setError(null);
     const clean = email.trim().toLowerCase();
-    const { error } = await authClient.emailOtp.sendVerificationOtp({ email: clean, type: "sign-in" });
+    const { error } = await authClient.emailOtp.sendVerificationOtp({ email: clean, type: "sign-in", fetchOptions: { headers: { "x-nodd-lang": getLang() } } });
     if (error) setError(t("signin.sendFailed"));
     else onSent(clean);
   });
@@ -84,7 +84,7 @@ function CodeStep({ email }: { email: string }) {
     nav((loc.state as { from?: string } | null)?.from || "/campaigns", { replace: true });
   };
   const resend = async () => {
-    await authClient.emailOtp.sendVerificationOtp({ email, type: "sign-in" });
+    await authClient.emailOtp.sendVerificationOtp({ email, type: "sign-in", fetchOptions: { headers: { "x-nodd-lang": getLang() } } });
     setDigits(Array(6).fill("")); setWrong(null); setResent(true);
     boxes.current[0]?.focus();
   };

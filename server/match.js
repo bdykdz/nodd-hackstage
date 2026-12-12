@@ -72,7 +72,7 @@ registerHandler("match_creators", async ({ activationId, lang = "English" }, job
     }
   }
   S.done(T("m.checked", { n: ready.length }));
-  const leftOut = ready.filter((t) => why.has(t.id)).map((t) => ({ id: t.id, name: t.name, why: why.get(t.id) }));
+  const leftOut = ready.filter((t) => why.has(t.id)).map((t) => ({ id: t.id, name: t.name, handle: t.handle || null, photo: t.avatar_image_id ? `/media/${t.avatar_image_id}` : null, why: why.get(t.id) }));
   for (const l of leftOut) S.done(T("m.leftOut", { name: l.name, why: l.why }));
   const eligible = ready.filter((t) => !why.has(t.id));
 

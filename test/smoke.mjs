@@ -818,6 +818,8 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
     check("finding creators starts with the campaign and finishes (shortlist, or stopped where Claude is off here); a pick from outside the shortlist is refused",
       mv.job && ((mv.job.status === "done" && Array.isArray(mv.job.result.shortlist) && mv.job.result.checked >= 0) || (mv.job.status === "failed" && /Claude calls are off/.test(mv.job.error)))
       && mv.brief?.due === "2099-01-16" && mv.brief.rules.length === 1 && badPick.status === 400 && !mv.picked, JSON.stringify({ job: mv.job, bad: badPick.status }).slice(0, 400));
+    { const nobody = await A("POST", `/agency/campaigns/${made.id}/pick`, { talent_id: "tal_nobody", manual: true }, cookie), nj = await nobody.json();
+      check("picking a creator yourself: only once Nodd found nobody, and only someone on the roster", nobody.status === 400 && ["err.fromShortlist", "err.notOnRoster"].includes(nj.key), JSON.stringify(nj)); }
     { // the campaign page and the script editor, on a script written by hand into the test data
       const { DatabaseSync } = await import("node:sqlite");
       const tdb = new DatabaseSync(path.join(DATA, "nodd.db")), at = new Date().toISOString();
@@ -849,6 +851,13 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
       const gone = await (await A("GET", "/agency/campaigns/act_nope", null, cookie)).json();
       check("language: Romanian is kept for this user; another language is refused with its key; errors carry a key",
         bad.status === 400 && badJ.key === "err.lang" && ok.status === 200 && me.lang === "ro" && gone.key === "err.noCampaign", JSON.stringify({ badJ, me, gone }));
+    }
+    { // the emails: the design system's frame, the logo inside the email, the words in the page's language
+      const { codeEmail } = await import("../server/mail.js");
+      const en = codeEmail({ to: "a@b.ro", code: "123456", lang: "en" }), ro = codeEmail({ to: "a@b.ro", code: "123456", lang: "ro" }), xx = codeEmail({ to: "<x>", code: "1", lang: "fr" });
+      check("sign-in email: the code, in English or Romanian, with the logo inside it; anything else falls back to English and is escaped",
+        en.subject.includes("123456") && en.html.includes("cid:nodd-logo") && en.html.includes(">123456<") && /Your sign-in code/.test(en.html)
+        && /Codul tău de intrare/.test(ro.html) && ro.text.includes("123456") && xx.html.includes("&lt;x&gt;") && /lang="en"/.test(xx.html), en.subject);
     }
     await A("POST", "/auth/sign-out", {}, cookie);
     check("…and signing out ends the session", (await A("GET", "/agency/me", null, cookie)).status === 401);
