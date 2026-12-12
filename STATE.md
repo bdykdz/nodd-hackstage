@@ -327,6 +327,8 @@ The real UI, built from the agency handoff (46 screens, the build spec, the desi
 
 **Cloudflare bypass for creators (set by the user, 2026-12-12):** the Access application "Nodd creators" bypasses (Everyone) nodd.bdycot.com/c/*, /api/creator/* and /api/auth/*; checked from outside: those answer without Access, while /, /app, /api/agency and /media still go to the Access login. /c/ answers 404 until the creator app exists.
 
+**TikTok package (2026-12-12):** the colleague's projects are in ~/imports (outside the repo; their .env files chmod 600, never read into Nodd). The CreatorIntel dump (creatorintel_20261212T174754Z, sha256 checked) is restored into a new local Postgres, Docker container creatorintel-db (pgvector/pgvector:pg16, 127.0.0.1:5434, volume creatorintel_pgdata; CREATORINTEL_URL in .env). Every check in its RESTORE_FOR_CLAUDE.md passed: 4 creators (adagoiu, bisoipetrut, costimax23, denisssssandrone), 200 videos, 179 Gemini analyses, 174 transcripts, 13 creator reports, 445 trends. Public TikTok metadata and analyses only: no bios, avatars or comments, and it isn't to be enriched with personal data. Not yet read by Nodd. hackstage_ads_library (an ads-library project) is unzipped there and not looked at yet.
+
 ### To fix in the agency app (noted 2026-12-12)
 - "Invite" on the shortlist picks the creator straight away: a real invite (4.01 invite sent, waiting; 4.02 declined) needs creators who sign in.
 - The shortlist knows no audience figures (followers, ages, views): Nodd has none for its creators yet, so the reasons come only from DNA, rules and past campaigns.
