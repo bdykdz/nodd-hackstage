@@ -6,6 +6,7 @@ import { getLang, setLang } from "./i18n";
 import { SignIn } from "./pages/SignIn";
 import { Campaigns } from "./pages/Campaigns";
 import { Review } from "./pages/Review";
+import { AddCreator } from "./pages/AddCreator";
 import { Roster } from "./pages/Roster";
 import { Creator } from "./pages/Creator";
 import { NewBrief } from "./pages/NewBrief";
@@ -44,6 +45,7 @@ export function App() {
       <Route path="/campaigns/:id/scripts/:conv" element={<Signed><ScriptEditor /></Signed>} />
       <Route path="/review" element={<Signed><Review /></Signed>} />
       <Route path="/roster" element={<Signed><Roster /></Signed>} />
+      <Route path="/roster/new" element={<Signed><AddCreator /></Signed>} />
       <Route path="/roster/:id" element={<Signed><Creator /></Signed>} />
       <Route path="*" element={<Navigate to="/campaigns" replace />} />
     </Routes>

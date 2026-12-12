@@ -6,6 +6,7 @@ import { latestBrief, newBrief, startCheck } from "./activations.js";
 import { enqueue, jobView } from "./jobs.js";
 import { readiness, loadTalent, facePhoto } from "./talents.js";
 import "./match.js";
+import "./tiktok.js";
 import { campaignApi, scriptsOf } from "./agency-campaign.js";
 import { rosterApi } from "./agency-roster.js";
 import { videoStage, videosApi, videosOf } from "./agency-videos.js";
@@ -75,7 +76,7 @@ export async function agencyApi(req, res, url, body, send) {
     send(res, 200, { creators: all("SELECT id, name, handle, avatar_image_id, profile_image_id FROM talents WHERE withdrawn_at IS NULL ORDER BY name").map((t) => ({ id: t.id, name: t.name || "", handle: t.handle || null, photo: facePhoto(t) })) });
     return true;
   }
-  if (p === "/roster" || p.startsWith("/roster/")) { const out = rosterApi(M, p, body); if (out !== undefined) { send(res, 200, out); return true; } }
+  if (p === "/roster" || p.startsWith("/roster/")) { const out = await rosterApi(M, p, body, L, lang); if (out !== undefined) { send(res, 200, out); return true; } }
   if (M === "POST" && p === "/campaigns") { send(res, 200, createCampaign(body || {}, L)); return true; }
   const mm = p.match(/^\/campaigns\/([\w-]+)\/(match|pick)$/);
   if (mm) {

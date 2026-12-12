@@ -7,6 +7,8 @@
 import { all, insert, newId, now, one, update } from "./db.js";
 import { E } from "./i18n.js";
 import { SECTIONS, consentsOf, loadTalent, readiness, facePhoto } from "./talents.js";
+import { enqueue, jobView } from "./jobs.js";
+import { packageList, packageReady, readProfile } from "./tiktok.js";
 
 const photo = facePhoto;
 const pastOf = (t) => all(`SELECT a.id, a.title, b.name brand FROM activation_talents x JOIN activations a ON a.id=x.activation_id
@@ -14,8 +16,10 @@ const pastOf = (t) => all(`SELECT a.id, a.title, b.name brand FROM activation_ta
 
 function rowOf(t) {
   const r = readiness(t);
-  return { id: t.id, name: t.name || "", handle: t.handle || null, photo: photo(t), twin: t.avatar_image_id ? `/media/${t.avatar_image_id}` : null, niches: t.category || null, audience: null, followers: null,
-    brands: [...new Set(pastOf(t).map((a) => a.brand).filter(Boolean))], ready: r.usable };
+  const tk = one("SELECT * FROM tiktok_profiles WHERE talent_id=?", t.id);
+  const own = String(t.past_brands || "").split(",").map((s) => s.trim()).filter(Boolean);
+  return { id: t.id, name: t.name || "", handle: t.handle || null, photo: photo(t), tiktok: tk ? { fans: tk.fans, hearts: tk.hearts, videos: tk.video_count, medianViews: tk.median_views, engagement: tk.engagement, clips: tk.clips, on: tk.captured_on, verified: !!tk.verified } : null, twin: t.avatar_image_id ? `/media/${t.avatar_image_id}` : null, niches: t.category || null, audience: null, followers: tk?.fans ?? null,
+    brands: [...new Set([...pastOf(t).map((a) => a.brand).filter(Boolean), ...own])], ready: r.usable };
 }
 
 function creatorView(t) {
@@ -53,7 +57,30 @@ const text600 = (s) => {
 };
 
 /** /roster…: returns the answer, or undefined when the path isn't the roster's. */
-export function rosterApi(M, p, body) {
+const readJob = (tid) => one("SELECT * FROM jobs WHERE talent_id=? AND kind='read_tiktok' ORDER BY created_at DESC LIMIT 1", tid);
+/** 2.04: add a creator from their TikTok handle; Nodd reads them from the TikTok package (2.05), then the agency checks the rows (2.06). */
+async function addCreator(b, lang) {
+  const handle = String(b?.handle || "").trim().replace(/^@/, "");
+  const name = String(b?.name || "").trim().slice(0, 200);
+  if (!/^[\w.]{2,40}$/.test(handle)) throw E(400, "err.handle", {}, "Write their TikTok handle.");
+  if (!name) throw E(400, "err.name", {}, "Write their name.");
+  const email = String(b?.email || "").trim().slice(0, 200);
+  if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw E(400, "err.email", {}, "That email doesn't look right.");
+  if (!packageReady()) throw E(409, "err.noPackage", {}, "The TikTok package isn't set up.");
+  if (one("SELECT 1 FROM tiktok_profiles WHERE lower(username)=lower(?)", handle) || one("SELECT 1 FROM talents WHERE lower(handle)=lower(?) AND withdrawn_at IS NULL", `@${handle}`))
+    throw E(409, "err.onRoster", { handle }, `@${handle} is on your roster already.`);
+  const p = await readProfile(handle);
+  if (!p) throw E(404, "err.notInPackage", { handle }, `Nodd has no TikTok data for @${handle} yet.`);
+  // a real person: their consent, photos and voice come from them (the invite); until then they aren't Ready
+  const t = insert("talents", { id: newId("tal"), name, handle: `@${p.username}`, kind: "creator", origin: "real", email: email || null,
+    rate: String(b?.rate || "").trim().slice(0, 100) || null, past_brands: String(b?.brands || "").trim().slice(0, 500) || null, created_at: now(), updated_at: now() });
+  const job = enqueue("read_tiktok", t.id, { talentId: t.id, handle: p.username, lang });
+  return { id: t.id, job: jobView(job) };
+}
+
+export async function rosterApi(M, p, body, L, lang) {
+  if (M === "GET" && p === "/roster/package") return { creators: packageReady() ? await packageList() : [], ready: packageReady() };
+  if (M === "POST" && p === "/roster/add") return addCreator(body, lang || "en");
   if (M === "GET" && p === "/roster") {
     const list = all("SELECT * FROM talents WHERE withdrawn_at IS NULL ORDER BY name").map(rowOf);
     return { creators: list, ready: list.filter((c) => c.ready).length };
@@ -64,6 +91,7 @@ export function rosterApi(M, p, body) {
   if (!t) throw E(404, "err.noCreator", {}, "That creator isn't on your roster.");
   const rest = m[2] || "";
   if (M === "GET" && !rest) return creatorView(loadTalent(t.id));
+  if (M === "GET" && rest === "/reading") { const j = readJob(t.id), v = j && jobView(j); return { name: t.name, handle: t.handle, job: v ? { status: v.status, steps: Array.isArray(v.live) ? v.live : [], error: v.error, result: v.result } : null }; }
   if (M === "POST" && rest === "/style") { // the agency's own line
     if (!SECTIONS[body?.section]) throw E(400, "err.noLine", {}, "That line isn't in the profile.");
     insert("dna", { id: newId("dna"), talent_id: t.id, section: body.section, text: text600(body.text), status: "confirmed", source: "me", created_at: now(), updated_at: now() });

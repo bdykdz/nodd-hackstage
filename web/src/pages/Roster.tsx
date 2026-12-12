@@ -2,7 +2,7 @@
 import { Link, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { motion } from "motion/react";
-import { Check, Clock } from "@phosphor-icons/react";
+import { Check, Clock, Plus } from "@phosphor-icons/react";
 import { api, type Review, type RosterRow } from "../api";
 import { TopNav } from "../components/TopNav";
 import { useT } from "../i18n";
@@ -27,10 +27,10 @@ export function Roster() {
     <div className="nd flex min-h-screen flex-col bg-bg">
       <TopNav review={review.data?.review} />
       <main className="mx-auto flex w-full max-w-[1200px] flex-col gap-6 px-8 py-8">
-        <div className="flex flex-col gap-1">
+        <div className="flex flex-wrap items-end justify-between gap-4"><div className="flex flex-col gap-1">
           <h1 className="display-l m-0">{t("nav.roster")}</h1>
           {d && <span className="body-s text-ink-muted">{t("roster.count", { n: d.creators.length })} · {t("roster.readyN", { n: d.ready })}{d.creators.length - d.ready ? ` · ${t("roster.setupN", { n: d.creators.length - d.ready })}` : ""}</span>}
-        </div>
+        </div><Link to="/roster/new" className="nd-btn nd-btn--primary h-10 no-underline"><Plus />{t("roster.add")}</Link></div>
         {d && (!d.creators.length ? <div className="nd-card p-8"><p className="body m-0 text-ink-muted">{t("roster.none")}</p></div> : (
           <div className="nd-card overflow-x-auto px-4 py-2">
             <table className="w-full border-collapse">

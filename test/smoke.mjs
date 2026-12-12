@@ -9,7 +9,7 @@ const ROOT = path.resolve(import.meta.dirname, "..");
 const DATA = path.join(ROOT, ".cache", "test-data");
 fs.rmSync(DATA, { recursive: true, force: true });
 const PORT = 4391, B = `http://127.0.0.1:${PORT}`;
-const srv = spawn("node", ["server/index.js"], { cwd: ROOT, env: { ...process.env, PORT, NODD_DATA: DATA, NODD_VIDEO_MODELS: "test/fixtures/video-models.json", OPENROUTER_API_KEY: "dummy-smoke-never-sent", HIGGSFIELD_API_KEY: "dummy-smoke-never-sent", AGENCY_EMAILS: "as@smoke.test", NODD_NO_EMAIL: "1", NODD_FAKE_OPENROUTER: "1", NODD_NO_CLAUDE: "1", ELEVENLABS_API_KEY: "dummy-smoke-never-sent", NODD_FAKE_ELEVENLABS: "1" }, stdio: ["ignore", "pipe", "inherit"] });
+const srv = spawn("node", ["server/index.js"], { cwd: ROOT, env: { ...process.env, PORT, NODD_DATA: DATA, NODD_VIDEO_MODELS: "test/fixtures/video-models.json", OPENROUTER_API_KEY: "dummy-smoke-never-sent", HIGGSFIELD_API_KEY: "dummy-smoke-never-sent", AGENCY_EMAILS: "as@smoke.test", NODD_NO_EMAIL: "1", NODD_FAKE_OPENROUTER: "1", NODD_NO_CLAUDE: "1", ELEVENLABS_API_KEY: "dummy-smoke-never-sent", NODD_FAKE_ELEVENLABS: "1", CREATORINTEL_URL: "off" }, stdio: ["ignore", "pipe", "inherit"] });
 let srvOut = ""; srv.stdout.on("data", (d) => { srvOut += d; });
 await new Promise((r) => srv.stdout.on("data", (d) => String(d).includes("running") && r()));
 
@@ -895,6 +895,15 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
         && wrongFilm.status === 409 && v4.videos[0].latest.approved && v4.campaign.stage === "Export" && v4.campaign.task?.k === "task.export"
         && none.status === 400 && x.done?.exports[0] === "exp_aaaaaaaaaaaa" && x.log.some((l) => l.k === "log.exported") && v5.campaign.stage === "Done" && v5.exported?.[0] === "exp_aaaaaaaaaaaa" && other.status === 404,
         JSON.stringify({ ns: noScript.status, go: go.status, tw: twice.status, tj, L1, st1: v1.campaign, en: ended.status, ea: endAgain.status, L2: L2 && { id: L2.id, n: L2.n }, v3: v3.videos?.[0]?.latest, t3: v3.campaign?.task, wf: wrongFilm.status, v4: v4.campaign, none: none.status, x, v5: v5.campaign }).slice(0, 3000));
+    }
+    { // 2.04: adding a creator needs the TikTok package (not set up in the smoke test), a handle and a name
+      const pk = await (await A("GET", "/agency/roster/package", null, cookie)).json();
+      const noHandle = await A("POST", "/agency/roster/add", { handle: "", name: "X" }, cookie);
+      const noName = await A("POST", "/agency/roster/add", { handle: "someone", name: "" }, cookie);
+      const noPkg = await A("POST", "/agency/roster/add", { handle: "someone", name: "Some One" }, cookie);
+      const nk = (await noPkg.json()).key;
+      check("add a creator: no package means a clear refusal, and a handle and a name are required", pk.ready === false && pk.creators.length === 0
+        && noHandle.status === 400 && noName.status === 400 && noPkg.status === 409 && nk === "err.noPackage", JSON.stringify({ pk, nk }));
     }
     { // the roster (2.01–2.03) and checking the style profile: a change is a new line, the old one kept as removed
       const R = await (await A("GET", "/agency/roster", null, cookie)).json();

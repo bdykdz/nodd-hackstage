@@ -257,4 +257,5 @@ db.exec(`CREATE TABLE IF NOT EXISTS rights_notes(
   document TEXT, document_sha256 TEXT, ref TEXT)`);
 addColumn("rights_register", "voice", "TEXT"); // whose voice the talent spoke with, as it stood at the approval
 addColumn("talent_voices", "consent_sha256", "TEXT");
-addColumn("talents", "profile_image_id", "TEXT"); // the face shown in lists (the roster, a campaign); the twin is the avatar (its character sheet)
+addColumn("talents", "profile_image_id", "TEXT");
+for (const c of ["email", "rate", "past_brands"]) addColumn("talents", c, "TEXT"); // from "Add creator" (2.04): the invite email, the usual rate, brands they worked with before Nodd // the face shown in lists (the roster, a campaign); the twin is the avatar (its character sheet)

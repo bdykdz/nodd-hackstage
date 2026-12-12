@@ -1,6 +1,6 @@
 // 2.02 a Ready creator · 2.03 a creator whose setup isn't finished. The profile, the style profile the agency checks (Nodd's
 // proposed lines are kept, changed or removed; the agency can add its own), the twin, the creator's rules (read only) and
-// past campaigns. Audience and followers wait for the TikTok package.
+// past campaigns. Followers come from the TikTok package; audience isn't in it.
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -11,10 +11,11 @@ import { TopNav } from "../components/TopNav";
 import { Spinner } from "../components/Spinner";
 import { Face, ReadyBadge } from "./Roster";
 import { first } from "./Campaign";
+import { compact } from "./AddCreator";
 import { useT } from "../i18n";
 
 export function Creator() {
-  const { id = "" } = useParams(), qc = useQueryClient(), { t, te, dayMonth, dayMonthYear } = useT();
+  const { id = "" } = useParams(), qc = useQueryClient(), { t, te, dayMonth, dayMonthYear, lang } = useT();
   const review = useQuery({ queryKey: ["review"], queryFn: () => api<Review>("GET", "/review") });
   const q = useQuery({ queryKey: ["creator", id], queryFn: () => api<CreatorPage>("GET", `/roster/${id}`) });
   const d = q.data;
@@ -46,7 +47,7 @@ export function Creator() {
               <Facts rows={[
                 [t("roster.niches"), d.niches || "—"],
                 [t("roster.audience"), d.audience || <span className="text-ink-muted">{t("roster.notKnown")}</span>],
-                [t("creator.followers"), d.followers || <span className="text-ink-muted">{t("roster.notKnown")}</span>],
+                [t("creator.followers"), (d.followers != null ? compact(d.followers, lang) : null) || <span className="text-ink-muted">{t("roster.notKnown")}</span>],
                 ...(d.handle ? [[t("creator.handle"), d.handle] as [string, string]] : []),
               ]} />
             </div>
