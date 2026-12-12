@@ -277,5 +277,5 @@ They never reach the page or Codex. All data is in `data/` (SQLite `nodd.db` and
 **Tudor Mărgărit** (@tudor.la.nunti), synthetic wedding DJ and producer from near Dej, now in Mănăștur, Cluj.
 - Proposed by Claude from a label brief; you picked him.
 - Three Codex character sheets; you picked v3 as his avatar.
-- 31 DNA lines proposed by Claude, all waiting for you to confirm.
-- Rules (consent level, approver) not set yet. That's why his card says DNA ✗ and Rules ✗.
+- DNA: at your request (2026-12-12) I confirmed 20 lines (look 8: face, build, neutral sheet clothes, usual wardrobe, headphones and cable, close-ups, wedding halls at dawn, the Logan; move 4; sound 4; think 4); 13 stay proposed (they still reach the models, marked as proposed).
+- Rules, at your request: consent level 2 (each clip approved by the talent's approver), approver Vlad Badii. He is usable.
