@@ -12,11 +12,14 @@
 //  - Pictures go as references only (input_references, in order), as JPEG quality 96; a talent's only if consent covers
 //    OpenRouter. A refused face stops; nothing is worked around.
 //  - Test mode returns a local clip through a fake transport and never touches the cap or the ledger.
+//  - Audio references (Seedance: a public https URL only) are published at PUBLIC_URL/pub/<long random token>/<name>
+//    only while that card's request is pending (submitting, running; an unclear answer for at most an hour), then deleted.
+//    The URL is fixed when the card is made, so it is part of the exact body the card shows and its code covers.
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { execFile } from "node:child_process";
-import { DATA, ROOT } from "./env.js";
+import { DATA, PUBLIC_URL, ROOT } from "./env.js";
 import { all, db, getSetting, insert, logEvent, newId, now, one, run, setSetting, update } from "./db.js";
 import { on } from "./api.js";
 import { enqueue, jobView, registerHandler, setLive } from "./jobs.js";
@@ -60,7 +63,7 @@ function limits(m) {
     id: m.id, name: m.name, resolutions: [...(m.supported_resolutions || [])].sort((a, b) => (a.toUpperCase() === "4K" ? 2160 : parseInt(a)) - (b.toUpperCase() === "4K" ? 2160 : parseInt(b))), aspect_ratios: m.supported_aspect_ratios || [],
     durations: (m.supported_durations || []).filter((d) => d > 0), frames: m.supported_frame_images || [],
     sound: soundToggle(m) ? "choice" : m.generate_audio === true ? "always" : "none", skus: m.pricing_skus || {},
-    seed: m.seed === true, refLimit: REF_LIMIT[m.id] ?? 0,
+    seed: m.seed === true, refLimit: REF_LIMIT[m.id] ?? 0, audio: (m.input_modalities || []).some((x) => x === "audio" || x?.type === "audio"),
   };
 }
 /** The pixel size billed for a resolution and shape, from the model's own size list. */
@@ -159,6 +162,76 @@ export async function jpegFor(imageId) {
   return { img, t, jpeg: row, buf: jbuf };
 }
 
+// ---------- audio references: kept once, published only while their request is pending ----------
+const AUDIO_DIR = path.join(DATA, "media", "audio");
+const PUB_DIR = path.join(DATA, "pub");
+fs.mkdirSync(AUDIO_DIR, { recursive: true });
+fs.mkdirSync(PUB_DIR, { recursive: true });
+const AUDIO_MIME = { ".mp3": "audio/mpeg", ".wav": "audio/wav", ".m4a": "audio/mp4" };
+const probeAudio = (p) => new Promise((res) => execFile("ffprobe", ["-v", "error", "-show_entries", "format=duration,format_name:stream=codec_name,sample_rate,channels", "-of", "json", p], { timeout: 30000 },
+  (e, out) => { try { const j = JSON.parse(out); const st = (j.streams || [])[0] || {}; res({ seconds: Math.round(Number(j.format.duration) * 1000) / 1000, codec: st.codec_name, sample_rate: Number(st.sample_rate), channels: st.channels }); } catch { res({ error: "not audio" }); } }));
+/** An audio file for a card (raw bytes): mp3, wav or m4a, at most 20 MB, kept write-once under its hash. */
+export async function uploadAudioRef(req, rawName) {
+  const name = String(rawName || "audio.mp3").replace(/[^\w.\-]+/g, "-").slice(0, 80);
+  const ext = path.extname(name).toLowerCase();
+  if (!AUDIO_MIME[ext]) throw httpError(400, "An audio reference is .mp3, .wav or .m4a (OpenRouter's examples use .mp3).");
+  const chunks = []; let size = 0;
+  for await (const c of req) { size += c.length; if (size > 20 * 1024 * 1024) throw httpError(413, "Over 20 MB."); chunks.push(c); }
+  const buf = Buffer.concat(chunks);
+  const sha = sha256(buf), file = `${sha}${ext}`, p = path.join(AUDIO_DIR, file);
+  if (!fs.existsSync(p)) fs.writeFileSync(p, buf, { flag: "wx", mode: 0o444 });
+  const pr = await probeAudio(p);
+  if (pr.error || !(pr.seconds > 0)) throw httpError(400, "That doesn't play as audio.");
+  const id = newId("aud");
+  insert("audio_refs", { id, name, file, sha256: sha, bytes: buf.length, probe: JSON.stringify(pr), created_at: now() });
+  return { id, name, sha256: sha, bytes: buf.length, probe: pr };
+}
+/** The stored audio file, to listen to in the app (behind Access, like every other page). */
+export function audioRefFile(id) {
+  const a = one("SELECT * FROM audio_refs WHERE id=?", id);
+  if (!a) throw httpError(404, "No such audio.");
+  const p = path.join(AUDIO_DIR, a.file);
+  if (sha256(fs.readFileSync(p)) !== a.sha256) throw httpError(409, "That audio file changed since it was stored (hash mismatch).");
+  return { path: p, mime: AUDIO_MIME[path.extname(a.file)] };
+}
+/** A card's own public copy of an audio file, under a long random token. Not served until the card is approved and sent. */
+function publishSlot(a) {
+  const token = crypto.randomBytes(32).toString("base64url");
+  const src = path.join(AUDIO_DIR, a.file);
+  const buf = fs.readFileSync(src);
+  if (sha256(buf) !== a.sha256) throw httpError(409, `The audio file ${a.name} changed since it was stored (hash mismatch) — refused.`);
+  fs.mkdirSync(path.join(PUB_DIR, token));
+  fs.writeFileSync(path.join(PUB_DIR, token, a.name), buf, { flag: "wx", mode: 0o444 });
+  insert("pub_files", { token, audio_id: a.id, name: a.name, sha256: a.sha256, bytes: a.bytes, mime: AUDIO_MIME[path.extname(a.name).toLowerCase()], status: "waiting", created_at: now() });
+  return { audio_id: a.id, name: a.name, sha256: a.sha256, bytes: a.bytes, seconds: JSON.parse(a.probe || "{}").seconds, token, url: `${PUBLIC_URL}/pub/${token}/${encodeURIComponent(a.name)}` };
+}
+const PENDING = ["submitting", "running"];
+const UNCLEAR_OPEN_MS = 60 * 60 * 1000;
+const servable = (pf, c) => pf && pf.status === "waiting" && c && (PENDING.includes(c.status) || (c.status === "unknown" && Date.now() - Date.parse(c.submitted_at || c.created_at) < UNCLEAR_OPEN_MS));
+/** GET /pub/<token>/<name>: the file, only while its one request is pending; every fetch is written down. */
+export function pubFile(token, name, req) {
+  const pf = /^[A-Za-z0-9_-]{43}$/.test(token || "") ? one("SELECT * FROM pub_files WHERE token=?", token) : null;
+  const c = pf?.clip_id ? one("SELECT id, status, submitted_at, created_at FROM clips WHERE id=?", pf.clip_id) : null;
+  const ok = servable(pf, c) && decodeURIComponent(name) === pf.name;
+  if (pf) run("UPDATE pub_files SET fetches=? WHERE token=?", JSON.stringify([...JSON.parse(pf.fetches || "[]"), { at: now(), method: req.method, served: !!ok,
+    ip: req.headers["cf-connecting-ip"] || req.socket.remoteAddress, ua: String(req.headers["user-agent"] || "").slice(0, 200), range: req.headers.range || null }].slice(-50)), token);
+  if (!ok) throw httpError(404, "Not found.");
+  const p = path.join(PUB_DIR, pf.token, pf.name);
+  if (!fs.existsSync(p) || sha256(fs.readFileSync(p)) !== pf.sha256) throw httpError(404, "Not found.");
+  return { path: p, mime: pf.mime };
+}
+/** Deletes every published copy whose request is no longer pending (or whose card can no longer be sent). */
+export function closePublished() {
+  for (const pf of all("SELECT * FROM pub_files WHERE status='waiting' AND clip_id IS NOT NULL")) {
+    const c = one("SELECT id, status, submitted_at, created_at FROM clips WHERE id=?", pf.clip_id);
+    if (c && (c.status === "card" || c.status === "approved" || servable(pf, c))) continue;
+    fs.rmSync(path.join(PUB_DIR, pf.token), { recursive: true, force: true });
+    run("UPDATE pub_files SET status='closed', closed_at=?, closed_why=? WHERE token=?", now(), c ? `request ${c.status}` : "card gone", pf.token);
+  }
+}
+setInterval(closePublished, 30000).unref();
+setTimeout(closePublished, 2000).unref();
+
 // ---------- a request, built exactly ----------
 /** What's wrong with a request for this model, as plain sentences (empty when nothing is). */
 export function problems(L, spec) {
@@ -172,6 +245,10 @@ export function problems(L, spec) {
   if (L.sound === "none" && spec.sound === true) out.push(`${L.id} doesn't make sound`);
   if (spec.seed != null && spec.seed !== "" && (!Number.isInteger(Number(spec.seed)) || !L.seed)) out.push(L.seed ? "the seed must be a whole number" : `${L.id} takes no seed`);
   if ((spec.pictures || []).length > L.refLimit) out.push(`${spec.pictures.length} pictures; ${L.id} takes at most ${L.refLimit} reference pictures`);
+  if ((spec.audios || []).length) {
+    if (!L.audio) out.push(`${L.id} takes no audio reference`);
+    if (!/^https:\/\//.test(PUBLIC_URL)) out.push("an audio reference needs a public https address (PUBLIC_URL in .env)");
+  }
   return out;
 }
 const ADDRESS = "POST https://openrouter.ai/api/v1/videos";
@@ -189,11 +266,14 @@ async function buildBody(m, spec) {
     const j = await jpegFor(p.image_id);
     pics.push({ image_id: j.img.id, image_sha256: j.img.sha256, name: p.name || j.img.id, jpeg_sha256: j.jpeg.sha256, bytes: j.jpeg.bytes, talent_id: j.t?.id || null, url: `data:image/jpeg;base64,${j.buf.toString("base64")}` });
   }
-  if (pics.length) body.input_references = pics.map((p) => ({ type: "image_url", image_url: { url: p.url } }));
+  const auds = (spec.audios || []).map((a) => ({ type: "audio_url", audio_url: { url: a.url } })); // after the pictures; the URL as it will be fetched
+  if (pics.length || auds.length) body.input_references = [...pics.map((p) => ({ type: "image_url", image_url: { url: p.url } })), ...auds];
   const text = JSON.stringify(body);
   const record = { ...body };
-  if (pics.length) record.input_references = pics.map((p) => ({ type: "image_url", image_url: { url: `<${p.name} · image/jpeg q96 · ${p.bytes.toLocaleString("en")} bytes · sha256 ${p.jpeg_sha256}>` } }));
-  return { body, text, bodySha: sha256(Buffer.from(text)), record, pics: pics.map(({ url, ...p }) => p), L };
+  if (pics.length || auds.length) record.input_references = [...pics.map((p) => ({ type: "image_url", image_url: { url: `<${p.name} · image/jpeg q96 · ${p.bytes.toLocaleString("en")} bytes · sha256 ${p.jpeg_sha256}>` } })), ...auds];
+  // the same request twice is the same purchase whatever the token: the key reads each audio by its hash, not its URL
+  const keyText = JSON.stringify({ ...body, input_references: body.input_references?.map((r) => (r.type === "audio_url" ? { type: "audio_url", sha256: (spec.audios || []).find((a) => a.url === r.audio_url.url)?.sha256 } : r)) });
+  return { body, text, bodySha: sha256(Buffer.from(text)), keySha: sha256(Buffer.from(keyText)), record, pics: pics.map(({ url, ...p }) => p), L };
 }
 const codeOf = (model, bodySha, max, take) => sha256(JSON.stringify([ADDRESS, model, bodySha, max.toFixed(2), take]));
 const BOUGHT = ["approved", "submitting", "running", "unknown", "completed", "collect_failed", "failed"];
@@ -222,19 +302,22 @@ export async function makeCard(input) {
     sound: input.sound === false || input.sound === "false" ? false : L.sound === "none" ? false : true,
     seed: input.seed === "" || input.seed == null ? null : Number(input.seed),
     pictures: (input.pictures || []).map((p) => (typeof p === "string" ? { image_id: p } : { image_id: String(p.image_id), name: p.name ? String(p.name) : null })),
+    audios: (input.audios || []).map((id) => { const a = one("SELECT * FROM audio_refs WHERE id=?", String(id?.audio_id || id)); if (!a) throw httpError(400, `No audio reference ${id}.`); return a; }),
   };
   if ((input.pictures || []).some((p) => p.role && p.role !== "reference")) throw httpError(400, "Pictures go as references only, never as a first or last frame.");
   const probs = problems(L, spec);
   if (probs.length) throw httpError(400, `Can't make this card: ${probs.join("; ")}.`);
   const take = Math.max(1, Math.floor(Number(input.take) || 1));
+  spec.audios = spec.audios.map((a) => publishSlot(a)); // a fixed public URL per card; nothing is served until the card is approved and sent
   const b = await buildBody(m, spec);
   const price = priceOf(m, spec);
   const max = cents(price.usd * MARGIN);
-  const sendKey = sha256(`${mode}|${b.bodySha}|${take}`);
+  const sendKey = sha256(`${mode}|${b.keySha}|${take}`);
   const dup = boughtAs(mode, sendKey);
   if (dup) throw httpError(409, `This exact request, take ${take}, was already bought as ${dup.id}. A second take needs its own number: make the card with take ${take + 1}.`);
   const request = { model: m.id, prompt: spec.prompt, duration: spec.duration, resolution: spec.resolution, aspect_ratio: spec.aspect_ratio, sound: spec.sound,
-    ...("generate_audio" in b.body ? { generate_audio: b.body.generate_audio } : {}), ...(spec.seed != null ? { seed: spec.seed } : {}), pictures: b.pics };
+    ...("generate_audio" in b.body ? { generate_audio: b.body.generate_audio } : {}), ...(spec.seed != null ? { seed: spec.seed } : {}), pictures: b.pics,
+    ...(spec.audios.length ? { audios: spec.audios } : {}) };
   const code = codeOf(m.id, b.bodySha, max, take);
   const card = {
     id: newId("clip"), mode, status: "card", model: m.id, request: JSON.stringify(request), display: JSON.stringify(b.record, null, 2),
@@ -246,6 +329,7 @@ export async function makeCard(input) {
     music: input.film_id ? musicLine(one("SELECT activation_id FROM films WHERE id=?", input.film_id)?.activation_id) : null, // the card's line on sound
   };
   insert("clips", card);
+  for (const a of spec.audios) run("UPDATE pub_files SET clip_id=? WHERE token=?", card.id, a.token);
   return clipView(one("SELECT * FROM clips WHERE id=?", card.id));
 }
 on("POST", "/api/clips/cards", ({ body }) => makeCard(body));
@@ -271,6 +355,11 @@ on("POST", "/api/clips/:id/approve", async ({ params, body }) => {
   const req = JSON.parse(c.request);
   const m = (await models()).find((x) => x.id === c.model);
   if (!m) throw httpError(409, `${c.model} is no longer in OpenRouter's list. Nothing was sent.`);
+  for (const a of req.audios || []) { // the published copy must still be there, unchanged, or nothing is sent
+    const pf = one("SELECT * FROM pub_files WHERE token=? AND clip_id=?", a.token, c.id);
+    const p = pf && path.join(PUB_DIR, pf.token, pf.name);
+    if (!pf || pf.status !== "waiting" || !fs.existsSync(p) || sha256(fs.readFileSync(p)) !== a.sha256) throw httpError(409, `The audio reference “${a.name}” isn't there as it was when the card was made. Make a new card. Nothing was sent.`);
+  }
   const b = await buildBody(m, { ...req, pictures: req.pictures.map((p) => ({ image_id: p.image_id, name: p.name })) });
   if (b.bodySha !== c.body_sha256 || codeOf(c.model, b.bodySha, c.max_usd, c.take) !== c.approval_code) throw httpError(409, "Something in this request changed since the card was made. Make a new card. Nothing was sent.");
   if (c.film_id && c.music) { // the prompt was written for the music choice as it stood; a changed choice needs a new card
@@ -362,7 +451,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const UNKNOWN_NOTE = "outcome unknown: held at the card's maximum until OpenRouter's record or you settle it";
 
 // ---------- send at most once ----------
-registerHandler("clip_submit", async ({ clipId }, job) => {
+registerHandler("clip_submit", async (P, job) => { try { return await submitClip(P, job); } finally { closePublished(); } });
+async function submitClip({ clipId }, job) {
   let c = live(clipId);
   if (c.status === "submitting") { // the server stopped while sending: the answer is unknown, so it counts as bought
     update("clips", c.id, { status: "unknown", error: "The server stopped while sending; I can't tell whether OpenRouter started the film. Counted as bought (held at the card's maximum).", finished_at: now() });
@@ -416,7 +506,7 @@ registerHandler("clip_submit", async ({ clipId }, job) => {
   update("clips", c.id, { status: "unknown", error: `No clear answer (HTTP ${res.status}${json && !json.id ? ", no id" : ""}: ${String(errText(res.text)).slice(0, 300)}). Counted as bought (held at the card's maximum); not sent again.`, finished_at: now() });
   held(c, UNKNOWN_NOTE);
   return { status: "unknown" };
-});
+}
 
 /** OpenRouter's generation record (free to read): the real price. Returns the number, or null if it has none yet. */
 async function readRecord(c) {
@@ -443,7 +533,8 @@ async function priceFromRecord(c, pollCost, what) {
 }
 
 // ---------- collect (polling and downloading are only reads; a restart picks them up) ----------
-registerHandler("clip_poll", async ({ clipId }, job) => {
+registerHandler("clip_poll", async (P, job) => { try { return await pollClip(P, job); } finally { closePublished(); } });
+async function pollClip({ clipId }, job) {
   const deadline = Date.now() + 3 * 3600 * 1000;
   let wait = 15000; // grows by half each time, to at most a minute
   const pause = async (c) => { await sleep(c.mode === "test" ? 1500 : wait); wait = Math.min(60000, Math.round(wait * 1.5)); };
@@ -494,7 +585,7 @@ registerHandler("clip_poll", async ({ clipId }, job) => {
     setLive(job.id, `download failed (${d.status}); trying again`);
     await sleep(20000);
   }
-});
+}
 /** What actually arrived (ffprobe): length, pixel size, whether there is sound. */
 function probe(p) {
   return new Promise((resolve) => execFile("ffprobe", ["-v", "error", "-show_entries", "stream=codec_type,width,height:format=duration", "-of", "json", p], { timeout: 30000 }, (err, out) => {
@@ -558,7 +649,8 @@ function clipView(c) { // eslint-disable-line
   const job = one("SELECT * FROM jobs WHERE kind IN ('clip_submit','clip_poll') AND json_extract(payload,'$.clipId')=? ORDER BY created_at DESC LIMIT 1", c.id);
   return { ...c, request: JSON.parse(c.request), probe: c.probe ? JSON.parse(c.probe) : null, talent_ids: JSON.parse(c.talent_ids || "[]"), cap: c.mode === "real" && c.status === "card" ? capLine(c.max_usd) : null,
     record: c.record ? JSON.parse(c.record) : null, held: c.mode === "real" && BOUGHT.includes(c.status) && c.cost_usd == null,
-    code: c.approval_code ? c.approval_code.slice(0, 12) : null, job: job ? jobView(job) : null };
+    code: c.approval_code ? c.approval_code.slice(0, 12) : null, job: job ? jobView(job) : null,
+    pub: all("SELECT token, name, status, fetches, closed_at, closed_why FROM pub_files WHERE clip_id=?", c.id).map((p) => ({ ...p, token: undefined, fetches: JSON.parse(p.fetches || "[]") })) };
 }
 export { clipView, models, limits };
 on("GET", "/api/clips", async () => {

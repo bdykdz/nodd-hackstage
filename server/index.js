@@ -10,7 +10,7 @@ import "./director.js";
 import "./autoedit.js";
 import "./music.js";
 import { approvalFile, exportExtra, exportFile, uploadVideo, videoFile } from "./edits.js";
-import { clipFile } from "./clips.js";
+import { audioRefFile, clipFile, pubFile, uploadAudioRef } from "./clips.js";
 import { readVerified } from "./media.js";
 import { startWorker } from "./jobs.js";
 
@@ -70,6 +70,7 @@ const server = http.createServer(async (req, res) => {
       // (Requests with no Origin header, like curl or the smoke test, aren't from a browser page.)
       const origin = req.headers.origin;
       if (req.method !== "GET" && origin && !ALLOWED_ORIGINS.has(origin)) return send(res, 403, { error: `Requests from ${origin} aren't allowed.` });
+      if (req.method === "POST" && url.pathname === "/api/clips/audio") return send(res, 200, await uploadAudioRef(req, url.searchParams.get("name"))); // raw bytes
       const up = req.method === "POST" && url.pathname.match(/^\/api\/activations\/([^/]+)\/videos$/);
       if (up) return send(res, 200, await uploadVideo(req, up[1], url.searchParams.get("name"), url.searchParams.get("song") ? "song" : "upload")); // raw bytes, streamed to disk
       const body = ["POST", "PATCH", "PUT"].includes(req.method) ? await readBody(req) : {};
@@ -84,6 +85,10 @@ const server = http.createServer(async (req, res) => {
     // films, hash-checked, with byte ranges so the player can seek
     const cm = url.pathname.match(/^\/clips\/(clip_[a-f0-9]+)$/);
     if (cm) return sendFile(req, res, clipFile(cm[1]));
+    const aud = url.pathname.match(/^\/audio\/(aud_[a-f0-9]+)$/);
+    if (aud) return sendFile(req, res, audioRefFile(aud[1]));
+    const pm = url.pathname.match(/^\/pub\/([^/]+)\/([^/]+)$/); // public (Cloudflare Access bypass): an audio reference, only while its request is pending
+    if (pm) return sendFile(req, res, pubFile(pm[1], pm[2], req));
     const vm = url.pathname.match(/^\/videos\/(vid_[a-f0-9]+)(?:\/(check))?$/);
     if (vm) return sendFile(req, res, videoFile(vm[1], vm[2]));
     const xe = url.pathname.match(/^\/exports\/(exp_[a-f0-9]+)\/(edit\.json|stills\/(\d+))$/);

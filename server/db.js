@@ -179,6 +179,14 @@ db.exec(`CREATE TABLE IF NOT EXISTS music_choices(
 addColumn("clips", "music", "TEXT");          // the card's line on sound, as it stood when the card was made
 for (const [c, t] of [["music", "TEXT"], ["clean_file", "TEXT"], ["clean_sha256", "TEXT"], ["clean_bytes", "INTEGER"], ["clean_note", "TEXT"]]) addColumn("exports", c, t);
 addColumn("rights_register", "music", "TEXT");
+// Audio references for a video request (Seedance takes audio only from a public https URL). Each file is kept once
+// with its hash; a card publishes a copy at /pub/<token>/<name> only while its request is pending, then it's deleted.
+db.exec(`CREATE TABLE IF NOT EXISTS audio_refs(
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, file TEXT NOT NULL, sha256 TEXT NOT NULL, bytes INTEGER NOT NULL, probe TEXT, created_at TEXT NOT NULL)`);
+db.exec(`CREATE TABLE IF NOT EXISTS pub_files(
+  token TEXT PRIMARY KEY, clip_id TEXT, audio_id TEXT NOT NULL, name TEXT NOT NULL, sha256 TEXT NOT NULL, bytes INTEGER NOT NULL, mime TEXT NOT NULL,
+  status TEXT NOT NULL,        -- waiting (card not approved: not served) | closed (deleted)
+  fetches TEXT, created_at TEXT NOT NULL, closed_at TEXT, closed_why TEXT)`);
 db.exec("UPDATE images SET tool = CASE source WHEN 'upload' THEN 'upload' ELSE 'codex' END WHERE tool IS NULL");
 db.exec("UPDATE images SET kind = CASE source WHEN 'upload' THEN 'upload' ELSE 'sheet' END WHERE kind IS NULL");
 db.exec("UPDATE image_prompts SET kind = 'free' WHERE kind IS NULL");

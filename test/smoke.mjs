@@ -1,6 +1,6 @@
 // Smoke test on a throwaway data folder (.cache/test-data). No Claude calls; one optional Codex edit (--codex).
 // Run: node test/smoke.mjs [--codex]
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import assert from "node:assert/strict";
@@ -241,9 +241,34 @@ try {
   check("an unclear answer counts as bought: held at the maximum", cu.held === true && /Counted as bought/.test(cu.error));
   r = await call("POST", `/api/clips/${rc.id === boughtId ? rc2.id : rc.id}/approve`, { code: "something else" });
   check("approval must name the card that was shown", r.status === 409);
+  // --- an audio reference: a public https URL fixed on the card, served only while that request is pending
+  const kickFile = path.join(DATA, "kick.wav");
+  execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "aevalsrc='0.9*exp(-mod(t,0.5)*18)*sin(2*PI*60*t)':s=44100:d=4", kickFile]);
+  const aud = await (await fetch(`${B}/api/clips/audio?name=kick.wav`, { method: "POST", body: fs.readFileSync(kickFile) })).json();
+  check("an audio reference is kept once with its hash and measured", /^aud_/.test(aud.id) && aud.probe.seconds === 4 && /^[0-9a-f]{64}$/.test(aud.sha256), JSON.stringify(aud));
+  r = await call("POST", "/api/clips/cards", { ...omni, mode: "test", audios: [aud.id] });
+  check("a model without audio input takes no audio reference", r.status === 400 && /no audio reference/.test(r.body.error), r.body?.error);
+  r = await call("POST", "/api/clips/cards", { model: "bytedance/seedance-2.5", prompt: "He nods on each beat of the reference audio.", resolution: "480p", aspect_ratio: "9:16", duration: 4, sound: true, mode: "test", audios: [aud.id] });
+  const ac = r.body, aref = JSON.parse(ac.display || "{}").input_references?.at(-1);
+  const pubUrl = aref?.audio_url?.url || "";
+  const pubPath = pubUrl.replace(/^https:\/\/[^/]+/, "");
+  check("the card's exact body has the audio as {type: audio_url, audio_url: {url}} at a public /pub/<token>/<name> address", r.status === 200 && aref?.type === "audio_url" && /^https:\/\/[^/]+\/pub\/[A-Za-z0-9_-]{43}\/kick\.wav$/.test(pubUrl), JSON.stringify(r.body?.error || aref));
+  check("…not served while the card waits for a click", (await fetch(B + pubPath)).status === 404);
+  await call("POST", `/api/clips/${ac.id}/approve`, { code: ac.approval_code });
+  await wait(ac.id, (c) => c?.status === "running");
+  const got = await fetch(B + pubPath);
+  check("…served while the request is pending, the same bytes", got.status === 200 && Buffer.from(await got.arrayBuffer()).equals(fs.readFileSync(kickFile)));
+  check("…and a wrong token or name gets nothing", (await fetch(B + pubPath.replace("kick.wav", "other.wav"))).status === 404 && (await fetch(`${B}/pub/${"A".repeat(43)}/kick.wav`)).status === 404);
+  await wait(ac.id, (c) => c?.status === "completed");
+  await new Promise((res) => setTimeout(res, 300));
+  const pubDir = path.join(DATA, "pub", pubPath.split("/")[2]);
+  const acDone = await wait(ac.id, (c) => c?.pub?.[0]?.status === "closed");
+  check("…then it's deleted once the request is over, and every fetch is written down", acDone.status === "completed" && (await fetch(B + pubPath)).status === 404 && !fs.existsSync(pubDir)
+    && acDone.pub[0].status === "closed" && acDone.pub[0].fetches.filter((f) => f.served).length === 1 && acDone.pub[0].fetches.length === 3, JSON.stringify(acDone.pub));
+
 
   // --- editing (docs/craft/editing.md): exact words laid on, words repaired, sound put back, the label; every result a new file
-  const { execFileSync } = await import("node:child_process");
+  // (execFileSync is imported at the top)
   const silent = path.join(DATA, "landscape-25fps-silent.mp4");
   execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "testsrc=size=1280x720:rate=25:duration=2", "-pix_fmt", "yuv420p", silent]);
   const upload = (name, buf) => fetch(`${B}/api/activations/${actId}/videos?name=${encodeURIComponent(name)}`, { method: "POST", body: buf }).then(async (x) => ({ status: x.status, body: await x.json() }));

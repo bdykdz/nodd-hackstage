@@ -10,7 +10,7 @@ _Last updated 2026-12-12 · piece 1: talents · piece 2: avatar craft · piece 3
 ```bash
 npm install          # once; the only dependency is @anthropic-ai/sdk
 npm start            # listens on http://127.0.0.1:4317 (PORT / HOST); public at PUBLIC_URL
-node test/smoke.mjs  # 163 checks on a throwaway data folder (no Claude: NODD_NO_CLAUDE makes any call fail; nothing leaves the machine); --codex <png> adds a real Codex edit (165)
+node test/smoke.mjs  # 170 checks on a throwaway data folder (no Claude: NODD_NO_CLAUDE makes any call fail; nothing leaves the machine); --codex <png> adds a real Codex edit (165)
 ```
 
 The public address is `PUBLIC_URL` in `.env` (now `https://nodd.bdycot.com`). Keys live in `.env` (git-ignored): `ANTHROPIC_API_KEY` (set), `OPENROUTER_API_KEY` and `ELEVENLABS_API_KEY` (empty, not used yet).
@@ -111,6 +111,9 @@ They never reach the page or Codex. All data is in `data/` (SQLite `nodd.db` and
 - **Faces:** a talent's picture is sent only if an active consent names OpenRouter, checked again at the click and at sending. A refusal about a real person or face stops with "The provider refused a face"; nothing is worked around.
 - **What arrived:** each film is saved write-once with its hash, served with byte ranges, and checked with ffprobe next to what the card asked for.
 - **Test mode:** a separate fake transport returns `test/fixtures/test-clip.mp4` and can play out each outcome (film arrives, timeout, server error, no id, face refused, job fails with a $0 record, job fails with no price anywhere, and "a made-up 9:16 film arrives": `.cache/stand-in.mp4`, made by `python3 -I test/make-stand-in.py .cache/py .cache/stand-in.mp4`). Test clips never touch the cap or the ledger. The smoke test also routes real cards to the fake transport (only when both `NODD_FAKE_OPENROUTER` and the test model list are set), so the hold, the record and settling are tested without anything leaving the machine.
+- **Audio references (Seedance 2.5 only: the model list says audio input):** upload an mp3, wav or m4a (≤ 20 MB) on the Clips page; it is kept write-once with its hash at `data/media/audio/` and playable at `/audio/<id>`. OpenRouter takes audio only as a public https URL, so a card with audio gets a **public copy** at `/pub/<43-char random token>/<file>` (`data/pub/`). It is served only while that one request is being sent or running (or for an hour after sending if its state is unknown), every fetch is logged (time, IP, user agent) and shown on the card, and the copy is deleted as soon as the request ends (checked every 30 s and after each send/poll). Approving refuses if the copy is gone or changed. The send key uses the audio's hash, not the token. **Needs a Cloudflare Access Bypass rule for `nodd.bdycot.com/pub/*`**; until then Access answers 302 and Seedance can't fetch it.
+- **Local voice for free:** Piper TTS (`.cache/tts`, voice `.cache/tts-voices/ro_RO-mihai-medium.onnx`): `echo "text" | PYTHONPATH=.cache/tts python3 -m piper -m .cache/tts-voices/ro_RO-mihai-medium.onnx -f out.wav`. One male Romanian voice, a little flat.
+- **Comparing sound:** `python3 -I test/compare-audio.py .cache/py <ours.mp3> <clip.mp4> <out.png>` prints both ffprobes, the best-aligned correlation and offset, the beats of each, and draws both waveforms.
 - **Bought so far:** one real clip, by your click: Omni 360p 3 s 9:16, $0.069516 (generation record), cap $1.
 
 ## The director (docs/craft/director.md)
@@ -223,6 +226,7 @@ They never reach the page or Codex. All data is in `data/` (SQLite `nodd.db` and
 - **Word files (.docx) can't be uploaded yet**; text, PDF and pictures can.
 - **Category comparison is literal** ("telecom" = "Telecom"). Different words for the same market rely on Claude's reading, which shows them as "possible" or "conflict".
 
+- **Seedance with an audio reference is undocumented** beyond the request shape: no limits, no price change listed, nothing on whether our audio is kept or made again, or whether it follows a beat. Two test cards wait (not approved, not sent).
 - **Nano Banana is built but has never drawn a picture** (agy is not signed in here).
 
 

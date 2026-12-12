@@ -1047,6 +1047,13 @@ function clipCard(c, { keySet = data.keySet } = {}) {
     open ? h("div", {},
       h("p", { class: "small" }, h("strong", {}, testCard ? "Would send (to the local test transport, never to OpenRouter): " : "Will send, once: "), "POST https://openrouter.ai/api/v1/videos"),
       rq.prompt != null ? h("details", { open: c.status === "card" }, h("summary", {}, "The prompt, in full"), h("div", { class: "treatment-text" }, rq.prompt)) : null,
+      (rq.audios || []).length ? h("div", { class: "audio-refs" }, rq.audios.map((a) => {
+        const pf = (c.pub || []).find((p) => p.name === a.name) || {};
+        return h("div", { class: "small" }, h("strong", {}, `Audio reference: ${a.name}`), ` · ${a.seconds} s · ${a.bytes.toLocaleString("en")} bytes · sha256 ${a.sha256.slice(0, 16)}…`,
+          h("div", {}, h("audio", { src: `/audio/${a.audio_id}`, controls: true, preload: "metadata" })),
+          h("div", { class: "muted" }, pf.status === "closed" ? `Public copy deleted (${pf.closed_why}, ${fmtTime(pf.closed_at)}).` : ["submitting", "running"].includes(c.status) ? "Public copy served now, while the request is pending." : "Public copy not served: it opens only while this request is pending, then it's deleted.",
+            pf.fetches?.length ? ` Fetched ${pf.fetches.filter((f) => f.served).length} time(s) (asked ${pf.fetches.length}): ${pf.fetches.slice(-3).map((f) => `${f.served ? "served" : "refused"} ${f.ua || "?"}`).join("; ")}` : ""));
+      })) : null,
       (rq.pictures || []).length ? h("div", { class: "row", style: "flex-wrap:wrap" }, rq.pictures.map((x, i) => h("div", { class: "clip-pic on" }, h("img", { src: `/media/${x.image_id}`, onclick: () => lightbox(`/media/${x.image_id}`) }),
         h("div", { class: "small" }, x.role ? x.role.replace("_", " ") : `${i + 1}. ${x.name}`)))) : null,
       h("details", {}, h("summary", { class: "small" }, "The exact body (pictures shown by name, size and sha256)"), h("pre", { class: "clip-json" }, c.display)),
