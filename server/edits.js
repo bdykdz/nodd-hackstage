@@ -1,20 +1,22 @@
-// Editing: from generated or uploaded clips, trim, order and join them with their sound, add text on screen, export MP4.
-//  - Text is drawn as pictures (Pillow, Liberation Sans Bold: ă â î ș ț „ ”) and laid over the film by ffmpeg.
-//  - "Generat cu AI" is in every exported film from the first frame (it isn't part of the edit; it can't be turned off).
-//  - Clips may differ in size, frame rate or have no sound: everything is brought to the film's size at 30 fps,
-//    48 kHz stereo; a clip without sound gets silence. A clip whose shape differs from the film's needs your choice:
-//    crop or bars.
-//  - Every save of an edit is a new version; every export is a new write-once file with its hash.
+// Editing, built to docs/craft/editing.md. The video model makes the film whole; editing doesn't remake it. It:
+//  1. lays the exact words on (text drawn by Pillow as transparent PNGs, laid over by FFmpeg, with the doc's 0.2 s fades);
+//  2. repairs words the model wrote wrong inside a nearly still shot (server/relabel.py: the doc's relabel());
+//  3. puts repaired sound back under the untouched picture (the picture stream is copied; its md5 must not change);
+//  4. adds "Generat cu AI" to every export from the first frame, and "Aprobat de [name]" once the talent's approver approves.
+// Every result is a new file; the model's clip is never changed. Joining follows the doc's join(): one frame rate and size,
+// whole frames, each clip's own sound with 10 ms edges; a clip whose shape differs from the film's waits for your choice,
+// crop or bars. Wording, font, size, place and times live in edit.json (one per version, one beside every export).
+// Each export is checked (size, length, frames, sound and silence, black, loudness, the label, the required words) and
+// gives stills of each text moment and of the label.
 // Then the talent's approval: the approver named in the talent's rules opens a link (a phone page), sees the film, the
-// treatment and what of the DNA was used, and approves or asks for changes in their own words (a new version of the
-// edit). An approval writes a line in the rights register; when every talent has approved, a copy is rendered with
-// "Aprobat de [name]" beside the AI label. Nothing is published from the app.
+// treatment and what of the DNA was used, and approves or asks for changes in their own words (a new version of the edit).
+// An approval writes a line in the rights register. Nothing is published from the app.
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { execFile } from "node:child_process";
 import { pipeline } from "node:stream/promises";
-import { DATA, PUBLIC_URL, ROOT } from "./env.js";
+import { CACHE, DATA, PUBLIC_URL, ROOT } from "./env.js";
 import { all, db, insert, logEvent, newId, now, one, run, update } from "./db.js";
 import { on } from "./api.js";
 import { enqueue, jobView, registerHandler, setLive } from "./jobs.js";
@@ -22,20 +24,39 @@ import { httpError } from "./media.js";
 import { clipFile } from "./clips.js";
 import { askJSON } from "./claude.js";
 import { PROVIDERS, SECTIONS, loadTalent, talentContext } from "./talents.js";
-import { talentsOf } from "./activations.js";
+import { latestBrief, talentsOf } from "./activations.js";
 import { today } from "./dates.js";
 
 const VIDEO_DIR = path.join(DATA, "videos");
 const EXPORT_DIR = path.join(DATA, "exports");
-for (const d of [VIDEO_DIR, EXPORT_DIR]) fs.mkdirSync(d, { recursive: true });
-export const FONT = "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf";
+const EDIT_DIR = path.join(DATA, "edits");
+const STILL_TMP = path.join(CACHE, "stills");
+for (const d of [VIDEO_DIR, EXPORT_DIR, EDIT_DIR, STILL_TMP]) fs.mkdirSync(d, { recursive: true });
 const PY = path.join(ROOT, ".cache/py");
+const LIB = "/usr/share/fonts/truetype/liberation";
+/** Fonts that have every Romanian letter (checked again, glyph by glyph, every time text is drawn). */
+export const FONTS = {
+  "source-sans-3-bold": { label: "Source Sans 3 Bold", file: path.join(ROOT, "assets/fonts/SourceSans3-Bold.ttf") },
+  "source-sans-3-semibold": { label: "Source Sans 3 Semibold", file: path.join(ROOT, "assets/fonts/SourceSans3-Semibold.ttf") },
+  "source-sans-3-regular": { label: "Source Sans 3 Regular", file: path.join(ROOT, "assets/fonts/SourceSans3-Regular.ttf") },
+  "liberation-sans-bold": { label: "Liberation Sans Bold", file: `${LIB}/LiberationSans-Bold.ttf` },
+  "liberation-sans": { label: "Liberation Sans", file: `${LIB}/LiberationSans-Regular.ttf` },
+  "liberation-sans-narrow-bold": { label: "Liberation Sans Narrow Bold", file: `${LIB}/LiberationSansNarrow-Bold.ttf` },
+  "liberation-serif-bold": { label: "Liberation Serif Bold", file: `${LIB}/LiberationSerif-Bold.ttf` },
+  "liberation-serif": { label: "Liberation Serif", file: `${LIB}/LiberationSerif-Regular.ttf` },
+};
+const TEXT_FONT = "source-sans-3-bold"; // the doc: Source Sans 3, Bold for short lines
+const LABEL_FONT = "source-sans-3-bold";
 export const AI_LABEL = "Generat cu AI";
 export const SIZES = { "720x1280": "9:16 · 720×1280", "1080x1920": "9:16 · 1080×1920", "1080x1350": "4:5 · 1080×1350", "1080x1080": "1:1 · 1080×1080", "1280x720": "16:9 · 1280×720", "1920x1080": "16:9 · 1920×1080" };
-const DEFAULT_SIZE = "720x1280"; // the user's default: 9:16, 720p
-const FPS = 30;
+const DEFAULT_SIZE = "720x1280"; // the doc's join(): w=720, h=1280
+export const FRAME_RATES = [24, 25, 30];
+const DEFAULT_FPS = 24;          // the doc's join(): fps=24
+const SAFE = 0.05;               // the safe margin: 5% of the width at each side, 5% of the height at top and bottom
+const SOFTEN = "unsharp=7:7:-0.45:7:7:-0.25,eq=saturation=0.92:contrast=0.97:gamma=1.02"; // the doc's gentle softening
 const UPLOAD_LIMIT = 1024 * 1024 * 1024;
 const VIDEO_EXT = [".mp4", ".mov", ".m4v", ".webm", ".mkv"];
+const AUDIO_EXT = [".wav", ".mp3", ".m4a", ".aac", ".flac", ".ogg"];
 const r2 = (x) => Math.round(Number(x) * 100) / 100;
 const live = (table, id, what) => { const r = one(`SELECT * FROM ${table} WHERE id=?`, id); if (!r) throw httpError(404, `No such ${what}.`); return r; };
 
@@ -56,6 +77,27 @@ function storeOnce(tmp, final) { // never overwrite: link fails if the name exis
   fs.unlinkSync(tmp);
   fs.chmodSync(final, 0o444);
 }
+function writeOnce(file, text) { fs.writeFileSync(file, text, { flag: "wx", mode: 0o444 }); return crypto.createHash("sha256").update(text).digest("hex"); }
+
+function runFile(cmd, args, timeout = 10 * 60 * 1000) {
+  return new Promise((resolve, reject) => execFile(cmd, args, { timeout, maxBuffer: 64 * 1024 * 1024 }, (err, out, errOut) => {
+    if (err) reject(Object.assign(new Error(`${path.basename(cmd)}: ${String(errOut || err.message).trim().slice(-800)}`), { out, errOut }));
+    else resolve({ out, err: errOut });
+  }));
+}
+/** A Python helper that prints JSON; a refusal it explains ({"error"}) comes back as a plain message. */
+async function py(script, job, timeout) {
+  const file = path.join(STILL_TMP, `${newId("job")}.json`);
+  fs.writeFileSync(file, JSON.stringify(job));
+  try {
+    const { out } = await runFile("python3", ["-I", path.join(ROOT, "server", script), PY, file], timeout);
+    return JSON.parse(out);
+  } catch (e) {
+    let msg = e.message;
+    try { msg = JSON.parse(e.out).error || msg; } catch { /* not JSON */ }
+    throw httpError(400, msg);
+  } finally { fs.rmSync(file, { force: true }); }
+}
 
 /** What a file is (ffprobe): seconds, the size it plays at (rotation applied), frame rate, whether it has sound. */
 export function probe(p) {
@@ -65,22 +107,24 @@ export function probe(p) {
     try {
       const j = JSON.parse(out);
       const v = j.streams.find((s) => s.codec_type === "video");
-      if (!v) return resolve({ error: "no picture in this file" });
+      const sound = j.streams.some((s) => s.codec_type === "audio");
+      if (!v) return resolve(sound ? { kind: "audio", seconds: r2(j.format?.duration), sound } : { error: "no picture or sound in this file" });
       const rot = Number(v.side_data_list?.find((d) => d.rotation != null)?.rotation ?? v.tags?.rotate ?? 0);
       const turn = Math.abs(rot) % 180 === 90;
       const [n, d] = String(v.r_frame_rate || "0/1").split("/").map(Number);
-      resolve({ seconds: r2(j.format?.duration), width: turn ? v.height : v.width, height: turn ? v.width : v.height,
-        fps: d ? Math.round((n / d) * 100) / 100 : null, sound: j.streams.some((s) => s.codec_type === "audio") });
+      resolve({ kind: "video", seconds: r2(j.format?.duration), width: turn ? v.height : v.width, height: turn ? v.width : v.height,
+        fps: d ? Math.round((n / d) * 100) / 100 : null, fps_r: v.r_frame_rate, sound });
     } catch (e) { resolve({ error: `ffprobe: ${e.message}` }); }
   }));
 }
 
-// ---------- uploads (raw body, streamed to disk) ----------
+// ---------- uploads (raw body, streamed to disk): clips, and sound to put back under a picture ----------
 export async function uploadVideo(req, activationId, rawName) {
   live("activations", activationId, "activation");
   const name = String(rawName || "clip.mp4").replace(/[\u0000-\u001f]/g, "").slice(0, 200) || "clip.mp4";
   const ext = path.extname(name).toLowerCase();
-  if (!VIDEO_EXT.includes(ext)) throw httpError(400, `I take ${VIDEO_EXT.join(", ")} files; ${ext || "this one"} isn't one of them.`);
+  const audio = AUDIO_EXT.includes(ext);
+  if (!VIDEO_EXT.includes(ext) && !audio) throw httpError(400, `I take clips (${VIDEO_EXT.join(", ")}) and sound (${AUDIO_EXT.join(", ")}); ${ext || "this file"} isn't one of them.`);
   const id = newId("vid");
   const tmp = path.join(VIDEO_DIR, `.up-${id}`);
   const hash = crypto.createHash("sha256");
@@ -96,14 +140,16 @@ export async function uploadVideo(req, activationId, rawName) {
     }, fs.createWriteStream(tmp, { flags: "wx", mode: 0o600 }));
     if (!size) throw httpError(400, "The file was empty.");
     const pr = await probe(tmp);
-    if (pr.error || !(pr.seconds > 0)) throw httpError(400, `That doesn't play as a video (${pr.error || "no length"}).`);
+    if (pr.error || !(pr.seconds > 0)) throw httpError(400, `That doesn't play (${pr.error || "no length"}).`);
+    if (!audio && pr.kind !== "video") throw httpError(400, "That file has no picture.");
     const file = `${id}${ext}`;
     storeOnce(tmp, path.join(VIDEO_DIR, file));
-    return insert("videos", { id, activation_id: activationId, name, file, sha256: hash.digest("hex"), bytes: size, probe: JSON.stringify(pr), created_at: now() });
+    return insert("videos", { id, activation_id: activationId, name, file, sha256: hash.digest("hex"), bytes: size, probe: JSON.stringify(pr),
+      kind: audio ? "audio" : "video", origin: "upload", created_at: now() });
   } finally { fs.rmSync(tmp, { force: true }); }
 }
 on("DELETE", "/api/videos/:id", ({ params }) => { // hidden from the list; the file stays (an export may use it)
-  update("videos", live("videos", params.id, "video").id, { deleted_at: now() });
+  update("videos", live("videos", params.id, "clip").id, { deleted_at: now() });
   return { ok: true };
 });
 
@@ -113,13 +159,17 @@ function clipSource(c) {
     mode: c.mode, film_id: c.film_id, probe: c.probe ? JSON.parse(c.probe) : null, url: `/clips/${c.id}`, created_at: c.created_at, talent_ids: JSON.parse(c.talent_ids || "[]") };
 }
 function videoSource(v) {
-  return { source: "video", id: v.id, label: v.name, probe: JSON.parse(v.probe || "null"), url: `/videos/${v.id}`, created_at: v.created_at, deleted: !!v.deleted_at };
+  return { source: "video", id: v.id, label: v.name, file: v.file, sha256: v.sha256, probe: JSON.parse(v.probe || "null"), url: `/videos/${v.id}`, created_at: v.created_at, deleted: !!v.deleted_at,
+    kind: v.kind || "video", origin: v.origin || "upload", parent: v.parent ? JSON.parse(v.parent) : null, params: v.params ? JSON.parse(v.params) : null,
+    report: v.report ? JSON.parse(v.report) : null, check: v.check_file ? `/videos/${v.id}/check` : null };
 }
 function sourcesOf(aid) {
   const films = new Set(all("SELECT id FROM films WHERE activation_id=?", aid).map((f) => f.id));
+  const vids = all("SELECT * FROM videos WHERE activation_id=? AND deleted_at IS NULL ORDER BY created_at DESC", aid).map(videoSource);
   return {
     clips: all("SELECT * FROM clips WHERE status='completed' AND file IS NOT NULL ORDER BY created_at DESC").map(clipSource).map((c) => ({ ...c, here: films.has(c.film_id) })),
-    videos: all("SELECT * FROM videos WHERE activation_id=? AND deleted_at IS NULL ORDER BY created_at DESC", aid).map(videoSource),
+    videos: vids.filter((v) => v.kind !== "audio"),
+    sounds: vids.filter((v) => v.kind === "audio"),
   };
 }
 function sourceRow(item, aid) {
@@ -138,38 +188,82 @@ function sourceRow(item, aid) {
 function sourcePath(item) {
   if (item.source === "clip") return clipFile(item.id).path; // hash-checked there
   const v = one("SELECT * FROM videos WHERE id=?", item.id);
-  return checked(path.join(VIDEO_DIR, v.file), v.sha256, `Uploaded clip “${v.name}”`);
+  return checked(path.join(VIDEO_DIR, v.file), v.sha256, `Clip “${v.name}”`);
 }
 
-// ---------- the edit (spec) ----------
+// ---------- the edit (edit.json) ----------
 const shapeDiffers = (p, W, H) => p?.width && p?.height && Math.abs(p.width / p.height - W / H) / (W / H) > 0.01;
-function cleanSpec(aid, s = {}) {
+const CEDILLA = { "ş": "ș", "ţ": "ț", "Ş": "Ș", "Ţ": "Ț" };
+/** Checks and tidies an edit. Returns the spec and what was changed in your words (cedillas turned into commas). */
+export function cleanSpec(aid, s = {}) {
+  const notices = [];
   const size = SIZES[s.size] ? s.size : DEFAULT_SIZE;
+  const [W, H] = size.split("x").map(Number);
+  const fps = FRAME_RATES.includes(Number(s.fps)) ? Number(s.fps) : DEFAULT_FPS;
   const items = (Array.isArray(s.items) ? s.items : []).slice(0, 80).map((it, i) => {
     const src = sourceRow(it, aid);
+    if (src.kind === "audio") throw httpError(400, `Piece ${i + 1} is a sound file, not a clip.`);
     const len = src.probe?.seconds;
     const a = r2(Math.max(0, Number(it.in) || 0));
     const b = r2(it.out == null || it.out === "" ? len : Number(it.out));
     if (!Number.isFinite(b) || b <= a) throw httpError(400, `Piece ${i + 1}: the out point must come after the in point.`);
     if (len && b > len + 0.05) throw httpError(400, `Piece ${i + 1}: out at ${b} s, but the clip is ${len} s long.`);
-    return { source: src.source, id: src.id, in: a, out: b, fit: ["crop", "bars"].includes(it.fit) ? it.fit : null };
+    const out = { source: src.source, id: src.id, in: a, out: b, fit: ["crop", "bars"].includes(it.fit) ? it.fit : null };
+    if (it.crop && [it.crop.w, it.crop.h].every((v) => Number(v) > 0)) { // crop for a reaction, in the clip's own pixels
+      const c = Object.fromEntries(["x", "y", "w", "h"].map((k) => [k, Math.max(0, Math.round(Number(it.crop[k]) || 0))]));
+      if (src.probe?.width && (c.x + c.w > src.probe.width || c.y + c.h > src.probe.height)) throw httpError(400, `Piece ${i + 1}: the crop goes outside the clip (${src.probe.width}×${src.probe.height}).`);
+      c.w -= c.w % 2; c.h -= c.h % 2;
+      out.crop = c;
+    }
+    const hold = r2(Number(it.hold) || 0);
+    if (hold < 0 || hold > 10) throw httpError(400, `Piece ${i + 1}: hold the last frame for 0 to 10 s.`);
+    if (hold) out.hold = hold;
+    const slow = Math.round((Number(it.slow) || 1) * 100) / 100;
+    if (slow < 1 || slow > 2) throw httpError(400, `Piece ${i + 1}: slow by 1 to 2 times (never stretch speech).`);
+    if (slow !== 1) out.slow = slow;
+    if (it.soften) out.soften = true;
+    return out;
   });
   const texts = (Array.isArray(s.texts) ? s.texts : []).slice(0, 60).map((t, i) => {
-    const text = String(t.text ?? "").normalize("NFC").replace(/\r/g, "").trim().slice(0, 500);
+    let text = String(t.text ?? "").normalize("NFC").replace(/\r/g, "").trim().slice(0, 500);
+    if (/[şţŞŢ]/.test(text)) {
+      const found = [...new Set(text.match(/[şţŞŢ]/g))];
+      text = text.replace(/[şţŞŢ]/g, (c) => CEDILLA[c]);
+      notices.push(`Text ${i + 1}: ${found.join(" ")} (cedilla) turned into ${found.map((c) => CEDILLA[c]).join(" ")} (comma below).`);
+    }
     if (!text) throw httpError(400, `Text ${i + 1} is empty.`);
     const start = r2(Math.max(0, Number(t.start) || 0));
     const end = r2(Number(t.end));
     if (!Number.isFinite(end) || end <= start) throw httpError(400, `Text ${i + 1}: it must end after it starts.`);
     const size = Number(t.size) || 4.5;
     if (size < 1.5 || size > 15) throw httpError(400, `Text ${i + 1}: size is a share of the film's height, from 1.5 to 15 (%).`);
-    const color = /^#[0-9a-f]{6}$/i.test(t.color || "") ? t.color.toLowerCase() : "#ffffff";
-    return { text, start, end, position: ["top", "middle", "bottom"].includes(t.position) ? t.position : "bottom", size, color, box: !!t.box };
+    const fade = t.fade == null || t.fade === "" ? 0.2 : r2(Number(t.fade)); // the doc's fade=.2
+    if (!(fade >= 0) || fade > (end - start) / 2) throw httpError(400, `Text ${i + 1}: the fade must fit twice in its time on screen.`);
+    const position = ["top", "middle", "bottom", "custom", "corners"].includes(t.position) ? t.position : "bottom";
+    const out = { text, start, end, position, font: FONTS[t.font] ? t.font : TEXT_FONT, size, color: /^#[0-9a-f]{6}$/i.test(t.color || "") ? t.color.toLowerCase() : "#ffffff",
+      box: t.box === true ? "shade" : ["shade", "solid"].includes(t.box) ? t.box : "none", fade };
+    if (out.box === "solid") out.box_color = /^#[0-9a-f]{6}$/i.test(t.box_color || "") ? t.box_color.toLowerCase() : "#000000";
+    if (position === "custom") {
+      out.x = r2(Number(t.x)); out.y = r2(Number(t.y));
+      if (![out.x, out.y].every((v) => v >= 0 && v <= 100)) throw httpError(400, `Text ${i + 1}: its place is a point in the frame, 0–100% across and down.`);
+    }
+    if (position === "corners") {
+      const c = Array.isArray(t.corners) ? t.corners.map((p) => [Math.round(Number(p?.[0])), Math.round(Number(p?.[1]))]) : [];
+      if (c.length !== 4 || c.flat().some((v) => !Number.isFinite(v) || v < -W || v > 2 * W)) throw httpError(400, `Text ${i + 1}: give its four corners (top left, top right, bottom right, bottom left) in film pixels.`);
+      out.corners = c;
+    }
+    return out;
   });
   let treatment_id = s.treatment_id || null;
   if (treatment_id && !one("SELECT 1 FROM treatments WHERE id=? AND activation_id=?", treatment_id, aid)) throw httpError(400, "That treatment isn't on this activation.");
-  return { size, items, texts, treatment_id };
+  return { spec: { size, fps, items, texts, treatment_id }, notices };
 }
-const total = (spec) => r2(spec.items.reduce((s, it) => s + (it.out - it.in), 0));
+/** How long a piece runs in the film: whole frames (the doc's join), slowed, plus any held frame. */
+export function pieceFrames(it, fps) {
+  const n = Math.round((it.out - it.in) * (it.slow || 1) * fps);
+  return { n, hold: Math.round((it.hold || 0) * fps), d: (n + Math.round((it.hold || 0) * fps)) / fps };
+}
+const total = (spec) => spec.items.reduce((s, it) => s + pieceFrames(it, spec.fps || DEFAULT_FPS).d, 0);
 /** What stops an export (said plainly; nothing is chosen for you). */
 function exportProblems(spec, aid) {
   const P = [];
@@ -178,44 +272,140 @@ function exportProblems(spec, aid) {
   spec.items.forEach((it, i) => {
     let src;
     try { src = sourceRow(it, aid); } catch (e) { return P.push(`Piece ${i + 1}: ${e.message}`); }
-    if (!it.fit && shapeDiffers(src.probe, W, H)) P.push(`Piece ${i + 1} (${src.label}) is ${src.probe.width}×${src.probe.height}, a different shape from the film (${W}×${H}): choose crop or bars.`);
+    const p = it.crop ? { width: it.crop.w, height: it.crop.h } : src.probe;
+    if (!it.fit && shapeDiffers(p, W, H)) P.push(`Piece ${i + 1} (${src.label}) is ${p.width}×${p.height}, a different shape from the film (${W}×${H}): choose crop or bars.`);
   });
   const T = total(spec);
-  spec.texts.forEach((t, i) => { if (t.start >= T) P.push(`Text ${i + 1} starts at ${t.start} s, after the film ends (${T} s).`); });
+  spec.texts.forEach((t, i) => { if (t.start >= T) P.push(`Text ${i + 1} starts at ${t.start} s, after the film ends (${r2(T)} s).`); });
   return P;
 }
+/** edit.json: what the words are, in which font and size, where and when. The words can change without filming again. */
+function editJSON(e, v, extra = {}) {
+  const spec = JSON.parse(v.spec);
+  return JSON.stringify({ edit: e.name, edit_id: e.id, version: v.version, ...extra, size: spec.size, fps: spec.fps || DEFAULT_FPS, treatment_id: spec.treatment_id,
+    pieces: spec.items, texts: spec.texts.map((t) => ({ ...t, font_file: path.basename(FONTS[t.font || TEXT_FONT].file) })), safe_margin: SAFE }, null, 2);
+}
+function newVersion(e, spec, fields) {
+  const v = (one("SELECT MAX(version) n FROM edit_versions WHERE edit_id=?", e.id).n || 0) + 1;
+  const row = insert("edit_versions", { id: newId("ev"), edit_id: e.id, version: v, spec: JSON.stringify(spec), created_at: now(), source: "you", ...fields });
+  fs.mkdirSync(path.join(EDIT_DIR, e.id), { recursive: true });
+  writeOnce(path.join(EDIT_DIR, e.id, `v${v}.edit.json`), editJSON(e, row));
+  return row;
+}
 
-function versionView(v) { return { ...v, spec: JSON.parse(v.spec) }; }
+function versionView(v) { return { ...v, spec: JSON.parse(v.spec), notices: JSON.parse(v.notices || "[]") }; }
 on("POST", "/api/activations/:id/edits", ({ params, body }) => {
   const a = live("activations", params.id, "activation");
   const n = one("SELECT COUNT(*) n FROM edits WHERE activation_id=?", a.id).n;
   const e = insert("edits", { id: newId("edit"), activation_id: a.id, name: String(body.name || "").trim().slice(0, 120) || `Edit ${n + 1}`, created_at: now(), updated_at: now() });
   const tr = one("SELECT id FROM treatments WHERE activation_id=? ORDER BY version DESC LIMIT 1", a.id);
-  insert("edit_versions", { id: newId("ev"), edit_id: e.id, version: 1, spec: JSON.stringify(cleanSpec(a.id, { treatment_id: tr?.id })), note: null, source: "you", created_at: now() });
+  newVersion(e, cleanSpec(a.id, { treatment_id: tr?.id }).spec, { note: null });
   return e;
 });
 on("POST", "/api/edits/:id/versions", ({ params, body }) => {
   const e = live("edits", params.id, "edit");
-  const spec = cleanSpec(e.activation_id, body.spec);
-  const v = (one("SELECT MAX(version) v FROM edit_versions WHERE edit_id=?", e.id).v || 0) + 1;
-  const row = insert("edit_versions", { id: newId("ev"), edit_id: e.id, version: v, spec: JSON.stringify(spec), note: body.note ? String(body.note).slice(0, 2000) : null, source: "you", created_at: now() });
+  const { spec, notices } = cleanSpec(e.activation_id, body.spec);
+  const row = newVersion(e, spec, { note: body.note ? String(body.note).slice(0, 2000) : null, notices: JSON.stringify(notices) });
   update("edits", e.id, { updated_at: now(), ...(body.name ? { name: String(body.name).trim().slice(0, 120) } : {}) });
   return versionView(row);
 });
+on("GET", "/api/edit-versions/:id/edit.json", ({ params }) => { // as stored beside the version
+  const v = live("edit_versions", params.id, "version");
+  return JSON.parse(fs.readFileSync(path.join(EDIT_DIR, v.edit_id, `v${v.version}.edit.json`), "utf8"));
+});
+
+// ---------- texts as pictures ----------
+function textJob(spec, labels, dir) {
+  const [W, H] = spec.size.split("x").map(Number);
+  return {
+    W, H, safe: SAFE,
+    texts: spec.texts.map((t, j) => ({ ...t, font_file: FONTS[t.font || TEXT_FONT].file, size_px: Math.max(8, Math.round((H * t.size) / 100)), file: path.join(dir, `text-${j}.png`) })),
+    labels: labels ? { texts: labels, font_file: FONTS[LABEL_FONT].file, file: path.join(dir, "labels.png") } : null,
+  };
+}
+/** Where the film is at second t: which piece, and which second of its clip. */
+function pieceAt(spec, t) {
+  const fps = spec.fps || DEFAULT_FPS;
+  let start = 0;
+  for (const [i, it] of spec.items.entries()) {
+    const pf = pieceFrames(it, fps);
+    if (t < start + pf.d || i === spec.items.length - 1) {
+      const local = Math.min(Math.max(0, t - start), (pf.n - 1) / fps); // in a held frame: the last frame
+      return { i, it, src: r2(it.in + local / (it.slow || 1)) };
+    }
+    start += pf.d;
+  }
+  return null;
+}
+/** The picture chain of one piece, without the time parts (also used for stills). */
+function pictureChain(it, W, H) {
+  const parts = [];
+  if (it.crop) parts.push(`crop=${it.crop.w}:${it.crop.h}:${it.crop.x}:${it.crop.y}`); // the doc's crop for a reaction
+  if (it.soften) parts.push(SOFTEN);
+  parts.push(it.fit === "bars"
+    ? `scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:color=black`
+    : `scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H}`);
+  parts.push("setsar=1");
+  return parts.join(",");
+}
+/** A still of the film at second t, as it will look: the piece, the texts on screen then, and the label. */
+async function stillAt(aid, spec, t, labels, out, hide = new Set()) {
+  const at = pieceAt(spec, t);
+  if (!at) throw httpError(400, "The edit has no clips yet.");
+  const [W, H] = spec.size.split("x").map(Number);
+  const dir = fs.mkdtempSync(path.join(STILL_TMP, "s-"));
+  try {
+    const frame = path.join(dir, "frame.png");
+    await runFile("ffmpeg", ["-v", "error", "-y", "-ss", String(at.src), "-i", sourcePath(at.it), "-frames:v", "1", "-vf", pictureChain(at.it, W, H), frame], 120000);
+    const job = textJob(spec, labels, dir);
+    job.still = { frame, out, show: spec.texts.map((x, j) => (t >= x.start && t <= x.end && !hide.has(j) ? j : -1)).filter((j) => j >= 0) };
+    return await py("letters.py", job, 120000);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+on("POST", "/api/activations/:id/still", async ({ params, body }) => { // for the editor: what a moment will look like, and where its texts sit
+  const a = live("activations", params.id, "activation");
+  // a text waiting for its four corners (or still empty) isn't drawn yet; the others are
+  const pending = new Set();
+  const raw = { ...(body.spec || {}), texts: (body.spec?.texts || []).map((t, j) => {
+    if ((t.position === "corners" && !(Array.isArray(t.corners) && t.corners.length === 4)) || !String(t.text ?? "").trim()) { pending.add(j); return { ...t, position: "middle", text: "·" }; }
+    return t;
+  }) };
+  const { spec, notices } = cleanSpec(a.id, raw);
+  const t = Math.max(0, Number(body.t) || 0);
+  const out = path.join(STILL_TMP, `${newId("still")}.png`);
+  try {
+    const report = await stillAt(a.id, spec, t, [AI_LABEL], out, pending);
+    const texts = report.texts.map((r, j) => (pending.has(j) ? { edge: "not placed yet", inside_safe: true, pending: true } : r));
+    return { t, png: `data:image/png;base64,${fs.readFileSync(out).toString("base64")}`, texts, notices, size: spec.size };
+  } finally { fs.rmSync(out, { force: true }); }
+});
+on("POST", "/api/activations/:id/source-frame", async ({ params, body }) => { // a clip's own frame, in its own pixels (to mark a box or a crop)
+  const a = live("activations", params.id, "activation");
+  const src = sourceRow(body, a.id);
+  const out = path.join(STILL_TMP, `${newId("frame")}.png`);
+  try {
+    await runFile("ffmpeg", ["-v", "error", "-y", "-ss", String(Math.max(0, Number(body.t) || 0)), "-i", sourcePath(body), "-frames:v", "1", out], 120000);
+    return { png: `data:image/png;base64,${fs.readFileSync(out).toString("base64")}`, width: src.probe?.width, height: src.probe?.height };
+  } finally { fs.rmSync(out, { force: true }); }
+});
 
 // ---------- export ----------
-function newExport(v, e, labels, approvedFrom = null) {
-  const x = insert("exports", { id: newId("exp"), edit_id: e.id, version_id: v.id, activation_id: e.activation_id, spec: v.spec, labels: JSON.stringify(labels),
-    approved_from: approvedFrom, status: "queued", created_at: now() });
-  enqueue("export_render", null, { exportId: x.id }, e.activation_id);
-  return x;
+function newExport(v, e, extraLabels = [], approvedFrom = null) {
+  const labels = [AI_LABEL, ...extraLabels]; // the AI label is part of every export; no route can leave it out
+  const id = newId("exp");
+  const ej = `${id}.edit.json`;
+  const sha = writeOnce(path.join(EXPORT_DIR, ej), editJSON(e, v, { export: id, labels }));
+  insert("exports", { id, edit_id: e.id, version_id: v.id, activation_id: e.activation_id, spec: v.spec, labels: JSON.stringify(labels),
+    approved_from: approvedFrom, status: "queued", edit_json: ej, edit_json_sha256: sha, created_at: now() });
+  enqueue("export_render", null, { exportId: id }, e.activation_id);
+  return one("SELECT * FROM exports WHERE id=?", id);
 }
 on("POST", "/api/edit-versions/:id/export", ({ params }) => {
   const v = live("edit_versions", params.id, "version");
   const e = live("edits", v.edit_id, "edit");
   const P = exportProblems(JSON.parse(v.spec), e.activation_id);
   if (P.length) throw httpError(400, P.join(" "));
-  return newExport(v, e, [AI_LABEL]);
+  return newExport(v, e);
 });
 on("POST", "/api/exports/:id/again", ({ params }) => { // a failed render: run the same export again (nothing was written)
   const x = live("exports", params.id, "export");
@@ -225,48 +415,87 @@ on("POST", "/api/exports/:id/again", ({ params }) => { // a failed render: run t
   return { ok: true };
 });
 
-function runFile(cmd, args, timeout) {
-  return new Promise((resolve, reject) => execFile(cmd, args, { timeout, maxBuffer: 16 * 1024 * 1024 }, (err, out, errOut) => {
-    if (err) reject(new Error(`${path.basename(cmd)}: ${String(errOut || err.message).trim().slice(-800)}`)); else resolve(out);
-  }));
-}
-/** The ffmpeg arguments for a spec (exported for the smoke test). */
+/** The ffmpeg arguments for a spec: the doc's join(), then its overlay() for each text, then the label (no fade, no end). */
 export function ffmpegArgs(spec, inputs, overlays, labelsPng, out) {
   const [W, H] = spec.size.split("x").map(Number);
+  const fps = spec.fps || DEFAULT_FPS;
   const T = total(spec);
   const args = ["-y", "-v", "error"];
   const f = [];
   spec.items.forEach((it, i) => {
-    const d = r2(it.out - it.in);
-    args.push("-ss", String(it.in), "-t", String(d), "-i", inputs[i].path);
-    const fit = it.fit === "bars"
-      ? `scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:color=black`
-      : `scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H}`;
-    f.push(`[${i}:v:0]${fit},setsar=1,fps=${FPS},tpad=stop_mode=clone:stop_duration=1,trim=duration=${d},setpts=PTS-STARTPTS,format=yuv420p[v${i}]`);
+    const { n, hold, d } = pieceFrames(it, fps);
+    const k = it.slow || 1;
+    args.push("-i", inputs[i].path);
+    const v = [`trim=${it.in}:${it.out + 1}`, "setpts=PTS-STARTPTS"];
+    if (k !== 1) v.push(`setpts=${k}*PTS`);                                    // the doc's slow a silent moment
+    v.push(`fps=${fps}`, "tpad=stop_mode=clone:stop_duration=1", `trim=end_frame=${n}`); // whole frames, so sound and picture agree
+    if (hold) v.push(`tpad=stop_mode=clone:stop=${hold}`);                     // the doc's hold a frame longer
+    f.push(`[${i}:v:0]${v.join(",")},${pictureChain(it, W, H)},format=yuv420p[v${i}]`);
+    const tail = `aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,apad,atrim=0:${d},afade=in:d=0.01,afade=out:st=${Math.max(0, d - 0.01)}:d=0.01[a${i}]`;
     f.push(inputs[i].probe.sound
-      ? `[${i}:a:0]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,apad,atrim=duration=${d},asetpts=PTS-STARTPTS[a${i}]`
-      : `anullsrc=r=48000:cl=stereo,atrim=duration=${d},aformat=sample_fmts=fltp:channel_layouts=stereo,asetpts=PTS-STARTPTS[a${i}]`);
+      ? `[${i}:a:0]atrim=${it.in}:${it.out},asetpts=PTS-STARTPTS,aresample=48000,${k !== 1 ? `atempo=${Math.round((1 / k) * 10000) / 10000},` : ""}${tail}`
+      : `anullsrc=r=48000:cl=stereo,${tail}`);
   });
   const N = spec.items.length;
   f.push(`${spec.items.map((_, i) => `[v${i}][a${i}]`).join("")}concat=n=${N}:v=1:a=1[vc][aout]`);
   let prev = "vc", k = N;
   overlays.forEach((o, j) => {
-    args.push("-loop", "1", "-framerate", String(FPS), "-t", String(T), "-i", o.file);
-    f.push(`[${prev}][${k}:v]overlay=0:0:enable='between(t,${o.start},${Math.min(o.end, T)})'[o${j}]`);
+    const end = Math.min(o.end, T), dur = r2(end - o.start);
+    if (dur <= 0) return;
+    args.push("-loop", "1", "-framerate", String(fps), "-t", String(dur), "-i", o.file);
+    const fade = o.fade > 0 ? `,fade=in:d=${o.fade}:alpha=1,fade=out:st=${r2(dur - o.fade)}:d=${o.fade}:alpha=1` : "";
+    f.push(`[${k}:v]format=rgba${fade},setpts=PTS+${o.start}/TB[t${j}]`);
+    f.push(`[${prev}][t${j}]overlay=x=${o.x}:y=${o.y}:enable='between(t,${o.start},${end})':eof_action=pass[o${j}]`);
     prev = `o${j}`; k++;
   });
-  args.push("-loop", "1", "-framerate", String(FPS), "-t", String(T), "-i", labelsPng);
-  f.push(`[${prev}][${k}:v]overlay=0:0,format=yuv420p[vout]`); // the AI label: no enable, so from the first frame to the last
+  args.push("-loop", "1", "-framerate", String(fps), "-t", String(T), "-i", labelsPng);
+  f.push(`[${prev}][${k}:v]overlay=0:0,format=yuv420p[vout]`); // the AI label: no fade, no enable — from the first frame to the last
   args.push("-filter_complex", f.join(";"), "-map", "[vout]", "-map", "[aout]",
-    "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p", "-r", String(FPS),
+    "-c:v", "libx264", "-preset", "medium", "-crf", "17", "-pix_fmt", "yuv420p", "-r", String(fps),
     "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2", "-movflags", "+faststart", "-t", String(T), out);
   return args;
+}
+
+// ---------- checking an export (what a program can check; the rest is shown to you as stills) ----------
+async function checkExport(file, spec, expected, labelsPng, required, report, work) {
+  const [W, H] = spec.size.split("x").map(Number);
+  const fps = spec.fps || DEFAULT_FPS;
+  const pr = await probe(file);
+  const frames = Number((await runFile("ffprobe", ["-v", "error", "-select_streams", "v:0", "-count_packets", "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", file])).out.trim());
+  const vol = (await runFile("ffmpeg", ["-hide_banner", "-i", file, "-af", "volumedetect", "-f", "null", "-"])).err;
+  const mean = Number(/mean_volume: (-?[\d.]+|-inf) dB/.exec(vol)?.[1] ?? NaN), max = Number(/max_volume: (-?[\d.]+|-inf) dB/.exec(vol)?.[1] ?? NaN);
+  const blk = (await runFile("ffmpeg", ["-hide_banner", "-i", file, "-vf", "blackdetect=d=0.1:pix_th=0.10", "-an", "-f", "null", "-"])).err;
+  const black = [...blk.matchAll(/black_start:([\d.]+) black_end:([\d.]+)/g)].map((m) => ({ start: Number(m[1]), end: Number(m[2]) }));
+  const ln = (await runFile("ffmpeg", ["-hide_banner", "-i", file, "-vn", "-af", "loudnorm=I=-15:TP=-1.5:print_format=json", "-f", "null", "-"])).err;
+  let loud = null;
+  try { const j = JSON.parse(ln.slice(ln.lastIndexOf("{"), ln.lastIndexOf("}") + 1)); loud = { i: Number(j.input_i), tp: Number(j.input_tp), lra: Number(j.input_lra) }; } catch { /* no reading */ }
+  // the label in the very first frame: where it is drawn solid white, frame 0 is white
+  const f0 = path.join(work, "frame0.png");
+  await runFile("ffmpeg", ["-v", "error", "-y", "-i", file, "-frames:v", "1", f0]);
+  const lab = JSON.parse((await runFile("python3", ["-I", "-c", `import sys, json; sys.path.insert(0, sys.argv[1])
+from PIL import Image
+lab = Image.open(sys.argv[2]).convert("RGBA"); fr = Image.open(sys.argv[3]).convert("L")
+bb = lab.getbbox(); pts = [(x, y) for x in range(bb[0], bb[2]) for y in range(bb[1], bb[3]) if lab.getpixel((x, y)) == (255, 255, 255, 255)]
+print(json.dumps({"pixels": len(pts), "lum": sum(fr.getpixel(p) for p in pts) / max(1, len(pts))}))`, PY, labelsPng, f0])).out);
+  const onScreen = (line) => { const l = line.normalize("NFC"); const j = spec.texts.findIndex((t) => t.text.replace(/\s+/g, " ").includes(l.replace(/\s+/g, " "))); return j < 0 ? null : j + 1; };
+  return {
+    size: { got: `${pr.width}×${pr.height}`, ok: pr.width === W && pr.height === H },
+    seconds: { got: pr.seconds, expected: r2(expected), ok: Math.abs(pr.seconds - expected) < 1.5 / fps + 0.05 },
+    frames: { got: frames, expected: Math.round(expected * fps), ok: Math.abs(frames - Math.round(expected * fps)) <= 1 },
+    sound: { present: !!pr.sound, mean_db: mean, max_db: max, silent: !(max > -50), ok: !!pr.sound && max > -50 },
+    black, loudness: loud && { ...loud, target: "-15 LUFS, -1.5 dBTP (a working default, not a delivery spec)" },
+    label: { first_frame: lab.pixels > 20 && lab.lum > 170, lum: Math.round(lab.lum) },
+    required: required.map((line) => ({ line, on_screen: onScreen(line) })),
+    texts: report.texts.map((r, j) => ({ n: j + 1, edge: r.edge, inside_safe: r.inside_safe })),
+  };
 }
 registerHandler("export_render", async ({ exportId }, job) => {
   const x = live("exports", exportId, "export");
   if (x.status === "done") return { done: true };
   update("exports", x.id, { status: "rendering", error: null });
   const spec = JSON.parse(x.spec), labels = JSON.parse(x.labels);
+  spec.fps ||= DEFAULT_FPS;
+  if (labels[0] !== AI_LABEL) throw new Error("An export without the AI label is refused.");
   const [W, H] = spec.size.split("x").map(Number);
   const work = path.join(EXPORT_DIR, `.work-${x.id}`);
   fs.rmSync(work, { recursive: true, force: true });
@@ -277,23 +506,33 @@ registerHandler("export_render", async ({ exportId }, job) => {
     for (const it of spec.items) {
       const p = sourcePath(it);
       const pr = await probe(p);
-      if (pr.error) throw new Error(`${it.id}: ${pr.error}`);
+      if (pr.error || pr.kind !== "video") throw new Error(`${it.id}: ${pr.error || "no picture"}`);
       inputs.push({ path: p, probe: pr });
     }
     setLive(job.id, "drawing the text");
-    const overlays = spec.texts.map((t, j) => ({ ...t, file: path.join(work, `text-${j}.png`) }));
-    const labelsPng = path.join(work, "labels.png");
-    const jobFile = path.join(work, "overlay.json");
-    fs.writeFileSync(jobFile, JSON.stringify({ W, H, font: FONT, texts: overlays, labels: { texts: labels, file: labelsPng } }));
-    await runFile("python3", ["-I", path.join(ROOT, "server/overlay.py"), PY, jobFile], 120000);
-    setLive(job.id, `rendering ${total(spec)} s at ${W}×${H}`);
+    const tj = textJob(spec, labels, work);
+    const report = await py("letters.py", tj, 120000);
+    const overlays = spec.texts.map((t, j) => ({ ...t, file: tj.texts[j].file, x: report.texts[j].x, y: report.texts[j].y }));
+    setLive(job.id, `joining at ${W}×${H}, ${spec.fps} fps`);
     const tmpOut = path.join(work, "out.mp4");
-    await runFile("ffmpeg", ffmpegArgs(spec, inputs, overlays, labelsPng, tmpOut), 60 * 60 * 1000);
+    await runFile("ffmpeg", ffmpegArgs(spec, inputs, overlays, tj.labels.file, tmpOut), 60 * 60 * 1000);
+    setLive(job.id, "checking the export");
+    const b = latestBrief(x.activation_id);
+    const checks = await checkExport(tmpOut, spec, total(spec), tj.labels.file, b ? JSON.parse(b.required) : [], report, work);
+    setLive(job.id, "stills of each text moment and the label");
+    const stills = [{ what: "the label, first frame", t: 0 }, ...spec.texts.map((t, j) => ({ what: `text ${j + 1}`, t: r2(Math.min(total(spec) - 0.05, (t.start + t.end) / 2)) }))];
+    checks.stills = [];
+    for (const [n, s] of stills.entries()) {
+      const tmp = path.join(work, `still-${n}.png`);
+      await runFile("ffmpeg", ["-v", "error", "-y", "-ss", String(s.t), "-i", tmpOut, "-frames:v", "1", tmp]);
+      storeOnce(tmp, path.join(EXPORT_DIR, `${x.id}.still-${n}.png`));
+      checks.stills.push({ ...s, url: `/exports/${x.id}/stills/${n}` });
+    }
     const sha = hashFile(tmpOut), bytes = fs.statSync(tmpOut).size;
     const pr = await probe(tmpOut);
     const file = `${x.id}.mp4`;
     storeOnce(tmpOut, path.join(EXPORT_DIR, file));
-    update("exports", x.id, { status: "done", file, sha256: sha, bytes, probe: JSON.stringify(pr), finished_at: now() });
+    update("exports", x.id, { status: "done", file, sha256: sha, bytes, probe: JSON.stringify(pr), report: JSON.stringify(report), checks: JSON.stringify(checks), finished_at: now() });
     return { file, seconds: pr.seconds };
   } catch (e) {
     update("exports", x.id, { status: "failed", error: e.message, finished_at: now() });
@@ -305,12 +544,106 @@ export function exportFile(id) {
   if (!x?.file) throw httpError(404, "No such film.");
   return { path: checked(path.join(EXPORT_DIR, x.file), x.sha256, "Exported film"), mime: "video/mp4" };
 }
-export function videoFile(id) {
+/** The export's edit.json and its stills (stills are made with the export, read-only). */
+export function exportExtra(id, what, n) {
+  const x = one("SELECT * FROM exports WHERE id=?", id);
+  if (!x) throw httpError(404, "No such export.");
+  if (what === "edit.json") return { path: checked(path.join(EXPORT_DIR, x.edit_json), x.edit_json_sha256, "edit.json"), mime: "application/json; charset=utf-8" };
+  const p = path.join(EXPORT_DIR, `${x.id}.still-${Number(n)}.png`);
+  if (!fs.existsSync(p)) throw httpError(404, "No such still.");
+  return { path: p, mime: "image/png" };
+}
+export function videoFile(id, what) {
   const v = one("SELECT * FROM videos WHERE id=?", id);
   if (!v) throw httpError(404, "No such clip.");
+  if (what === "check") { if (!v.check_file) throw httpError(404, "No check picture."); return { path: path.join(VIDEO_DIR, v.check_file), mime: "image/png" }; }
   const ext = path.extname(v.file);
-  return { path: checked(path.join(VIDEO_DIR, v.file), v.sha256, `Uploaded clip “${v.name}”`), mime: ext === ".webm" ? "video/webm" : ext === ".mov" ? "video/quicktime" : ext === ".mkv" ? "video/x-matroska" : "video/mp4" };
+  const mime = { ".webm": "video/webm", ".mov": "video/quicktime", ".mkv": "video/x-matroska", ".wav": "audio/wav", ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".aac": "audio/aac", ".flac": "audio/flac", ".ogg": "audio/ogg" }[ext] || "video/mp4";
+  return { path: checked(path.join(VIDEO_DIR, v.file), v.sha256, `Clip “${v.name}”`), mime };
 }
+
+// ---------- repairing words the model wrote wrong (a new clip; the source is never changed) ----------
+on("POST", "/api/activations/:id/repairs", async ({ params, body }) => {
+  const a = live("activations", params.id, "activation");
+  const src = sourceRow(body, a.id);
+  const p = src.probe;
+  if (!p?.width || !p.fps) throw httpError(400, "That clip hasn't been measured (size, frame rate).");
+  const num = (k) => { const v = Number(body[k]); if (!Number.isFinite(v)) throw httpError(400, `Missing ${k}.`); return r2(v); };
+  const from = num("from"), to = num("to"), clean = num("clean"), lastT = body.last === "" || body.last == null ? to : num("last");
+  if (!(from >= 0 && from <= clean && clean < lastT && lastT <= to && to <= p.seconds + 0.05)) throw httpError(400, "The times must go: shot start ≤ clean frame < last frame ≤ shot end, inside the clip.");
+  if (to - from > 30) throw httpError(400, "One shot at a time: at most 30 s.");
+  const box = (body.box || []).map((v) => Math.round(Number(v)));
+  if (box.length !== 4 || !(box[0] >= 0 && box[1] >= 0 && box[2] <= p.width && box[3] <= p.height && box[2] - box[0] >= 8 && box[3] - box[1] >= 8)) throw httpError(400, "Mark the box around the wrong words, inside the picture.");
+  const rows = (body.still_rows || []).map((v) => Math.round(Number(v)));
+  if (rows.length !== 2 || !(rows[0] >= 0 && rows[1] <= p.height && rows[1] - rows[0] >= 8)) throw httpError(400, "Mark a still band elsewhere in the picture (rows), to follow camera drift.");
+  let words = String(body.words || "").normalize("NFC").trim().slice(0, 200);
+  const notices = [];
+  if (/[şţŞŢ]/.test(words)) { words = words.replace(/[şţŞŢ]/g, (c) => CEDILLA[c]); notices.push("ş/ţ (cedilla) turned into ș/ț (comma below)."); }
+  if (!words) throw httpError(400, "Write the right words.");
+  const font = FONTS[body.font] ? body.font : "liberation-sans-bold";
+  const params_ = { source: { source: src.source, id: src.id, label: src.label }, from, to, clean, last: lastT, box, still_rows: rows, words, font, notices };
+  return { job: jobView(enqueue("relabel", null, { activationId: a.id, ...params_ }, a.id)), notices };
+});
+registerHandler("relabel", async (P, job) => {
+  const done = one("SELECT id FROM videos WHERE json_extract(params,'$.job')=?", job.id);
+  if (done) return { video: done.id };
+  const srcPath = sourcePath(P.source);
+  const pr = await probe(srcPath);
+  const [n, d] = String(pr.fps_r || "24/1").split("/").map(Number);
+  const fpsN = n / (d || 1);
+  const id = newId("vid");
+  const tmp = path.join(VIDEO_DIR, `.rl-${id}.mp4`), sheet = path.join(VIDEO_DIR, `.rl-${id}.png`);
+  try {
+    setLive(job.id, "repairing the words, frame by frame");
+    const fi = (t) => Math.round(t * fpsN);
+    const report = await py("relabel.py", { src: srcPath, out: tmp, sheet, w: pr.width, h: pr.height, fps: pr.fps_r || "24/1", fps_n: fpsN,
+      shot: [fi(P.from), Math.max(fi(P.from), fi(P.to) - 1)], clean_i: fi(P.clean), last_i: Math.min(fi(P.last), fi(P.to) - 1), box: P.box, words: P.words,
+      font_file: FONTS[P.font].file, still_rows: P.still_rows }, 30 * 60 * 1000);
+    const file = `${id}.mp4`, check = `${id}.check.png`;
+    const sha = hashFile(tmp), bytes = fs.statSync(tmp).size, outProbe = await probe(tmp);
+    storeOnce(tmp, path.join(VIDEO_DIR, file));
+    storeOnce(sheet, path.join(VIDEO_DIR, check));
+    insert("videos", { id, activation_id: P.activationId, name: `${P.source.label} · words repaired: ${P.words}`, file, sha256: sha, bytes, probe: JSON.stringify(outProbe),
+      kind: "video", origin: "repair", parent: JSON.stringify(P.source), params: JSON.stringify({ ...P, job: job.id }), report: JSON.stringify(report), check_file: check, created_at: now() });
+    return { video: id, ...report };
+  } finally { fs.rmSync(tmp, { force: true }); fs.rmSync(sheet, { force: true }); }
+});
+
+// ---------- putting sound back under the untouched picture ----------
+const md5Picture = async (p) => (await runFile("ffmpeg", ["-v", "error", "-i", p, "-map", "0:v", "-c", "copy", "-f", "md5", "-"])).out.trim();
+on("POST", "/api/activations/:id/sound-swaps", ({ params, body }) => {
+  const a = live("activations", params.id, "activation");
+  const pic = sourceRow(body.picture || {}, a.id);
+  if (pic.kind === "audio") throw httpError(400, "The picture must be a clip.");
+  const snd = sourceRow(body.sound || {}, a.id);
+  if (!snd.probe?.sound) throw httpError(400, "That file has no sound.");
+  const offset = r2(Math.max(0, Number(body.offset) || 0));
+  const P = { activationId: a.id, picture: { source: pic.source, id: pic.id, label: pic.label }, sound: { source: snd.source, id: snd.id, label: snd.label }, offset };
+  return { job: jobView(enqueue("sound_swap", null, P, a.id)) };
+});
+registerHandler("sound_swap", async (P, job) => {
+  const done = one("SELECT id FROM videos WHERE json_extract(params,'$.job')=?", job.id);
+  if (done) return { video: done.id };
+  const picPath = sourcePath(P.picture), sndPath = sourcePath(P.sound);
+  const pp = await probe(picPath);
+  const id = newId("vid");
+  const tmp = path.join(VIDEO_DIR, `.ss-${id}.mp4`);
+  try {
+    setLive(job.id, "laying the sound under the picture");
+    await runFile("ffmpeg", ["-v", "error", "-y", "-i", picPath, "-i", sndPath, "-filter_complex",
+      `[1:a:0]aresample=48000,aformat=channel_layouts=stereo,adelay=${Math.round(P.offset * 1000)}:all=1,apad[a]`,
+      "-map", "0:v:0", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-t", String(pp.seconds), "-movflags", "+faststart", tmp]);
+    const before = await md5Picture(picPath), after = await md5Picture(tmp);
+    if (before !== after) throw new Error(`The picture changed while the sound was put back (md5 ${before} → ${after}); nothing was kept.`);
+    const sha = hashFile(tmp), bytes = fs.statSync(tmp).size, outProbe = await probe(tmp);
+    const file = `${id}.mp4`;
+    storeOnce(tmp, path.join(VIDEO_DIR, file));
+    insert("videos", { id, activation_id: P.activationId, name: `${P.picture.label} · sound: ${P.sound.label}`, file, sha256: sha, bytes, probe: JSON.stringify(outProbe),
+      kind: "video", origin: "sound", parent: JSON.stringify(P.picture), params: JSON.stringify({ ...P, job: job.id }),
+      report: JSON.stringify({ picture_md5_before: before, picture_md5_after: after, same: true }), created_at: now() });
+    return { video: id, picture_unchanged: true };
+  } finally { fs.rmSync(tmp, { force: true }); }
+});
 
 // ---------- approval ----------
 const DNA_SCHEMA = { type: "object", additionalProperties: false, required: ["used"], properties: { used: { type: "array", items: {
@@ -435,9 +768,8 @@ on("POST", "/api/approve/:token", ({ params, body }) => {
     const v = one("SELECT * FROM edit_versions WHERE id=?", x.version_id);
     const t = loadTalent(ap.talent_id);
     if (body.decision === "changes") {
-      const n = (one("SELECT MAX(version) v FROM edit_versions WHERE edit_id=?", e.id).v || 0) + 1;
-      const nv = insert("edit_versions", { id: newId("ev"), edit_id: e.id, version: n, spec: v.spec, source: "approver", approval_id: ap.id, created_at: now(),
-        note: `${ap.approver} asked for changes on v${v.version} (${today()}): ${words}` });
+      const nv = newVersion(e, JSON.parse(v.spec), { source: "approver", approval_id: ap.id, note: `${ap.approver} asked for changes on v${v.version} (${today()}): ${words}` });
+      const n = nv.version;
       update("approvals", ap.id, { status: "changes", words, decided_at: now(), new_version_id: nv.id });
       update("edits", e.id, { updated_at: now() });
       logEvent(t.id, "approval.changes", { approval: ap.id, export: x.id, version: n });
@@ -450,7 +782,7 @@ on("POST", "/api/approve/:token", ({ params, body }) => {
       logEvent(t.id, "approval.approved", { approval: ap.id, export: x.id, approver: ap.approver });
       const aps = all("SELECT * FROM approvals WHERE export_id=? ORDER BY created_at", x.id);
       if (aps.every((p) => p.status === "approved") && !one("SELECT 1 FROM exports WHERE approved_from=?", x.id)) {
-        newExport(v, e, [AI_LABEL, ...[...new Set(aps.map((p) => p.approver))].map((n) => `Aprobat de ${n}`)], x.id);
+        newExport(v, e, [...new Set(aps.map((p) => p.approver))].map((n) => `Aprobat de ${n}`), x.id);
       }
     }
     db.exec("COMMIT");
@@ -473,14 +805,16 @@ on("GET", "/api/activations/:id/edits", ({ params }) => {
     ...e, versions: all("SELECT * FROM edit_versions WHERE edit_id=? ORDER BY version DESC", e.id).map(versionView) }));
   const exports = all("SELECT * FROM exports WHERE activation_id=? ORDER BY created_at DESC", a.id).map((x) => ({
     ...x, spec: JSON.parse(x.spec), labels: JSON.parse(x.labels), probe: x.probe ? JSON.parse(x.probe) : null,
+    checks: x.checks ? JSON.parse(x.checks) : null, report: x.report ? JSON.parse(x.report) : null,
     version: one("SELECT version FROM edit_versions WHERE id=?", x.version_id)?.version,
     approvals: all("SELECT * FROM approvals WHERE export_id=? ORDER BY created_at", x.id).map((ap) => ({
       ...ap, token: undefined, link: `${PUBLIC_URL}/a/${ap.token}`, dna_used: ap.dna_used ? JSON.parse(ap.dna_used) : null,
       talent: one("SELECT name FROM talents WHERE id=?", ap.talent_id)?.name })) }));
   return {
-    sizes: SIZES, defaultSize: DEFAULT_SIZE, aiLabel: AI_LABEL, edits, exports, ...sourcesOf(a.id),
+    sizes: SIZES, defaultSize: DEFAULT_SIZE, frameRates: FRAME_RATES, fonts: Object.fromEntries(Object.entries(FONTS).map(([k, f]) => [k, f.label])), textFont: TEXT_FONT,
+    safe: SAFE, aiLabel: AI_LABEL, edits, exports, ...sourcesOf(a.id),
     register: all("SELECT * FROM rights_register WHERE activation_id=? ORDER BY at DESC", a.id).map((r) => ({ ...r, providers: JSON.parse(r.providers) })),
-    jobs: all("SELECT * FROM jobs WHERE activation_id=? AND kind IN ('export_render','dna_used') ORDER BY created_at DESC LIMIT 30", a.id).map(jobView),
+    jobs: all("SELECT * FROM jobs WHERE activation_id=? AND kind IN ('export_render','dna_used','relabel','sound_swap') ORDER BY created_at DESC LIMIT 30", a.id).map(jobView),
   };
 });
 on("GET", "/api/register", () => all("SELECT * FROM rights_register ORDER BY at DESC").map((r) => ({ ...r, providers: JSON.parse(r.providers) })));

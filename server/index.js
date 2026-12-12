@@ -7,7 +7,7 @@ import { handleApi } from "./api.js";
 import "./activations.js";
 import "./craft.js";
 import "./director.js";
-import { approvalFile, exportFile, uploadVideo, videoFile } from "./edits.js";
+import { approvalFile, exportExtra, exportFile, uploadVideo, videoFile } from "./edits.js";
 import { clipFile } from "./clips.js";
 import { readVerified } from "./media.js";
 import { startWorker } from "./jobs.js";
@@ -82,8 +82,10 @@ const server = http.createServer(async (req, res) => {
     // films, hash-checked, with byte ranges so the player can seek
     const cm = url.pathname.match(/^\/clips\/(clip_[a-f0-9]+)$/);
     if (cm) return sendFile(req, res, clipFile(cm[1]));
-    const vm = url.pathname.match(/^\/videos\/(vid_[a-f0-9]+)$/);
-    if (vm) return sendFile(req, res, videoFile(vm[1]));
+    const vm = url.pathname.match(/^\/videos\/(vid_[a-f0-9]+)(?:\/(check))?$/);
+    if (vm) return sendFile(req, res, videoFile(vm[1], vm[2]));
+    const xe = url.pathname.match(/^\/exports\/(exp_[a-f0-9]+)\/(edit\.json|stills\/(\d+))$/);
+    if (xe) return sendFile(req, res, exportExtra(xe[1], xe[2] === "edit.json" ? "edit.json" : "still", xe[3]));
     const xm = url.pathname.match(/^\/exports\/(exp_[a-f0-9]+)$/);
     if (xm) return sendFile(req, res, exportFile(xm[1]), url.searchParams.has("download") ? `nodd-${xm[1]}.mp4` : null);
     // the approver's page (a link with a token): the page itself, its film, and the approved copy

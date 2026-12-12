@@ -10,7 +10,7 @@ _Last updated 2026-12-12 · piece 1: talents · piece 2: avatar craft · piece 3
 ```bash
 npm install          # once; the only dependency is @anthropic-ai/sdk
 npm start            # listens on http://127.0.0.1:4317 (PORT / HOST); public at PUBLIC_URL
-node test/smoke.mjs  # 120 checks on a throwaway data folder (no Claude: NODD_NO_CLAUDE makes any call fail; nothing leaves the machine); --codex <png> adds a real Codex edit (122)
+node test/smoke.mjs  # 136 checks on a throwaway data folder (no Claude: NODD_NO_CLAUDE makes any call fail; nothing leaves the machine); --codex <png> adds a real Codex edit (138)
 ```
 
 The public address is `PUBLIC_URL` in `.env` (now `https://nodd.bdycot.com`). Keys live in `.env` (git-ignored): `ANTHROPIC_API_KEY` (set), `OPENROUTER_API_KEY` and `ELEVENLABS_API_KEY` (empty, not used yet).
@@ -124,14 +124,43 @@ They never reach the page or Codex. All data is in `data/` (SQLite `nodd.db` and
 
 - **First run (2026-12-12, on the test copy `.cache/act-test`, port 4393; in the real data Tudor's DNA is still unconfirmed and his rules unset).** I invented a new brief: Firul, a braided 2 m USB-C cable at 49 lei, required „Firul. Când trebuie să meargă.” and „49 de lei”, no product photo. The treatment author wrote v2 "Tudore, îmi dai și mie puțin?" ($0.30). The director, given 3 sheets, sent only the avatar sheet and wrote one 30 s 720p 9:16 request plus @@FILM. It was told once that "49 de lei" is in no prompt, kept it in graphics and handed over unchanged ($0.29, two replies). The result is one real card, **not approved**: maximum $8.33 (estimate $6.93), over the $1 cap.
 
-## Editing, approval, rights register (`server/edits.js`, `server/overlay.py`, `public/approve.html`)
+## Editing, approval, rights register (built to docs/craft/editing.md; `server/edits.js`, `server/letters.py`, `server/relabel.py`, `public/approve.html`)
 
-- **Sources:** finished clips (any activation; this activation's first; test clips are marked TEST) and clips you upload on the activation page (mp4, mov, m4v, webm, mkv, up to 1 GB). An upload is streamed to `data/videos/` and stored once, read-only, with its sha256. ffprobe reads its length, the size it plays at (phone rotation applied), frame rate and sound. A file that doesn't play is refused.
-- **The edit:** pieces in order with in/out points, film size (default 9:16 720×1280; also 1080×1920, 4:5, 1:1, 16:9), the treatment it comes from, and texts (from/to seconds, top/middle/bottom, size as % of height, colour, optional dark box). **Every save is a new version**; nothing is overwritten. You can work from any old version.
-- **Crop or bars is your choice:** a piece whose shape differs from the film's (by more than 1%) blocks the export until you pick one. Nothing picks for you.
-- **Export** (background job, its own lane, one at a time; it survives a restart and re-renders from scratch). Every piece is brought to the film's size at 30 fps and 48 kHz stereo. A clip without sound gets silence. Pieces are joined, then the text pictures are laid over at their times. H.264 CRF 20, AAC 192k, faststart. **Every export is a new file** (`data/exports/<id>.mp4`, write-once, read-only, sha256 kept, refused if changed), served with byte ranges and downloadable.
-- **Text is drawn as pictures** by Pillow in Liberation Sans Bold, which has ă â î ș ț, their capitals and „ ”. Text is NFC-normalised. A character the font lacks stops the export rather than drawing a box. The editor warns if a text uses the old cedilla ş/ţ and offers ș/ț.
-- **"Generat cu AI"** is laid over every export with no time limit, top left, on a small dark box. The smoke test checks that it is in frame 0. It isn't part of the edit and can't be turned off.
+- **The doc, unchanged,** is in `docs/craft/editing.md`. Its code is used as written, with a few changes, each noted here.
+- **Sources:**
+  - finished clips (from any activation; this activation's come first; test clips are marked TEST);
+  - clips and sound files you upload (video: mp4 mov m4v webm mkv; sound: wav mp3 m4a aac flac ogg; up to 1 GB). Uploads are streamed to `data/videos/`, stored once, read-only, with their sha256, then probed;
+  - clips made here: word repairs and sound put back.
+- **The edit (edit.json):**
+  - pieces in order, with in/out points and crop or bars;
+  - film size (default 720×1280) and frame rate (default 24 fps, as in the doc's `join()`);
+  - the treatment it comes from;
+  - per piece, the doc's one-liners: crop for a reaction (in the clip's pixels), hold the last frame, slow down 1–2× (the UI says "a silent moment only: never stretch speech"; the sound is stretched with atempo), and gentle softening (the doc's filter, exactly);
+  - per text: wording, font, size (% of height), colour, place, times, fade (default 0.2 s, as in the doc), and an optional box (dark, or solid to cover words).
+  - Places: top; middle; bottom (the doc's `H*0.72`); a point you click on a still; or four corners you click on a still. The four-corner option warps plain words onto a sign or wall with Pillow PERSPECTIVE.
+  - Every save is a new version, written as `data/edits/<edit>/v<N>.edit.json`; every export gets its own `<export>.edit.json`. Both are write-once.
+- **Text** is drawn by the doc's `letters()` (`server/letters.py`), in Source Sans 3 (Bold by default; Semibold and Regular, plus Liberation, can be chosen).
+  - Source Sans 3 is committed in `assets/fonts/` under the SIL Open Font License.
+  - Every letter is checked against the font's missing glyph; a missing letter, or a word wider than the space, is refused.
+  - Text is NFC-normalised. **Cedillas (ş ţ) are turned into commas (ș ț) on save, and the app says so.**
+  - Each text is reported as inside the 5% safe margin, outside it (by how many px), or touching the frame's edge. You see this in the editor's still and again in the export checks.
+  - Changes to `letters()`: every missing letter is named at once, and the box option was added.
+- **Joining** follows the doc's `join()`: whole frames per piece, each clip's own sound with 10 ms edges, and silence for a clip without sound. Changes:
+  - a fit choice (crop or bars, always yours) replaces the fixed crop;
+  - a one-frame clone pad stops a clip that ends a frame early from drifting;
+  - ffprobe is used instead of reading FFmpeg's banner.
+- **Overlay** follows the doc's `overlay()` (tight PNG, alpha fade in and out, `setpts=PTS+start/TB`, `eof_action=pass`). All texts go in one pass, at CRF 17.
+- **"Generat cu AI":** every export has it, from the first frame, with no fade and no end. The export code adds it to every export and the render refuses an export without it. "Aprobat de [name]" goes beside it after approval.
+- **The editor's still:** shows any moment of the unsaved edit as it will look (texts, label, safe-margin frame). You click on it to place a text, or its four corners.
+- **Repairing words** (`server/relabel.py`): the doc's `relabel()` maths, kept as written. You choose a clip, look at a frame, drag a box around the wrong words and a still band elsewhere, and give the shot times, the clean frame, the frame where the words are fully there, the right words and a font.
+  - The right words are drawn at 4×, fitted to the old words' width and shrunk with Lanczos; the result is encoded at CRF 12 with the sound copied, as a new clip. The model's clip is never changed.
+  - Changes from the doc: frames stream through FFmpeg pipes (two passes) instead of all sitting in memory, and only frames inside the shot are lettered.
+  - A picture of the frames around the words (before | after) comes with each repair, to look at one by one.
+  - "No bright letters found…" (the doc's own refusal) is shown as it is. Tested on a made-up still shot, "Pret mic" to "Preț mic": the fade is kept and the picture outside the box is unchanged.
+- **Putting sound back under the untouched picture:** a picture clip plus a sound file (or any clip with sound) and a start time. The picture is copied; the doc's md5 of the picture stream must be the same before and after, or nothing is kept. The result is a new clip.
+- **Each export is checked:** size, length, frame count, sound present and not silent (volumedetect), black stretches (blackdetect), loudness (loudnorm input_* against −15 LUFS / −1.5 dBTP, shown as a working default), the label in frame 0, the brief's required lines on screen (or "may be spoken; a program can't check"), and each text against the safe margin.
+  - **Stills** of the label (frame 0) and of the middle of each text moment come with every export.
+- **Export** runs as a background job in its own lane, one at a time. It survives a restart and renders again from scratch. Every export is a new file (`data/exports/<id>.mp4`), write-once, with its sha256 kept, served with byte ranges and downloadable.
 - **Approval:** "Send for the talent's approval" on an export makes one link per talent (a crossover gets one per talent), for the approver named in that talent's rules, at `PUBLIC_URL/a/<token>`.
   - Claude (Opus, medium effort, dated, about $0.04) first reads which confirmed DNA lines the film uses, and where. It reads the treatment, the prompts of the generated clips in the edit, and the on-screen text; it does not watch the film.
   - The phone page shows the film, the treatment and that DNA list. The approver either approves, or asks for changes in their own words; asking for changes creates a new version of the edit, carrying their words. Each link decides once.
@@ -152,7 +181,9 @@ They never reach the page or Codex. All data is in `data/` (SQLite `nodd.db` and
 
 - **Approval links rely on Cloudflare Access:** an approver outside the team needs to get through Access, or the link won't open for them. The token is the only check inside the app.
 - **"Which providers saw the avatar"** is worked out from records that were never designed for it. Older Claude jobs that sent pictures are counted by kind (face prompt with references, sheet fill, DNA proposal), not per picture. A DNA proposal is counted even if no avatar was set at the time.
-- **Text position, label corner and box style are mine** (top-left label, text at 12% / centre / 80% of the height). Tell me if you want them elsewhere.
+- **Mine, not the doc's:** the label in the top-left corner inside the 5% safe margin, "top" at 12% of the height, and the 5% safe margin itself. Tell me if you want them otherwise.
+- **"Behind someone"** (words in the scene behind a person) isn't built: it needs a matte. Words on a sign or wall work with four corners; words arriving on a beat are just their times.
+- **Word repair** needs light letters on a darker ground, a nearly still shot and a clean frame, as the doc says. It has been tested only on a made-up shot, not yet on a real model clip with wrong words.
 
 - **Omni and reference pictures:** video-api.md says to add `provider.options["google-ai-studio"].task = "reference_to_video"`. OpenRouter documents no such value (Omni's task values are generate, edit and extend, and a task that disagrees gives a 400), and its own Omni reference example sends no option. So none is sent. Untested with a real Omni clip with pictures.
 - **Unconfirmed limits:** Omni's limit of 6 pictures and "two characters" aren't in OpenRouter's docs or list. Seedance's page says up to 50 reference assets; we keep your 30.

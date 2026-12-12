@@ -242,7 +242,7 @@ try {
   r = await call("POST", `/api/clips/${rc.id === boughtId ? rc2.id : rc.id}/approve`, { code: "something else" });
   check("approval must name the card that was shown", r.status === 409);
 
-  // --- editing: trim, order, join with sound, text drawn as pictures, "Generat cu AI" from the first frame, MP4
+  // --- editing (docs/craft/editing.md): exact words laid on, words repaired, sound put back, the label; every result a new file
   const { execFileSync } = await import("node:child_process");
   const silent = path.join(DATA, "landscape-25fps-silent.mp4");
   execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "testsrc=size=1280x720:rate=25:duration=2", "-pix_fmt", "yuv420p", silent]);
@@ -252,50 +252,108 @@ try {
   check("an uploaded clip is stored once with its hash and probed (size, frame rate, no sound)", r.status === 200 && /^[0-9a-f]{64}$/.test(vid.sha256) && JSON.parse(vid.probe).width === 1280 && JSON.parse(vid.probe).fps === 25 && JSON.parse(vid.probe).sound === false, JSON.stringify(vid));
   r = await upload("nu-e-film.mp4", Buffer.from("hello"));
   check("a file that doesn't play is refused", r.status === 400);
+  const wav = path.join(DATA, "voce.wav");
+  execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=1.5", wav]);
+  const snd = (await upload("voce.wav", fs.readFileSync(wav))).body;
+  check("sound can be uploaded too (to put back under a picture)", snd.kind === "audio" && JSON.parse(snd.probe).sound === true);
   const ed = (await call("POST", `/api/activations/${actId}/edits`, {})).body;
   let E = (await call("GET", `/api/activations/${actId}/edits`)).body;
   const ev1 = E.edits[0].versions[0];
-  check("a new edit starts as v1, 9:16 720×1280, from the latest treatment", ev1.version === 1 && ev1.spec.size === "720x1280" && ev1.spec.treatment_id === act.treatments[0].id);
-  const RO = "Țară, școală, înger, mâine, ăsta: „bun”";
+  check("a new edit starts as v1: 720×1280 at 24 fps (the doc's join), from the latest treatment", ev1.version === 1 && ev1.spec.size === "720x1280" && ev1.spec.fps === 24 && ev1.spec.treatment_id === act.treatments[0].id);
+  check("each version is kept as edit.json", JSON.parse(fs.readFileSync(path.join(DATA, "edits", ed.id, "v1.edit.json"), "utf8")).version === 1);
+  const RO = "Țară, școală, înger, mâine, ăsta: „bun” — 100%";
   const spec = { size: "720x1280", treatment_id: ev1.spec.treatment_id, items: [{ source: "clip", id: tc.id, in: 0.5, out: 2.5 }, { source: "video", id: vid.id, in: 0, out: 1.5 }],
-    texts: [{ text: RO, start: 0, end: 2, position: "bottom", size: 5, color: "#ffffff", box: true }, { text: "ȘI ÎNCĂ Ă Â Î Ș Ț", start: 2, end: 3.5, position: "top" }] };
+    texts: [{ text: RO, start: 0, end: 2, position: "bottom", size: 5, color: "#ffffff", box: "shade" }, { text: "Preţ: 49 de lei, şi atât", start: 2, end: 3.5, position: "top" }] };
   r = await call("POST", `/api/edits/${ed.id}/versions`, { spec });
   const ev2 = r.body;
-  check("a save is a new version", r.status === 200 && ev2.version === 2 && ev2.spec.texts[0].text === RO);
+  check("cedillas are turned into commas, and it says so", r.status === 200 && ev2.version === 2 && ev2.spec.texts[1].text === "Preț: 49 de lei, și atât" && /cedilla/.test(ev2.notices[0]) && ev2.spec.texts[0].text === RO, JSON.stringify(ev2.notices));
+  check("a text gets the doc's font and fade unless I change them", ev2.spec.texts[0].font === "source-sans-3-bold" && ev2.spec.texts[0].fade === 0.2);
   r = await call("POST", `/api/edits/${ed.id}/versions`, { spec: { ...spec, items: [{ source: "clip", id: tc.id, in: 0, out: 99 }] } });
   check("an out point past the clip's end is refused", r.status === 400 && /long/.test(r.body.error));
   r = await call("POST", `/api/edit-versions/${ev2.id}/export`);
   check("a landscape clip in a vertical film waits for my choice: crop or bars", r.status === 400 && (r.body.error.match(/choose crop or bars/g) || []).length === 2, r.body.error);
-  const ev3 = (await call("POST", `/api/edits/${ed.id}/versions`, { spec: { ...spec, items: [{ ...spec.items[0], fit: "crop" }, { ...spec.items[1], fit: "bars" }] } })).body;
+  const spec3 = { ...spec, items: [{ ...spec.items[0], fit: "crop", hold: 0.5, soften: true }, { ...spec.items[1], fit: "bars", slow: 1.5 }],
+    texts: [...ev2.spec.texts, { text: "PE PERETE", start: 2.2, end: 4, position: "corners", corners: [[180, 520], [540, 560], [540, 700], [180, 680]], size: 8, color: "#ffee00", fade: 0 },
+      { text: "La margine", start: 0, end: 1, position: "custom", x: 3, y: 50, size: 4 }, { text: "Exact line. Two spaces.", start: 3, end: 4.5, position: "middle", size: 4 }] };
+  const ev3 = (await call("POST", `/api/edits/${ed.id}/versions`, { spec: spec3 })).body;
+  check("a reaction crop, a held frame, a slow moment and softening are kept in the edit", ev3.spec.items[0].hold === 0.5 && ev3.spec.items[0].soften && ev3.spec.items[1].slow === 1.5);
+  r = await call("POST", `/api/activations/${actId}/still`, { spec: ev3.spec, t: 0.3 });
+  check("a still shows a moment as it will look, and says whether each text keeps inside the safe margin", r.status === 200 && r.body.png.startsWith("data:image/png;base64,") && r.body.texts[0].inside_safe === true && r.body.texts[3].inside_safe === false && /safe margin|edge/.test(r.body.texts[3].edge), JSON.stringify(r.body.texts?.map((t) => t.edge)));
   const waitExport = async (id) => { for (let i = 0; i < 240; i++) { const x = (await call("GET", `/api/activations/${actId}/edits`)).body.exports.find((e) => e.id === id); if (x && ["done", "failed"].includes(x.status)) return x; await new Promise((res) => setTimeout(res, 500)); } };
   const x1 = await waitExport((await call("POST", `/api/edit-versions/${ev3.id}/export`)).body.id);
-  check("the export is an MP4 at the film's size, 30 fps, with sound, as long as the pieces", x1.status === "done" && x1.probe.width === 720 && x1.probe.height === 1280 && x1.probe.sound && Math.abs(x1.probe.seconds - 3.5) < 0.1 && x1.probe.fps === 30, JSON.stringify(x1.error || x1.probe));
+  // piece 1: 2 s = 48 frames + 0.5 s held = 12; piece 2: 1.5 s slowed 1.5× = 54 frames; 114 frames = 4.75 s
+  check("the export is an MP4 at the film's size and frame rate, whole frames, with sound", x1.status === "done" && x1.probe.width === 720 && x1.probe.height === 1280 && x1.probe.sound && x1.probe.fps === 24 && Math.abs(x1.probe.seconds - 4.75) < 0.05, JSON.stringify(x1.error || x1.probe));
+  const XC = x1.checks;
+  check("the export is checked: size, length, frame count", XC.size.ok && XC.seconds.ok && XC.frames.ok && XC.frames.got === 114, JSON.stringify(XC.frames));
+  check("…sound present and not silent, black, loudness", XC.sound.present && typeof XC.sound.max_db === "number" && Array.isArray(XC.black) && Number.isFinite(XC.loudness?.i) && Number.isFinite(XC.loudness?.tp), JSON.stringify([XC.sound, XC.loudness]));
+  check("…the label in the first frame, the required words on screen, each text against the safe margin", XC.label.first_frame && XC.required[0].line === "Exact line.  Two spaces." && XC.required[0].on_screen === 5 && XC.texts[3].inside_safe === false, JSON.stringify([XC.label, XC.required, XC.texts]));
+  check("stills of the label and of each text moment come with it", XC.stills.length === 6 && XC.stills[0].t === 0 && (await fetch(B + XC.stills[2].url)).headers.get("content-type") === "image/png");
+  const ej = await (await fetch(`${B}/exports/${x1.id}/edit.json`)).json();
+  check("edit.json beside the export: wording, font, size, place, times, labels", ej.export === x1.id && ej.texts[0].text === RO && ej.texts[0].font_file === "SourceSans3-Bold.ttf" && ej.texts[2].corners.length === 4 && ej.labels[0] === "Generat cu AI" && ej.fps === 24);
   const x1file = path.join(DATA, "exports", x1.file);
   check("the exported file is write-once and its hash is kept", (fs.statSync(x1file).mode & 0o222) === 0 && execFileSync("sha256sum", [x1file]).toString().startsWith(x1.sha256));
   check("every export carries the AI label", JSON.stringify(x1.labels) === JSON.stringify(["Generat cu AI"]));
-  const astreams = JSON.parse(execFileSync("ffprobe", ["-v", "error", "-select_streams", "a", "-show_entries", "stream=sample_rate,channels:format=duration", "-of", "json", x1file]).toString());
+  const astreams = JSON.parse(execFileSync("ffprobe", ["-v", "error", "-select_streams", "a", "-show_entries", "stream=sample_rate,channels", "-of", "json", x1file]).toString());
   check("sound runs through the silent clip (48 kHz stereo to the end)", astreams.streams[0]?.sample_rate === "48000" && astreams.streams[0]?.channels === 2);
-  // the label from the first frame: frame 0's pixels where the label is drawn white are white
   const PYP = path.join(ROOT, ".cache/py");
   const ovDir = path.join(DATA, "ov"); fs.mkdirSync(ovDir);
   const ovJob = path.join(ovDir, "job.json");
-  fs.writeFileSync(ovJob, JSON.stringify({ W: 720, H: 1280, font: "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf", texts: [{ text: RO, size: 5, position: "bottom", color: "#ffffff", box: true, file: path.join(ovDir, "t.png") }], labels: { texts: ["Generat cu AI"], file: path.join(ovDir, "l.png") } }));
-  check("Romanian letters and „ ” are drawn (the font has every glyph)", execFileSync("python3", ["-I", path.join(ROOT, "server/overlay.py"), PYP, ovJob]).toString().trim() === "ok");
+  const SS3 = path.join(ROOT, "assets/fonts/SourceSans3-Bold.ttf");
+  const tj = (texts, labels) => fs.writeFileSync(ovJob, JSON.stringify({ W: 720, H: 1280, safe: 0.05, texts, labels }));
+  tj([{ text: RO, font_file: SS3, size_px: 64, position: "bottom", color: "#ffffff", box: "shade", file: path.join(ovDir, "t.png") }], { texts: ["Generat cu AI"], font_file: SS3, file: path.join(ovDir, "l.png") });
+  check("Romanian letters, „ ”, — and % are drawn in Source Sans 3 (the font has every glyph)", Array.isArray(JSON.parse(execFileSync("python3", ["-I", path.join(ROOT, "server/letters.py"), PYP, ovJob]).toString()).texts));
   execFileSync("ffmpeg", ["-v", "error", "-i", x1file, "-frames:v", "1", path.join(ovDir, "f0.png")]);
   const px = execFileSync("python3", ["-I", "-c", `import sys; sys.path.insert(0, sys.argv[1])
 from PIL import Image
 lab = Image.open(sys.argv[2]).convert("RGBA"); fr = Image.open(sys.argv[3]).convert("L")
-pts = [(x, y) for x in range(0, 360) for y in range(0, 140) if lab.getpixel((x, y)) == (255, 255, 255, 255)]
+pts = [(x, y) for x in range(0, 400) for y in range(0, 160) if lab.getpixel((x, y)) == (255, 255, 255, 255)]
 print(len(pts), sum(fr.getpixel(p) for p in pts) / max(1, len(pts)))`, PYP, path.join(ovDir, "l.png"), path.join(ovDir, "f0.png")]).toString().trim().split(" ").map(Number);
-  check("“Generat cu AI” is in the very first frame", px[0] > 50 && px[1] > 170, px.join(" "));
-  fs.writeFileSync(ovJob, JSON.stringify({ W: 720, H: 1280, font: "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf", texts: [{ text: "漢", size: 5, position: "bottom", color: "#ffffff", box: false, file: path.join(ovDir, "x.png") }], labels: { texts: [], file: path.join(ovDir, "l2.png") } }));
-  let glyphErr = ""; try { execFileSync("python3", ["-I", path.join(ROOT, "server/overlay.py"), PYP, ovJob], { stdio: "pipe" }); } catch (e) { glyphErr = String(e.stderr); }
-  check("a letter the font lacks stops the export instead of drawing a box", /no glyph for: 漢/.test(glyphErr), glyphErr);
+  check("“Generat cu AI” is in the very first frame (checked again from outside)", px[0] > 50 && px[1] > 170, px.join(" "));
+  tj([{ text: "漢", font_file: SS3, size_px: 64, position: "bottom", color: "#ffffff", file: path.join(ovDir, "x.png") }], null);
+  let glyphErr = ""; try { execFileSync("python3", ["-I", path.join(ROOT, "server/letters.py"), PYP, ovJob], { stdio: "pipe" }); } catch (e) { glyphErr = String(e.stdout); }
+  check("a letter the font lacks is refused (mask compared with the missing glyph)", /this font has no '漢'/.test(glyphErr), glyphErr);
+  tj([{ text: "Supercalifragilisticexpialidocious", font_file: SS3, size_px: 120, position: "bottom", color: "#ffffff", file: path.join(ovDir, "w.png") }], null);
+  glyphErr = ""; try { execFileSync("python3", ["-I", path.join(ROOT, "server/letters.py"), PYP, ovJob], { stdio: "pipe" }); } catch (e) { glyphErr = String(e.stdout); }
+  check("a word wider than the space is refused", /wider than the space/.test(glyphErr), glyphErr);
   const { ffmpegArgs } = await import("../server/edits.js");
-  const fa = ffmpegArgs({ size: "720x1280", items: [{ in: 0, out: 1, fit: "crop" }], texts: [] }, [{ path: "a.mp4", probe: { sound: false } }], [], "l.png", "o.mp4").join(" ");
-  check("the label overlay has no time limit; a clip without sound gets silence", /\[vc\]\[1:v\]overlay=0:0,format=yuv420p\[vout\]/.test(fa) && /anullsrc=r=48000:cl=stereo,atrim=duration=1/.test(fa), fa);
+  const fa = ffmpegArgs({ size: "720x1280", fps: 24, items: [{ in: 0, out: 1, fit: "crop" }], texts: [] }, [{ path: "a.mp4", probe: { sound: false } }], [{ start: 0.2, end: 0.8, fade: 0.2, x: 10, y: 20, file: "t.png" }], "l.png", "o.mp4").join(" ");
+  check("the doc's join and overlay: whole frames, 10 ms sound edges, silence for a silent clip, 0.2 s text fades, a label with no time limit",
+    /fps=24,tpad=stop_mode=clone:stop_duration=1,trim=end_frame=24/.test(fa) && /anullsrc=r=48000:cl=stereo,aformat=.*apad,atrim=0:1,afade=in:d=0\.01,afade=out:st=0\.99:d=0\.01/.test(fa)
+    && /fade=in:d=0\.2:alpha=1,fade=out:st=0\.4:d=0\.2:alpha=1,setpts=PTS\+0\.2\/TB/.test(fa) && /overlay=x=10:y=20:enable='between\(t,0\.2,0\.8\)':eof_action=pass/.test(fa) && /\[o0\]\[2:v\]overlay=0:0,format=yuv420p\[vout\]/.test(fa) && /-crf 17/.test(fa), fa);
   const x2 = await waitExport((await call("POST", `/api/edit-versions/${ev3.id}/export`)).body.id);
   check("every export is a new file; the old one stays", x2.id !== x1.id && x2.file !== x1.file && fs.existsSync(x1file) && fs.existsSync(path.join(DATA, "exports", x2.file)));
+  // repairing words the model wrote wrong: a still shot where „Pret mic” fades in; the right words are „Preț mic”
+  const wrongFile = path.join(DATA, "pret-mic.mp4");
+  execFileSync("python3", ["-I", path.join(ROOT, "test/make-wrong-words.py"), PYP, "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf", wrongFile]);
+  const wrong = (await upload("pret-mic.mp4", fs.readFileSync(wrongFile))).body;
+  const waitJob = async (id) => { for (let i = 0; i < 240; i++) { const j = (await call("GET", `/api/activations/${actId}/edits`)).body.jobs.find((x) => x.id === id); if (j && ["done", "failed"].includes(j.status)) return j; await new Promise((res) => setTimeout(res, 500)); } };
+  const rep = { source: "video", id: wrong.id, from: 0, to: 3, clean: 0.5, last: 2.5, box: [90, 60, 390, 140], still_rows: [205, 265], words: "Preţ mic", font: "liberation-sans-bold" };
+  r = await call("POST", `/api/activations/${actId}/repairs`, rep);
+  check("a repair turns cedillas into commas too, and says so", r.status === 200 && /cedilla/.test(r.body.notices[0]));
+  let rj = await waitJob(r.body.job.id);
+  E = (await call("GET", `/api/activations/${actId}/edits`)).body;
+  const fixed = E.videos.find((v) => v.id === rj.result?.video);
+  check("the repair is a new clip, with the frames around the words to look at; the model's clip is untouched", rj.status === "done" && fixed?.origin === "repair" && fixed.parent.id === wrong.id && fixed.check && (await fetch(B + fixed.check)).status === 200
+    && execFileSync("sha256sum", [path.join(DATA, "videos", wrong.file)]).toString().startsWith(wrong.sha256), JSON.stringify(rj.error || rj.result));
+  const diff = execFileSync("python3", ["-I", "-c", `import sys, subprocess; sys.path.insert(0, sys.argv[1])
+import numpy as np
+def fr(p):
+    b = subprocess.run(["ffmpeg", "-v", "error", "-ss", "2.5", "-i", p, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True).stdout
+    return np.frombuffer(b, np.uint8).reshape(270, 480, 3).astype(float)
+a, b = fr(sys.argv[2]), fr(sys.argv[3])
+m = np.zeros((270, 480), bool); m[60:140, 90:390] = True
+d = abs(a - b).mean(2)
+print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join(DATA, "videos", fixed.file)]).toString().trim().split(" ").map(Number);
+  check("only the words change: the picture outside the box is the same", diff[0] > 2 && diff[1] < 1.5, diff.join(" "));
+  r = await call("POST", `/api/activations/${actId}/repairs`, { ...rep, box: [10, 160, 80, 200], words: "Preț mic" });
+  rj = await waitJob(r.body.job.id);
+  check("no bright letters in the box: refused, with the doc's reason", rj.status === "failed" && /no bright letters found/.test(rj.error), rj.error);
+  // putting sound back under the untouched picture
+  r = await call("POST", `/api/activations/${actId}/sound-swaps`, { picture: { source: "video", id: fixed.id }, sound: { source: "video", id: snd.id }, offset: 0.5 });
+  rj = await waitJob(r.body.job.id);
+  E = (await call("GET", `/api/activations/${actId}/edits`)).body;
+  const swapped = E.videos.find((v) => v.id === rj.result?.video);
+  check("sound put back under the untouched picture: same picture md5 before and after, a new file", rj.status === "done" && swapped.origin === "sound" && swapped.report.same && swapped.report.picture_md5_before === swapped.report.picture_md5_after && swapped.probe.sound && swapped.id !== fixed.id, JSON.stringify(rj.error || swapped?.report));
   // --- the talent's approval
   r = await call("POST", `/api/exports/${x1.id}/approvals`);
   check("sending for approval makes one link per talent, for the approver named in their rules", r.status === 200 && r.body.approvals.length === 1);

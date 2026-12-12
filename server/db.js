@@ -159,6 +159,10 @@ CREATE TABLE IF NOT EXISTS rights_register(   -- one line per approval, never ch
   activation_id TEXT NOT NULL, brand TEXT, film TEXT NOT NULL, export_id TEXT NOT NULL, export_sha256 TEXT NOT NULL,
   date TEXT NOT NULL, approver TEXT NOT NULL, providers TEXT NOT NULL, method TEXT NOT NULL);
 `);
+// docs/craft/editing.md: derived clips (word repair, sound put back), audio uploads, edit.json files, export checks.
+for (const [c, t] of [["kind", "TEXT"], ["origin", "TEXT"], ["parent", "TEXT"], ["params", "TEXT"], ["report", "TEXT"], ["check_file", "TEXT"]]) addColumn("videos", c, t);
+addColumn("edit_versions", "notices", "TEXT");
+for (const [c, t] of [["edit_json", "TEXT"], ["edit_json_sha256", "TEXT"], ["report", "TEXT"], ["checks", "TEXT"]]) addColumn("exports", c, t);
 db.exec("UPDATE images SET tool = CASE source WHEN 'upload' THEN 'upload' ELSE 'codex' END WHERE tool IS NULL");
 db.exec("UPDATE images SET kind = CASE source WHEN 'upload' THEN 'upload' ELSE 'sheet' END WHERE kind IS NULL");
 db.exec("UPDATE image_prompts SET kind = 'free' WHERE kind IS NULL");

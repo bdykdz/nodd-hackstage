@@ -1105,11 +1105,14 @@ function filmView(f, F) {
     h("div", { class: "film-cols" }, reqs, side));
 }
 
-// ---------- editing, approval, rights register ----------
+// ---------- editing (docs/craft/editing.md), approval, rights register ----------
 const CEDILLA = /[şţŞŢ]/;
 const secs = (n) => `${Number(n || 0).toFixed(2).replace(/\.?0+$/, "")} s`;
-function srcOf(E, it) { return (it.source === "clip" ? E.clips : E.videos).find((s) => s.id === it.id) || { label: `${it.source} ${it.id}`, probe: null, url: null }; }
+const allSources = (E) => [...E.clips, ...E.videos, ...E.sounds];
+function srcOf(E, it) { return allSources(E).find((s) => s.source === it.source && s.id === it.id) || { label: `${it.source} ${it.id}`, probe: null, url: null }; }
 function shapeOff(p, size) { const [W, H] = size.split("x").map(Number); return p?.width && Math.abs(p.width / p.height - W / H) / (W / H) > 0.01; }
+const pieceLen = (it, fps) => (Math.round((Number(it.out) - Number(it.in)) * (it.slow || 1) * fps) + Math.round((it.hold || 0) * fps)) / fps;
+const ORIGIN = { repair: "words repaired", sound: "sound put back", upload: "uploaded" };
 async function uploadVideos(A, files) {
   for (const f of files) {
     ui.uploading = `Uploading ${f.name}…`; render();
@@ -1122,18 +1125,48 @@ async function uploadVideos(A, files) {
   }
   ui.uploading = null; await refresh();
 }
+/** A picture you can click on: returns the point in the picture's own pixels; drag marks a box. */
+function markable(src, w, ht, { onPoint, onBox, marks = [] }) {
+  const wrap = h("div", { class: "markable" });
+  const img = h("img", { src, draggable: "false" });
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", `0 0 ${w} ${ht}`);
+  for (const m of marks) {
+    const el = document.createElementNS("http://www.w3.org/2000/svg", m.points ? "polygon" : m.r ? "circle" : "rect");
+    if (m.points) el.setAttribute("points", m.points.map((p) => p.join(",")).join(" "));
+    else if (m.r) { el.setAttribute("cx", m.x); el.setAttribute("cy", m.y); el.setAttribute("r", m.r); }
+    else { el.setAttribute("x", m.x); el.setAttribute("y", m.y); el.setAttribute("width", m.w); el.setAttribute("height", m.h); }
+    el.setAttribute("class", m.cls || "mark-a");
+    svg.append(el);
+  }
+  wrap.append(img, svg);
+  let start = null;
+  const at = (ev) => { const r = img.getBoundingClientRect(); return [Math.round(((ev.clientX - r.left) / r.width) * w), Math.round(((ev.clientY - r.top) / r.height) * ht)]; };
+  wrap.addEventListener("mousedown", (ev) => { start = at(ev); ev.preventDefault(); });
+  wrap.addEventListener("mouseup", (ev) => {
+    if (!start) return;
+    const end = at(ev), s = start; start = null;
+    if (onBox && Math.abs(end[0] - s[0]) > 4 && Math.abs(end[1] - s[1]) > 4) onBox([Math.min(s[0], end[0]), Math.min(s[1], end[1]), Math.max(s[0], end[0]), Math.max(s[1], end[1])]);
+    else if (onPoint) onPoint(end);
+  });
+  return wrap;
+}
 function editPanel() {
   const E = data.editData;
   if (!E) return null;
   const A = data.activation;
+  const failWhat = { export_render: "An export", dna_used: "Reading the DNA used", relabel: "A word repair", sound_swap: "Putting sound back" };
   return h("section", { class: "panel", style: "margin-top:16px" },
-    h("div", { class: "panel-head" }, h("h2", {}, "Editing"), h("span", { class: "muted small" }, `Trim, order and join clips with their sound, add text, export an MP4. Every export carries “${E.aiLabel}” from the first frame. Nothing is published from the app.`)),
+    h("div", { class: "panel-head" }, h("h2", {}, "Editing"), h("span", { class: "muted small" }, `Built to docs/craft/editing.md: lay the exact words on, repair words the model wrote wrong, put sound back under the untouched picture, and “${E.aiLabel}” on every export from the first frame. Every result is a new file; the model's clip is never changed. Nothing is published from the app.`)),
     h("div", { class: "row" },
       h("button", { onclick: () => act(() => api("POST", `/api/activations/${A.id}/edits`, {}), "New edit") }, "New edit"),
-      h("label", { class: "inline" }, "Upload clips", h("input", { type: "file", accept: "video/*,.mp4,.mov,.m4v,.webm,.mkv", multiple: true, onchange: (e) => uploadVideos(A, [...e.target.files]) })),
+      h("label", { class: "inline" }, "Upload clips or sound", h("input", { type: "file", accept: "video/*,audio/*,.mp4,.mov,.m4v,.webm,.mkv,.wav,.mp3,.m4a,.aac,.flac,.ogg", multiple: true, onchange: (e) => uploadVideos(A, [...e.target.files]) })),
       ui.uploading ? h("span", { class: "muted small" }, ui.uploading) : null),
-    E.jobs.filter((j) => j.status === "failed" && !ui[`dismiss:${j.id}`]).map((j) => h("div", { class: "conflict stop" }, `${j.kind === "export_render" ? "An export" : "Reading the DNA used"} failed: ${j.error}`, h("button", { class: "ghost", onclick: () => { ui[`dismiss:${j.id}`] = 1; render(); } }, "Dismiss"))),
+    E.jobs.filter((j) => j.status === "failed" && !ui[`dismiss:${j.id}`]).map((j) => h("div", { class: "conflict stop" }, `${failWhat[j.kind] || j.kind} failed: ${j.error}`, h("button", { class: "ghost", onclick: () => { ui[`dismiss:${j.id}`] = 1; render(); } }, "Dismiss"))),
+    E.jobs.filter((j) => ["relabel", "sound_swap"].includes(j.kind) && ["queued", "running"].includes(j.status)).map((j) => h("div", { class: "conflict info" }, `${j.kind === "relabel" ? "Repairing words" : "Putting sound back"}… ${j.live || ""}`)),
     E.edits.map((e) => editView(e, E)),
+    repairPanel(E, A),
+    soundPanel(E, A),
     E.exports.length ? h("h3", { style: "margin-top:18px" }, `Exports (${E.exports.length})`) : null,
     E.exports.map((x) => exportView(x, E)),
     h("h3", { style: "margin-top:18px" }, "Rights register"),
@@ -1143,79 +1176,189 @@ function editPanel() {
         h("td", {}, r.providers.length ? r.providers.map((p) => h("div", {}, h("strong", {}, p.provider), ` — ${p.evidence}`)) : "none", h("div", { class: "muted small", title: r.method }, "how this was worked out"))))) : h("p", { class: "muted small" }, "No approvals yet."));
 }
 function editView(e, E) {
+  const A = data.activation;
   const latest = e.versions[0];
   const baseKey = `editbase:${e.id}`;
   const base = e.versions.find((v) => v.id === ui[baseKey]) || latest;
   const wk = `edit:${e.id}:${base.id}`;
   const w = ui[wk] ||= JSON.parse(JSON.stringify(base.spec));
+  w.fps ||= 24;
   const dirty = JSON.stringify(w) !== JSON.stringify(base.spec);
-  const T = w.items.reduce((s, it) => s + (Number(it.out) - Number(it.in) || 0), 0);
+  const T = w.items.reduce((s, it) => s + (pieceLen(it, w.fps) || 0), 0);
+  const [W, H] = w.size.split("x").map(Number);
   const kk = (f) => `${wk}:${f}`;
-  const num = (obj, f, key, step = 0.1) => h("input", { type: "number", step, min: 0, value: obj[f], "data-key": key, class: "num", oninput: (ev) => { obj[f] = ev.target.value === "" ? "" : Number(ev.target.value); } , onchange: () => render() });
+  const num = (obj, f, key, step = 0.1, attrs = {}) => h("input", { type: "number", step, value: obj[f] ?? "", "data-key": key, class: "num", ...attrs, oninput: (ev) => { obj[f] = ev.target.value === "" ? "" : Number(ev.target.value); }, onchange: () => render() });
   const move = (arr, i, d) => { const j = i + d; if (j < 0 || j >= arr.length) return; [arr[i], arr[j]] = [arr[j], arr[i]]; render(); };
-  const save = () => act(() => api("POST", `/api/edits/${e.id}/versions`, { spec: w, note: val(kk("note"), "") }).then((v) => { delete ui[wk]; ui[baseKey] = v.id; clear(kk("note")); }), "Saved as a new version");
+  const save = () => act(() => api("POST", `/api/edits/${e.id}/versions`, { spec: w, note: val(kk("note"), "") }).then((v) => { delete ui[wk]; ui[baseKey] = v.id; clear(kk("note")); v.notices.forEach((n) => toast(n)); }), "Saved as a new version");
   const ts = data.treatments;
   const sources = [...E.clips.filter((c) => c.here), ...E.videos, ...E.clips.filter((c) => !c.here)];
-  const approverNote = base.source === "approver" ? h("div", { class: "conflict notice" }, base.note) : null;
+  const stillKey = `still:${wk}`, st = ui[stillKey];
+  const place = ui[`place:${wk}`]; // {i, mode: 'custom'|'corners', pts}
+  const getStill = (t) => act(async () => { ui[stillKey] = await api("POST", `/api/activations/${A.id}/still`, { spec: w, t }); });
+  const onStillPoint = (p) => {
+    if (!place) return;
+    const t = w.texts[place.i];
+    if (place.mode === "custom") { t.position = "custom"; t.x = Math.round((p[0] / W) * 1000) / 10; t.y = Math.round((p[1] / H) * 1000) / 10; delete ui[`place:${wk}`]; }
+    else { place.pts.push(p); if (place.pts.length === 4) { t.position = "corners"; t.corners = place.pts; delete ui[`place:${wk}`]; } }
+    render();
+  };
   return h("div", { class: "film" },
     h("div", { class: "panel-head" }, h("h3", {}, e.name),
       h("select", { onchange: (ev) => { ui[baseKey] = ev.target.value; render(); } }, e.versions.map((v) => h("option", { value: v.id, selected: v.id === base.id }, `v${v.version}${v.source === "approver" ? " · changes asked" : ""} · ${fmtTime(v.created_at)}`))),
-      h("span", { class: "muted small" }, `${w.items.length} piece(s) · ${secs(T)}${dirty ? " · unsaved changes" : ""}`)),
-    approverNote,
+      h("span", { class: "muted small" }, `${w.items.length} piece(s) · ${secs(T)}${dirty ? " · unsaved changes" : ""}`),
+      h("a", { class: "small", href: `/api/edit-versions/${base.id}/edit.json`, target: "_blank" }, `v${base.version} edit.json`)),
+    base.source === "approver" ? h("div", { class: "conflict notice" }, base.note) : null,
     base.note && base.source !== "approver" ? h("p", { class: "muted small" }, `Note: ${base.note}`) : null,
+    base.notices?.length ? h("div", { class: "conflict info" }, base.notices.join(" ")) : null,
     h("div", { class: "clip-opts" },
       h("label", {}, "Film size", h("select", { onchange: (ev) => { w.size = ev.target.value; render(); } }, Object.entries(E.sizes).map(([k, l]) => h("option", { value: k, selected: w.size === k }, l)))),
+      h("label", {}, "Frame rate", h("select", { onchange: (ev) => { w.fps = Number(ev.target.value); render(); } }, E.frameRates.map((f) => h("option", { value: f, selected: w.fps === f }, `${f} fps`)))),
       h("label", {}, "From the treatment", h("select", { onchange: (ev) => { w.treatment_id = ev.target.value || null; render(); } }, h("option", { value: "" }, "—"), ts.map((t) => h("option", { value: t.id, selected: w.treatment_id === t.id }, `v${t.version} · ${fmtTime(t.created_at)}`))))),
     h("h4", {}, "Pieces, in order"),
     w.items.length ? null : h("p", { class: "muted small" }, "No clips yet."),
     w.items.map((it, i) => {
       const s = srcOf(E, it), p = s.probe;
-      const off = shapeOff(p, w.size);
+      const off = shapeOff(it.crop ? { width: it.crop.w, height: it.crop.h } : p, w.size);
       return h("div", { class: "piece" },
         s.url ? h("video", { src: `${s.url}#t=${it.in || 0}`, preload: "metadata", muted: true, controls: true }) : h("div", {}),
         h("div", {},
-          h("div", {}, h("strong", {}, `${i + 1}. ${s.label}`)),
+          h("div", {}, h("strong", {}, `${i + 1}. ${s.label}`), s.origin && s.origin !== "upload" ? h("span", { class: "badge" }, ORIGIN[s.origin]) : null),
           h("div", { class: "muted small" }, p ? `${p.width}×${p.height}${p.fps ? ` · ${p.fps} fps` : ""} · ${secs(p.seconds)} · ${p.sound ? "sound" : "no sound (silence)"}` : "not probed"),
           h("div", { class: "row" },
-            h("label", { class: "inline" }, "in", num(it, "in", kk(`in${i}`))),
-            h("label", { class: "inline" }, "out", num(it, "out", kk(`out${i}`))),
-            h("span", { class: "muted small" }, `= ${secs(Number(it.out) - Number(it.in))}`)),
+            h("label", { class: "inline" }, "in", num(it, "in", kk(`in${i}`), 0.1, { min: 0 })),
+            h("label", { class: "inline" }, "out", num(it, "out", kk(`out${i}`), 0.1, { min: 0 })),
+            h("span", { class: "muted small" }, `= ${secs(pieceLen(it, w.fps))} in the film`)),
           h("div", { class: "row" },
             h("span", { class: off && !it.fit ? "gate small" : "muted small" }, off ? "Different shape from the film:" : "Shape:"),
             ["crop", "bars"].map((f) => h("label", { class: "inline" }, h("input", { type: "radio", name: `fit:${wk}:${i}`, checked: it.fit === f, onchange: () => { it.fit = f; render(); } }), f)),
             h("div", { class: "spacer" }),
             h("button", { class: "ghost", disabled: i === 0, onclick: () => move(w.items, i, -1) }, "↑"),
             h("button", { class: "ghost", disabled: i === w.items.length - 1, onclick: () => move(w.items, i, 1) }, "↓"),
-            h("button", { class: "ghost", onclick: () => { w.items.splice(i, 1); render(); } }, "Remove"))));
+            h("button", { class: "ghost", onclick: () => { w.items.splice(i, 1); render(); } }, "Remove")),
+          h("details", { open: !!(it.crop || it.hold || it.slow || it.soften) || undefined }, h("summary", { class: "small" }, "Crop for a reaction, hold, slow, soften"),
+            h("div", { class: "row" },
+              h("span", { class: "small" }, "crop (clip pixels)"),
+              ["x", "y", "w", "h"].map((c) => h("label", { class: "inline" }, c, h("input", { type: "number", class: "num", min: 0, value: it.crop?.[c] ?? "", "data-key": kk(`crop${c}${i}`),
+                onchange: (ev) => { it.crop ||= {}; it.crop[c] = ev.target.value === "" ? "" : Number(ev.target.value); if (!["x", "y", "w", "h"].some((q) => it.crop[q] !== "" && it.crop[q] != null)) delete it.crop; render(); } }))),
+              it.crop ? h("button", { class: "ghost", onclick: () => { delete it.crop; render(); } }, "no crop") : null),
+            h("div", { class: "row" },
+              h("label", { class: "inline" }, "hold the last frame", num(it, "hold", kk(`hold${i}`), 0.1, { min: 0, max: 10 }), "s"),
+              h("label", { class: "inline", title: "never stretch speech" }, "slow ×", num(it, "slow", kk(`slow${i}`), 0.05, { min: 1, max: 2 }), h("span", { class: "muted small" }, "(a silent moment only: never stretch speech)")),
+              h("label", { class: "inline" }, h("input", { type: "checkbox", checked: !!it.soften, onchange: (ev) => { if (ev.target.checked) it.soften = true; else delete it.soften; render(); } }), "gentle softening (an oversharp clip)")))));
     }),
     h("details", {}, h("summary", {}, "Add a clip"),
       sources.length ? h("div", { class: "row", style: "flex-wrap:wrap" }, sources.map((s) => h("div", { class: "src" },
         h("video", { src: s.url, preload: "metadata", muted: true, controls: true }),
         h("div", { class: "small" }, s.label, s.source === "clip" && !s.here ? h("span", { class: "muted" }, " · other activation") : null),
-        h("div", { class: "muted small" }, s.probe ? `${s.probe.width}×${s.probe.height} · ${secs(s.probe.seconds)}${s.probe.sound ? "" : " · no sound"}` : ""),
+        h("div", { class: "muted small" }, s.probe ? `${s.probe.width}×${s.probe.height} · ${secs(s.probe.seconds)}${s.probe.sound ? "" : " · no sound"}` : "", s.origin && s.origin !== "upload" ? ` · ${ORIGIN[s.origin]}` : ""),
+        s.check ? h("a", { class: "small", href: s.check, target: "_blank" }, "frames around the words") : null,
         h("div", { class: "row" },
           h("button", { onclick: () => { w.items.push({ source: s.source, id: s.id, in: 0, out: s.probe?.seconds ?? 0, fit: null }); render(); } }, "+ add"),
           s.source === "video" ? h("button", { class: "ghost", onclick: () => act(() => api("DELETE", `/api/videos/${s.id}`), "Hidden") }, "Hide") : null)))) : h("p", { class: "muted small" }, "No finished clips or uploads yet.")),
     h("h4", {}, "Text on screen"),
+    h("p", { class: "muted small" }, `Drawn by Pillow in a font that has every Romanian letter (each glyph is checked), laid over by FFmpeg. Cedillas (ş ţ) are turned into commas (ș ț) when you save. Safe margin: ${E.safe * 100}% from each edge.`),
     w.texts.map((t, i) => h("div", { class: "textrow" },
       h("textarea", { rows: 2, "data-key": kk(`text${i}`), value: t.text, oninput: (ev) => { t.text = ev.target.value; }, onchange: () => render() }),
-      CEDILLA.test(t.text) ? h("div", { class: "conflict notice" }, "This uses ş/ţ with a cedilla; the Romanian letters are ș/ț (comma below).", h("button", { class: "ghost", onclick: () => { t.text = t.text.replace(/ş/g, "ș").replace(/ţ/g, "ț").replace(/Ş/g, "Ș").replace(/Ţ/g, "Ț"); render(); } }, "Use ș ț")) : null,
+      CEDILLA.test(t.text) ? h("div", { class: "conflict notice" }, "ş/ţ with a cedilla: they become ș/ț (comma below) when you save.") : null,
       h("div", { class: "row" },
-        h("label", { class: "inline" }, "from", num(t, "start", kk(`ts${i}`))),
-        h("label", { class: "inline" }, "to", num(t, "end", kk(`te${i}`))),
-        h("select", { onchange: (ev) => { t.position = ev.target.value; render(); } }, ["top", "middle", "bottom"].map((p) => h("option", { value: p, selected: t.position === p }, p))),
+        h("label", { class: "inline" }, "from", num(t, "start", kk(`ts${i}`), 0.1, { min: 0 })),
+        h("label", { class: "inline" }, "to", num(t, "end", kk(`te${i}`), 0.1, { min: 0 })),
+        h("label", { class: "inline" }, "fade", num(t, "fade", kk(`tf${i}`), 0.05, { min: 0 }), "s"),
+        h("select", { onchange: (ev) => { t.position = ev.target.value; if (t.position === "custom" && t.x == null) { t.x = 50; t.y = 50; } render(); } },
+          [["top", "top"], ["middle", "middle"], ["bottom", "bottom (the doc's 72%)"], ["custom", "a point I choose"], ["corners", "onto four corners (a sign, a wall)"]].map(([v, l]) => h("option", { value: v, selected: t.position === v }, l))),
+        t.position === "custom" ? [h("label", { class: "inline" }, "x %", num(t, "x", kk(`tx${i}`), 0.5)), h("label", { class: "inline" }, "y %", num(t, "y", kk(`ty${i}`), 0.5))] : null,
+        h("button", { class: "ghost", onclick: () => { ui[`place:${wk}`] = { i, mode: t.position === "corners" ? "corners" : "custom", pts: [] }; if (!st) getStill(t.start); else render(); } },
+          t.position === "corners" ? "Mark 4 corners on the still" : "Place on the still")),
+      t.position === "corners" ? h("div", { class: "muted small" }, t.corners ? `corners (top left, top right, bottom right, bottom left): ${t.corners.map((p) => p.join(",")).join("  ")}` : "No corners yet: show a still and click the four corners, starting top left, clockwise.") : null,
+      h("div", { class: "row" },
+        h("select", { onchange: (ev) => { t.font = ev.target.value; render(); } }, Object.entries(E.fonts).map(([k, l]) => h("option", { value: k, selected: (t.font || E.textFont) === k }, l))),
         h("label", { class: "inline", title: "height of the letters, as a share of the film's height" }, "size %", num(t, "size", kk(`tz${i}`), 0.5)),
         h("input", { type: "color", value: t.color, onchange: (ev) => { t.color = ev.target.value; render(); } }),
-        h("label", { class: "inline" }, h("input", { type: "checkbox", checked: t.box, onchange: (ev) => { t.box = ev.target.checked; render(); } }), "dark box"),
-        h("button", { class: "ghost", onclick: () => { w.texts.splice(i, 1); render(); } }, "Remove")))),
-    h("button", { class: "ghost", onclick: () => { w.texts.push({ text: "", start: 0, end: Math.max(1, Math.round(T * 10) / 10 || 3), position: "bottom", size: 4.5, color: "#ffffff", box: false }); render(); } }, "+ Text"),
+        h("select", { onchange: (ev) => { t.box = ev.target.value; render(); } }, [["none", "no box"], ["shade", "dark box"], ["solid", "solid box (to cover words)"]].map(([v, l]) => h("option", { value: v, selected: (t.box === true ? "shade" : t.box || "none") === v }, l))),
+        t.box === "solid" ? h("input", { type: "color", value: t.box_color || "#000000", onchange: (ev) => { t.box_color = ev.target.value; render(); } }) : null,
+        h("button", { class: "ghost", onclick: () => getStill(Math.min(T, (Number(t.start) + Number(t.end)) / 2)) }, "Still of this moment"),
+        h("button", { class: "ghost", onclick: () => { w.texts.splice(i, 1); render(); } }, "Remove")),
+      st?.texts?.[i] ? h("div", { class: st.texts[i].inside_safe ? "muted small" : "gate small" }, `At ${secs(st.t)}: ${st.texts[i].edge}`) : null)),
+    h("button", { class: "ghost", onclick: () => { w.texts.push({ text: "", start: 0, end: Math.max(1, Math.round(T * 10) / 10 || 3), position: "bottom", size: 4.5, color: "#ffffff", box: "none", fade: 0.2, font: E.textFont }); render(); } }, "+ Text"),
+    st ? h("div", { class: "still" },
+      h("div", { class: "row" }, h("strong", { class: "small" }, `Still at ${secs(st.t)}`), place ? h("span", { class: "gate small" }, place.mode === "corners" ? `Click corner ${place.pts.length + 1} of 4 (top left, top right, bottom right, bottom left)` : "Click where the middle of the text goes") : null,
+        h("label", { class: "inline" }, "at", h("input", { type: "number", class: "num", step: 0.1, value: st.t, onchange: (ev) => getStill(Number(ev.target.value)) }), "s"),
+        h("button", { class: "ghost", onclick: () => { delete ui[stillKey]; delete ui[`place:${wk}`]; render(); } }, "Close")),
+      markable(st.png, W, H, { onPoint: onStillPoint, marks: [
+        { x: W * E.safe, y: H * E.safe, w: W * (1 - 2 * E.safe), h: H * (1 - 2 * E.safe), cls: "mark-safe" },
+        ...(place?.pts || []).map(([x, y]) => ({ x, y, r: 6, cls: "mark-pt" }))] })) : null,
     h("div", { class: "row", style: "margin-top:12px" },
       h("input", { "data-key": kk("note"), placeholder: "A note for this version (optional)", value: val(kk("note"), ""), oninput: (ev) => { drafts[kk("note")] = ev.target.value; } }),
       h("button", { disabled: !dirty && base.id === latest.id && !val(kk("note"), ""), onclick: save }, `Save as v${latest.version + 1}`),
       dirty ? h("button", { class: "ghost", onclick: () => { delete ui[wk]; render(); } }, "Discard changes") : null,
+      h("button", { class: "ghost", disabled: !w.items.length, onclick: () => getStill(0) }, "Still"),
       h("button", { class: "accent", disabled: dirty, title: dirty ? "Save first: an export is made from a saved version" : "", onclick: () => act(() => api("POST", `/api/edit-versions/${base.id}/export`), "Exporting in the background") }, `Export v${base.version}`)));
 }
+function repairPanel(E, A) {
+  const R = ui.repair ||= { source: "", t: 1, from: 0, to: "", clean: "", last: "", words: "", font: "liberation-sans-bold", mode: "box" };
+  const pics = [...E.clips, ...E.videos];
+  const s = pics.find((x) => `${x.source}:${x.id}` === R.source);
+  const loadFrame = () => act(async () => { const [source, id] = R.source.split(":"); R.frame = await api("POST", `/api/activations/${A.id}/source-frame`, { source, id, t: R.t }); });
+  const go = () => act(async () => {
+    const [source, id] = R.source.split(":");
+    const r = await api("POST", `/api/activations/${A.id}/repairs`, { source, id, from: R.from, to: R.to === "" ? s?.probe?.seconds : R.to, clean: R.clean, last: R.last, box: R.box, still_rows: R.rows, words: R.words, font: R.font });
+    r.notices.forEach((n) => toast(n));
+  }, "Repairing in the background; the result is a new clip");
+  const inp = (f, attrs = {}) => h("input", { class: "num", type: "number", step: 0.05, value: R[f] ?? "", ...attrs, onchange: (ev) => { R[f] = ev.target.value === "" ? "" : Number(ev.target.value); render(); } });
+  return h("details", { class: "film", open: !!R.source || undefined }, h("summary", {}, h("strong", {}, "Repair words the model wrote wrong")),
+    h("p", { class: "muted small" }, "For a nearly still shot where nothing passes in front of the words and there is a clean frame before they appear; light letters on a darker ground. It takes the background from the clean frame, follows tiny drift and slow light changes, and draws the right words with the same fade. The result is a new clip; the model's clip is never changed. If there's no such shot: cover the words with a solid box in Text on screen, or accept them."),
+    h("div", { class: "row" },
+      h("select", { onchange: (ev) => { R.source = ev.target.value; R.frame = null; R.box = R.rows = null; render(); } }, h("option", { value: "" }, "choose a clip"), pics.map((x) => h("option", { value: `${x.source}:${x.id}`, selected: R.source === `${x.source}:${x.id}` }, x.label))),
+      s ? [h("label", { class: "inline" }, "frame at", inp("t", { min: 0 }), "s"), h("button", { class: "ghost", onclick: loadFrame }, "Show the frame")] : null),
+    R.frame ? h("div", {},
+      h("div", { class: "row" }, h("span", { class: "small" }, "Drag on the picture to mark:"),
+        h("label", { class: "inline" }, h("input", { type: "radio", name: "rmode", checked: R.mode === "box", onchange: () => { R.mode = "box"; render(); } }), "the box around the wrong words"),
+        h("label", { class: "inline" }, h("input", { type: "radio", name: "rmode", checked: R.mode === "rows", onchange: () => { R.mode = "rows"; render(); } }), "a still band elsewhere (to follow drift)")),
+      h("div", { class: "still" }, markable(R.frame.png, R.frame.width, R.frame.height, {
+        onBox: (b) => { if (R.mode === "box") R.box = b; else R.rows = [b[1], b[3]]; render(); },
+        marks: [R.box && { x: R.box[0], y: R.box[1], w: R.box[2] - R.box[0], h: R.box[3] - R.box[1], cls: "mark-a" }, R.rows && { x: 0, y: R.rows[0], w: R.frame.width, h: R.rows[1] - R.rows[0], cls: "mark-band" }].filter(Boolean) })),
+      h("div", { class: "muted small" }, `box ${R.box ? R.box.join(", ") : "not marked"} · still band rows ${R.rows ? R.rows.join("–") : "not marked"} (clip pixels)`)) : null,
+    s ? h("div", {},
+      h("div", { class: "row" },
+        h("label", { class: "inline" }, "shot from", inp("from", { min: 0 }), "s"),
+        h("label", { class: "inline" }, "to", inp("to", { min: 0, placeholder: secs(s.probe?.seconds) }), "s"),
+        h("label", { class: "inline" }, "clean frame (before the words) at", inp("clean", { min: 0 }), "s"),
+        h("label", { class: "inline" }, "the words fully there at", inp("last", { min: 0, placeholder: "shot end" }), "s")),
+      h("div", { class: "row" },
+        h("input", { placeholder: "The right words, e.g. Preț mic", value: R.words, oninput: (ev) => { R.words = ev.target.value; } }),
+        h("select", { title: "a font close to the model's", onchange: (ev) => { R.font = ev.target.value; } }, Object.entries(E.fonts).map(([k, l]) => h("option", { value: k, selected: R.font === k }, l))),
+        h("button", { disabled: !R.box || !R.rows || R.clean === "", onclick: go }, "Repair (makes a new clip)"))) : null);
+}
+function soundPanel(E, A) {
+  const S = ui.swap ||= { picture: "", sound: "", offset: 0 };
+  const pics = [...E.clips, ...E.videos], sounds = [...E.sounds, ...pics.filter((x) => x.probe?.sound)];
+  const go = () => act(() => { const [ps, pid] = S.picture.split(":"), [ss, sid] = S.sound.split(":"); return api("POST", `/api/activations/${A.id}/sound-swaps`, { picture: { source: ps, id: pid }, sound: { source: ss, id: sid }, offset: S.offset }); }, "Putting the sound back; the result is a new clip");
+  return h("details", { class: "film", open: !!S.picture || undefined }, h("summary", {}, h("strong", {}, "Put repaired sound back under the untouched picture")),
+    h("p", { class: "muted small" }, "The picture is copied, not re-encoded; its md5 is compared before and after and must be the same, or nothing is kept. The result is a new clip."),
+    h("div", { class: "row" },
+      h("select", { onchange: (ev) => { S.picture = ev.target.value; render(); } }, h("option", { value: "" }, "the picture"), pics.map((x) => h("option", { value: `${x.source}:${x.id}`, selected: S.picture === `${x.source}:${x.id}` }, x.label))),
+      h("select", { onchange: (ev) => { S.sound = ev.target.value; render(); } }, h("option", { value: "" }, "the sound"), sounds.map((x) => h("option", { value: `${x.source}:${x.id}`, selected: S.sound === `${x.source}:${x.id}` }, `${x.label}${x.kind === "audio" ? " (sound file)" : ""}`))),
+      h("label", { class: "inline" }, "starts at", h("input", { type: "number", class: "num", step: 0.01, min: 0, value: S.offset, onchange: (ev) => { S.offset = Number(ev.target.value) || 0; } }), "s"),
+      h("button", { disabled: !S.picture || !S.sound, onclick: go }, "Put it back (makes a new clip)")));
+}
 const APPROVAL = { reading: "preparing the page (reading the DNA used)", waiting: "waiting for the approver", approved: "approved", changes: "changes asked" };
+function checksView(C) {
+  if (!C) return null;
+  const ok = (b) => h("span", { class: b ? "ok" : "gate" }, b ? "✓" : "✗");
+  const row = (label, good, text) => h("tr", {}, h("td", {}, good == null ? "" : ok(good)), h("td", {}, label), h("td", {}, text));
+  return h("details", {}, h("summary", { class: "small" }, "Checks (what a program can check)"),
+    h("table", { class: "register" },
+      row("size", C.size.ok, C.size.got),
+      row("length", C.seconds.ok, `${secs(C.seconds.got)} (expected ${secs(C.seconds.expected)})`),
+      row("frames", C.frames.ok, `${C.frames.got} (expected ${C.frames.expected})`),
+      row("sound", C.sound.ok, C.sound.present ? `mean ${C.sound.mean_db} dB, peak ${C.sound.max_db} dB${C.sound.silent ? " — silent" : ""}` : "no sound"),
+      row("black", C.black.length ? null : true, C.black.length ? C.black.map((b) => `${secs(b.start)}–${secs(b.end)}`).join(", ") + " (intended?)" : "none"),
+      row("loudness", null, C.loudness && Number.isFinite(C.loudness.i) ? `${C.loudness.i} LUFS, true peak ${C.loudness.tp} dBTP, range ${C.loudness.lra} LU · ${C.loudness.target}` : C.sound.silent ? "no reading: the sound is silent" : "not read"),
+      row("label in the first frame", C.label.first_frame, C.label.first_frame ? "present" : "NOT found"),
+      ...C.required.map((r) => row(`required: “${r.line}”`, r.on_screen ? true : null, r.on_screen ? `on screen (text ${r.on_screen})` : "not on screen (it may be spoken; a program can't check that)")),
+      ...C.texts.map((t) => row(`text ${t.n}`, t.inside_safe, t.edge))),
+    h("p", { class: "muted small" }, "A program can't check a finished gesture, a clipped consonant, or whether it's funny: look at the stills and the film."));
+}
 function exportView(x, E) {
   const live = x.status === "queued" || x.status === "rendering";
   const job = E.jobs.find((j) => j.payload?.exportId === x.id && j.status === "running");
@@ -1223,13 +1366,15 @@ function exportView(x, E) {
     h("div", { class: "panel-head" },
       h("strong", {}, `${E.edits.find((e) => e.id === x.edit_id)?.name || "Edit"} v${x.version}`),
       h("span", { class: "muted small" }, `${fmtTime(x.created_at)} · ${x.labels.join(" · ")}${x.approved_from ? " · the approved copy" : ""}`),
-      h("span", { class: `badge` }, x.status === "done" ? `${secs(x.probe?.seconds)} · ${x.probe?.width}×${x.probe?.height}` : live ? `${x.status}${job?.live ? `: ${job.live}` : "…"}` : x.status)),
+      h("span", { class: `badge` }, x.status === "done" ? `${secs(x.probe?.seconds)} · ${x.probe?.width}×${x.probe?.height} · ${x.probe?.fps} fps` : live ? `${x.status}${job?.live ? `: ${job.live}` : "…"}` : x.status)),
     x.status === "failed" ? h("div", { class: "conflict stop" }, x.error, h("button", { class: "ghost", onclick: () => act(() => api("POST", `/api/exports/${x.id}/again`), "Rendering again") }, "Render again")) : null,
     x.status === "done" ? h("div", { class: "export-body" },
       h("video", { src: `/exports/${x.id}`, controls: true, preload: "metadata", playsinline: true }),
       h("div", {},
-        h("div", { class: "muted small" }, `sha256 ${x.sha256.slice(0, 16)}… · ${(x.bytes / 1e6).toFixed(1)} MB`),
-        h("a", { href: `/exports/${x.id}?download=1` }, "Download MP4"),
+        h("div", { class: "muted small" }, `sha256 ${x.sha256.slice(0, 16)}… · ${x.bytes > 1e6 ? `${(x.bytes / 1e6).toFixed(1)} MB` : `${Math.round(x.bytes / 1e3)} KB`}`),
+        h("div", { class: "row" }, h("a", { href: `/exports/${x.id}?download=1` }, "Download MP4"), x.edit_json ? h("a", { href: `/exports/${x.id}/edit.json`, target: "_blank" }, "edit.json") : null),
+        x.checks?.stills ? h("div", { class: "stills" }, x.checks.stills.map((s) => h("figure", {}, h("img", { src: s.url, onclick: () => lightbox(s.url) }), h("figcaption", { class: "small muted" }, `${s.what} · ${secs(s.t)}`)))) : null,
+        checksView(x.checks),
         !x.approved_from && !x.approvals.length ? h("div", { style: "margin-top:10px" },
           h("button", { onclick: () => act(() => api("POST", `/api/exports/${x.id}/approvals`), "Sent: the approval page is being prepared") }, "Send for the talent's approval"),
           h("p", { class: "muted small" }, "Makes a link per talent for the approver named in their rules. Claude reads which DNA lines the film uses (a few cents).")) : null,

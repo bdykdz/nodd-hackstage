@@ -12,8 +12,8 @@ const LANES = { claude: 3, codex: 2, agy: 1, video: 4, render: 1 };
 const active = { claude: 0, codex: 0, agy: 0, video: 0, render: 0 };
 const TOOL = "COALESCE(json_extract(payload,'$.tool'),'codex')";
 const LANE_SQL = {
-  claude: "kind NOT IN ('draw','clip_submit','clip_poll','export_render')",
-  render: "kind = 'export_render'", // ffmpeg, one at a time
+  claude: "kind NOT IN ('draw','clip_submit','clip_poll','export_render','relabel','sound_swap')",
+  render: "kind IN ('export_render','relabel','sound_swap')", // ffmpeg, one at a time
   video: "kind IN ('clip_submit','clip_poll')", // waiting on OpenRouter, not on Claude
   codex: `kind = 'draw' AND ${TOOL} IN ('codex','free')`,
   agy: `kind = 'draw' AND ${TOOL} = 'agy'`,
