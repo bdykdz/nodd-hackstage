@@ -167,6 +167,18 @@ for (const [c, t] of [["edit_json", "TEXT"], ["edit_json_sha256", "TEXT"], ["rep
 addColumn("clips", "chosen_at", "TEXT");
 addColumn("edits", "film_id", "TEXT");
 addColumn("edit_versions", "summary", "TEXT");
+// Music, chosen per film at the brief (Seedance makes picture, voices, sounds and music in one track; its music can't be
+// taken out afterwards). Every change is a new row; the latest is the choice. Locked once a video for the film is bought.
+db.exec(`CREATE TABLE IF NOT EXISTS music_choices(
+  id TEXT PRIMARY KEY, activation_id TEXT NOT NULL, version INTEGER NOT NULL,
+  kind TEXT NOT NULL,          -- none | scene | client
+  note TEXT,                   -- scene: what is played or sung (optional)
+  song_id TEXT,                -- client: the uploaded file (a videos row, kind audio, origin song)
+  start_s REAL, end_s REAL, tempo_bpm REAL, title TEXT,
+  rights_confirmed INTEGER, confirmed_by TEXT, created_at TEXT NOT NULL, UNIQUE(activation_id, version))`);
+addColumn("clips", "music", "TEXT");          // the card's line on sound, as it stood when the card was made
+for (const [c, t] of [["music", "TEXT"], ["clean_file", "TEXT"], ["clean_sha256", "TEXT"], ["clean_bytes", "INTEGER"], ["clean_note", "TEXT"]]) addColumn("exports", c, t);
+addColumn("rights_register", "music", "TEXT");
 db.exec("UPDATE images SET tool = CASE source WHEN 'upload' THEN 'upload' ELSE 'codex' END WHERE tool IS NULL");
 db.exec("UPDATE images SET kind = CASE source WHEN 'upload' THEN 'upload' ELSE 'sheet' END WHERE kind IS NULL");
 db.exec("UPDATE image_prompts SET kind = 'free' WHERE kind IS NULL");

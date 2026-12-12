@@ -8,6 +8,7 @@ import { enqueue, jobView, registerHandler, setLive } from "./jobs.js";
 import { converse, craftNoteByTitle, craftNotes, imageBlock } from "./claude.js";
 import { httpError, readVerified } from "./media.js";
 import { today } from "./dates.js";
+import { musicForDirector, musicIssues } from "./music.js";
 import { SECTIONS, assertPictureAllowed, loadTalent } from "./talents.js";
 import { DIRECTOR_SYSTEM } from "./prompts.js";
 import { assertCanCreate, briefView, latestBrief, talentsOf } from "./activations.js";
@@ -156,6 +157,7 @@ async function openingMessage(a, t, film, m) {
   if (film.aspect_ratio) fixed.push(`The owner has fixed the shape: ${film.aspect_ratio}.`);
   if (film.resolution) fixed.push(`For this film the owner has set the resolution: ${film.resolution}.`);
   if (film.sound != null) fixed.push(`For this film the owner has set the sound: ${film.sound ? "on" : "off"}.`);
+  fixed.push(musicForDirector(a.id));
   if (fixed.length) blocks.push({ type: "text", text: fixed.join("\n") });
   return blocks;
 }
@@ -292,6 +294,7 @@ export async function dryRun(conv, filmJSON) {
     if (l && !prompts.some((p) => p.includes(l))) issues.push(`The script line “${line.line}”${line.who ? ` (${line.who})` : ""} is in no prompt word for word.`);
   }
   for (const r of b.required) if (!prompts.some((p) => p.includes(squash(r)))) issues.push(`The required wording “${r}” is in no prompt.`);
+  issues.push(...musicIssues(a.id, requests));
   return { requests, issues, priced, film };
 }
 

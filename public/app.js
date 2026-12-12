@@ -676,6 +676,7 @@ function renderActivation() {
       h("div", { class: "title" }, h("h1", {}, A.brand?.name, " × ", data.talents.map((t) => t.name).join(" & ")),
         h("div", { class: "muted" }, [A.brand?.category, data.talents.length > 1 ? "crossover" : null].filter(Boolean).join(" · "), ` · Claude on this activation ≈ ${usd(data.costs.usd)}`))),
     briefPanel(cur),
+    musicPanel(),
     checkPanel(cur),
     h("div", { class: "cols", style: "margin-top:16px" }, wishesPanel(), filesPanel()),
     ideasPanel(ready, why),
@@ -715,6 +716,79 @@ function briefPanel(cur) {
         [["REQUIRED", shown.required], ["ALLOWED", shown.allowed], ["NOT TO BE CLAIMED", shown.not_claimed], ["ASSUMED — to confirm", shown.assumed]].map(([l, xs]) => h("div", {}, h("h3", {}, l),
         h("ul", {}, xs.length ? xs.map((x) => h("li", { style: "white-space:pre-wrap" }, x)) : h("li", { class: "muted" }, "(none)")))),
         h("p", { class: "muted small", style: "margin-top:10px" }, `Brand as recorded with this version: ${shown.brand.name}${shown.brand.category ? ` (${shown.brand.category})` : ""}${shown.brand.restrictions ? ` · restrictions: ${shown.brand.restrictions}` : ""}`))));
+}
+// ---------- music, chosen per film at the brief ----------
+const mmss = (x) => { const v = Math.max(0, Number(x) || 0); return `${Math.floor(v / 60)}:${(v % 60).toFixed(1).padStart(4, "0")}`; };
+function waveform(songId, seconds, start, end, onPick) {
+  const W = 760, H = 80;
+  const c = h("canvas", { width: W, height: H, class: "waveform" });
+  const pk = ui[`peaks:${songId}`];
+  if (!pk) api("GET", `/api/videos/${songId}/peaks`).then((p) => { ui[`peaks:${songId}`] = p; render(); }).catch((e) => toast(e.message, true));
+  const draw = (a, b) => {
+    const g = c.getContext("2d");
+    g.clearRect(0, 0, W, H);
+    const sx = (t) => (t / seconds) * W;
+    if (a != null && b != null) { g.fillStyle = "rgba(90,160,120,.25)"; g.fillRect(sx(Math.min(a, b)), 0, Math.abs(sx(b) - sx(a)), H); }
+    g.fillStyle = "#7a8a99";
+    (pk?.peaks || []).forEach((v, i, arr) => { const x = (i / arr.length) * W, y = v * (H / 2 - 2); g.fillRect(x, H / 2 - y, Math.max(1, W / arr.length - 0.3), 2 * y || 1); });
+    if (a != null) { g.fillStyle = "#2a7"; g.fillRect(sx(a) - 1, 0, 2, H); }
+    if (b != null) { g.fillStyle = "#c53"; g.fillRect(sx(b) - 1, 0, 2, H); }
+  };
+  setTimeout(() => draw(start, end));
+  let from = null;
+  const t = (e) => { const r = c.getBoundingClientRect(); return Math.round(Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * seconds * 10) / 10; };
+  c.addEventListener("mousedown", (e) => { from = t(e); draw(from, from); });
+  c.addEventListener("mousemove", (e) => { if (from != null) draw(from, t(e)); });
+  const done = (e) => { if (from == null) return; const to = t(e); const a = Math.min(from, to), b = Math.max(from, to); from = null; if (b - a >= 0.5) onPick(a, b); else draw(start, end); };
+  c.addEventListener("mouseup", done); c.addEventListener("mouseleave", done);
+  return c;
+}
+function musicPanel() {
+  const M = data.music;
+  if (!M) return null;
+  const A = data.activation, k = (f) => `music:${A.id}:${f}`, cur = M.choice;
+  const kind = val(k("kind"), cur.kind);
+  const song = M.songs.find((s) => s.id === val(k("song"), cur.song_id || M.songs[0]?.id)) || null;
+  const start = Number(val(k("start"), cur.song_id === song?.id && cur.start_s != null ? cur.start_s : 0));
+  const end = Number(val(k("end"), cur.song_id === song?.id && cur.end_s != null ? cur.end_s : Math.min(song?.probe.seconds || 0, 30)));
+  const save = () => act(() => api("PUT", `/api/activations/${A.id}/music`, { kind, note: val(k("note"), cur.note || ""), song_id: song?.id, start_s: start, end_s: end, tempo_bpm: val(k("bpm"), cur.tempo_bpm ?? ""),
+    title: val(k("title"), cur.title || ""), rights_confirmed: val(k("rights"), !!cur.rights_confirmed), confirmed_by: val(k("who"), cur.confirmed_by || "") })
+    .then((r) => { if (r.unchanged) toast("Nothing changed"); clear(...["kind", "note", "song", "start", "end", "bpm", "title", "rights", "who"].map(k)); }), "Music saved as a new version");
+  const upload = async (f) => {
+    ui.musicUp = `Uploading ${f.name}…`; render();
+    try {
+      const r = await fetch(`/api/activations/${A.id}/videos?song=1&name=${encodeURIComponent(f.name)}`, { method: "POST", body: f, headers: { "content-type": "application/octet-stream" } });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+      drafts[k("song")] = j.id; clear(k("start"), k("end")); toast(`${f.name} uploaded`);
+    } catch (e) { toast(`${f.name}: ${e.message}`, true); }
+    ui.musicUp = null; await refresh();
+  };
+  const playFragment = () => { const a = document.getElementById(`mus-audio-${A.id}`); if (!a) return; a.currentTime = start; a.play(); const stop = () => { if (a.currentTime >= end) { a.pause(); a.removeEventListener("timeupdate", stop); } }; a.addEventListener("timeupdate", stop); };
+  const desc = { none: "Only voices and the sounds of each place. Music, if any, is added in editing or when posting.", scene: "Someone plays or sings it in the film (a band, a radio); the video model makes it, and it can't be taken out afterwards.", client: "You upload the client's song and pick the fragment; it is laid on in editing, and the video model makes no music." };
+  return h("section", { class: "panel" },
+    h("div", { class: "panel-head" }, h("h2", {}, "Music"), h("span", { class: "muted small" }, `Seedance makes picture, voices, sounds and music in one track, and music it makes can't be taken out afterwards, so it's chosen here, per film. Now: ${cur.label}${cur.version ? ` (v${cur.version})` : " (the default)"}.`)),
+    M.locked ? h("div", { class: "conflict info" }, M.locked) : null,
+    h("div", { class: "music-kinds" }, Object.entries(M.kinds).map(([key, label]) => h("label", { class: "inline music-kind" },
+      h("input", { type: "radio", name: `music-${A.id}`, checked: kind === key, disabled: !!M.locked, onchange: () => { drafts[k("kind")] = key; render(); } }), h("strong", {}, label), h("span", { class: "muted small" }, ` — ${desc[key]}`)))),
+    kind === "scene" ? h("div", {}, h("label", {}, "What is played or sung (optional; shown on the cards)"), field(k("note"), cur.note || "", { placeholder: "e.g. lăutari play a sârbă in the hall" })) : null,
+    kind === "client" ? h("div", { class: "music-client" },
+      h("div", { class: "row" },
+        M.songs.length ? h("select", { disabled: !!M.locked, onchange: (e) => { drafts[k("song")] = e.target.value; clear(k("start"), k("end")); render(); } }, M.songs.map((s) => h("option", { value: s.id, selected: s.id === song?.id }, `${s.name} · ${mmss(s.probe.seconds)}`))) : h("span", { class: "muted small" }, "No song uploaded yet."),
+        M.locked ? null : h("label", { class: "inline" }, "Upload the client's song", h("input", { type: "file", accept: "audio/*,.wav,.mp3,.m4a,.aac,.flac,.ogg", onchange: (e) => e.target.files[0] && upload(e.target.files[0]) })),
+        ui.musicUp ? h("span", { class: "muted small" }, ui.musicUp) : null),
+      song ? h("div", {},
+        h("p", { class: "small" }, "Drag across the waveform to pick the fragment."),
+        waveform(song.id, song.probe.seconds, start, end, (a, b) => { drafts[k("start")] = String(a); drafts[k("end")] = String(b); render(); }),
+        h("div", { class: "row small" }, `Fragment: ${mmss(start)} – ${mmss(end)} (${(end - start).toFixed(1)} s)`,
+          h("label", { class: "inline" }, "Start (s)", field(k("start"), String(start), { type: "number" })), h("label", { class: "inline" }, "End (s)", field(k("end"), String(end), { type: "number" })),
+          h("button", { class: "ghost", onclick: playFragment }, "▶ Play the fragment"), h("audio", { id: `mus-audio-${A.id}`, src: `/videos/${song.id}`, preload: "metadata" })),
+        h("div", { class: "row" }, h("label", { class: "inline" }, "Title (optional)", field(k("title"), cur.title || "")), h("label", { class: "inline" }, "Tempo, BPM (if known)", field(k("bpm"), cur.tempo_bpm != null ? String(cur.tempo_bpm) : "", { type: "number" }))),
+        h("label", { class: "inline" }, h("input", { type: "checkbox", checked: val(k("rights"), !!cur.rights_confirmed), onchange: (e) => { drafts[k("rights")] = e.target.checked; } }), " The client confirmed the rights to the master and the composition"),
+        h("label", { class: "inline" }, "Confirmed by", field(k("who"), cur.confirmed_by || "", { placeholder: "name, role, how (e.g. email of 10 Dec)" }))) : null) : null,
+    M.locked ? null : h("div", { class: "row", style: "margin-top:8px" }, h("button", { class: "primary", onclick: save }, "Save the music choice"),
+      h("span", { class: "muted small" }, "The author and the director get it as a fact. It can change until a video is bought.")),
+    M.history.length > 1 ? h("details", {}, h("summary", { class: "small" }, `Earlier choices (${M.history.length - 1})`), h("ul", { class: "small" }, M.history.slice(1).map((m) => h("li", {}, `v${m.version} · ${fmtTime(m.created_at)} · ${m.label}${m.song ? `: ${m.song.name}, ${mmss(m.start_s)}–${mmss(m.end_s)}, confirmed by ${m.confirmed_by}` : m.note ? `: ${m.note}` : ""}`)))) : null);
 }
 function checkPanel(cur) {
   if (!cur) return null;
@@ -963,6 +1037,7 @@ function clipCard(c, { keySet = data.keySet } = {}) {
       h("div", { class: "spacer" }), h("span", { class: "muted small" }, fmtTime(c.created_at)),
       open ? null : h("button", { class: "ghost", onclick: () => { ui.clipOpen = c.id; render(); } }, "Open")),
     c.error ? h("div", { class: `conflict ${c.status === "unknown" || c.status === "refused_face" ? "stop" : "notice"}` }, c.error) : null,
+    c.music ? h("p", { class: "small sound-line" }, h("strong", {}, "Sound: "), c.music) : null,
     c.file ? h("div", { class: "clip-film" }, h("video", { src: `/clips/${c.id}`, controls: true, preload: "metadata" }),
       p ? h("p", { class: "small" }, "What arrived: ", p.error || `${p.seconds} s · ${p.width}×${p.height} · ${p.sound ? "with sound" : "silent"}`,
         p.error ? "" : h("span", { class: "muted" }, ` (card: ${rq.duration} s · ${c.size.replace("x", "×")} · ${"generate_audio" in rq ? (rq.generate_audio ? "with sound" : "silent") : "with sound"})`)) : null) : null,
@@ -1174,9 +1249,28 @@ function editPanel() {
     E.exports.map((x) => exportView(x, E)),
     h("h3", { style: "margin-top:18px" }, "Rights register"),
     E.register.length ? h("table", { class: "register" },
-      h("tr", {}, ["Date", "Talent", "Film", "Brand", "Approver", "Providers that saw the avatar"].map((t) => h("th", {}, t))),
-      E.register.map((r) => h("tr", {}, h("td", {}, r.date), h("td", {}, r.talent_name), h("td", {}, r.film, h("div", { class: "muted small" }, `${r.export_id} · sha256 ${r.export_sha256.slice(0, 12)}…`)), h("td", {}, r.brand || ""), h("td", {}, r.approver),
+      h("tr", {}, ["Date", "Talent", "Film", "Brand", "Approver", "Music", "Providers that saw the avatar"].map((t) => h("th", {}, t))),
+      E.register.map((r) => h("tr", {}, h("td", {}, r.date), h("td", {}, r.talent_name), h("td", {}, r.film, h("div", { class: "muted small" }, `${r.export_id} · sha256 ${r.export_sha256.slice(0, 12)}…`)), h("td", {}, r.brand || ""), h("td", {}, r.approver), h("td", { class: "small" }, r.music?.text || "not recorded"),
         h("td", {}, r.providers.length ? r.providers.map((p) => h("div", {}, h("strong", {}, p.provider), ` — ${p.evidence}`)) : "none", h("div", { class: "muted small", title: r.method }, "how this was worked out"))))) : h("p", { class: "muted small" }, "No approvals yet."));
+}
+function musicTrackView(w, kk, num, T) {
+  const M = data.music?.choice;
+  if (w.music_in_film || M?.kind === "scene") return h("div", { class: "conflict info" }, `The music is in the film (music in the scene${M?.note ? `: ${M.note}` : ""}): the video model made it with the voices, so it can't be removed, and exports have no clean version.`);
+  const m = w.music;
+  if (!m) return h("div", { class: "row" }, h("span", { class: "muted small" }, M?.kind === "client" ? "Empty." : "Empty: no music in the film. (The clean export sounds the same as the complete one.)"),
+    M?.kind === "client" && M.song ? h("button", { onclick: () => { w.music = { id: M.song.id, name: M.song.name, from: M.start_s, to: M.end_s, at: 0, level: -10, duck: true, fade_in: 0.5, fade_out: 1.5 }; render(); } }, `Put the client's fragment on (${M.song.name}, ${mmss(M.start_s)}–${mmss(M.end_s)})`) : null);
+  const len = Math.max(0, Math.min(m.to - m.from, T - m.at));
+  return h("div", { class: "music-track" },
+    h("div", { class: "small" }, h("strong", {}, m.name || "music"), ` · fragment ${mmss(m.from)}–${mmss(m.to)} · in the film from ${secs(m.at)} to ${secs(m.at + len)}${m.to - m.from > T - m.at ? " (cut at the film's end)" : ""}`),
+    h("div", { class: "row" },
+      h("label", { class: "inline" }, "starts at", h("input", { type: "range", min: 0, max: Math.max(0, T - 0.5), step: 0.1, value: m.at, oninput: (ev) => { m.at = Number(ev.target.value); ev.target.nextSibling.textContent = ` ${m.at.toFixed(1)} s`; }, onchange: () => render() }), h("span", {}, ` ${Number(m.at).toFixed(1)} s`)),
+      h("label", { class: "inline" }, "level", h("input", { type: "range", min: -40, max: 6, step: 1, value: m.level, oninput: (ev) => { m.level = Number(ev.target.value); ev.target.nextSibling.textContent = ` ${m.level} dB`; }, onchange: () => render() }), h("span", {}, ` ${m.level} dB`))),
+    h("div", { class: "row" },
+      h("label", { class: "inline" }, "fragment from", num(m, "from", kk("mfrom"), 0.1, { min: 0 }), "to", num(m, "to", kk("mto"), 0.1, { min: 0 })),
+      h("label", { class: "inline" }, "fade in", num(m, "fade_in", kk("mfi"), 0.1, { min: 0, max: 10 }), "out", num(m, "fade_out", kk("mfo"), 0.1, { min: 0, max: 10 }), "s"),
+      h("label", { class: "inline" }, h("input", { type: "checkbox", checked: m.duck !== false, onchange: (ev) => { m.duck = ev.target.checked; render(); } }), "lowered under speech"),
+      h("button", { class: "ghost", onclick: () => { w.music = null; render(); } }, "Remove the track")),
+    h("p", { class: "muted small" }, "Every export makes two files: complete, and clean (without this track) for posting where a platform sound is added."));
 }
 function editView(e, E) {
   const A = data.activation;
@@ -1258,6 +1352,8 @@ function editView(e, E) {
         h("div", { class: "row" },
           h("button", { onclick: () => { w.items.push({ source: s.source, id: s.id, in: 0, out: s.probe?.seconds ?? 0, fit: null }); render(); } }, "+ add"),
           s.source === "video" ? h("button", { class: "ghost", onclick: () => act(() => api("DELETE", `/api/videos/${s.id}`), "Hidden") }, "Hide") : null)))) : h("p", { class: "muted small" }, "No finished clips or uploads yet.")),
+    h("h4", {}, "Music track"),
+    musicTrackView(w, kk, num, T),
     h("h4", {}, "Text on screen"),
     h("p", { class: "muted small" }, `Drawn by Pillow in a font that has every Romanian letter (each glyph is checked), laid over by FFmpeg. Cedillas (ş ţ) are turned into commas (ș ț) when you save. Safe area: ${H > W ? "out of the top 7%, the bottom 20% and the right 10% (platform buttons and caption), 5% on the left" : "5% from each edge"}.`),
     w.texts.map((t, i) => h("div", { class: "textrow" },
@@ -1377,7 +1473,11 @@ function exportView(x, E) {
       h("video", { src: `/exports/${x.id}`, controls: true, preload: "metadata", playsinline: true }),
       h("div", {},
         h("div", { class: "muted small" }, `sha256 ${x.sha256.slice(0, 16)}… · ${x.bytes > 1e6 ? `${(x.bytes / 1e6).toFixed(1)} MB` : `${Math.round(x.bytes / 1e3)} KB`}`),
-        h("div", { class: "row" }, h("a", { href: `/exports/${x.id}?download=1` }, "Download MP4"), x.edit_json ? h("a", { href: `/exports/${x.id}/edit.json`, target: "_blank" }, "edit.json") : null),
+        h("div", { class: "row" }, h("a", { href: `/exports/${x.id}?download=1` }, "Download MP4 (complete)"),
+          x.clean_file ? h("a", { href: `/exports/${x.id}/clean?download=1` }, "Download MP4 (clean, without the music added in editing)") : null,
+          x.edit_json ? h("a", { href: `/exports/${x.id}/edit.json`, target: "_blank" }, "edit.json") : null),
+        x.clean_note ? h("div", { class: x.clean_file ? "muted small" : "conflict info" }, x.clean_file ? `Clean version: ${x.clean_note}.` : x.clean_note) : null,
+        x.music ? h("div", { class: "small" }, h("strong", {}, "Music: "), x.music.text) : null,
         x.checks?.stills ? h("div", { class: "stills" }, x.checks.stills.map((s) => h("figure", {}, h("img", { src: s.url, onclick: () => lightbox(s.url) }), h("figcaption", { class: "small muted" }, `${s.what} · ${secs(s.t)}`)))) : null,
         checksView(x.checks),
         !x.approved_from && !x.approvals.length ? h("div", { style: "margin-top:10px" },

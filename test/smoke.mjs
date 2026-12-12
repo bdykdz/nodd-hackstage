@@ -368,7 +368,7 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
   const ready = (id) => tdb.prepare("UPDATE approvals SET status='waiting', dna_error=NULL, dna_used=? WHERE id=?").run(JSON.stringify([{ ...dnaLine, where: "in the second shot" }]), id); // what Claude would have written
   ready(ap1.id);
   r = await call("GET", `/api/approve/${ap1.token}`);
-  check("the approver's page has the film, the treatment and the DNA used", r.status === 200 && r.body.treatment.text === act.treatments[0].text && r.body.dna[0].text === dnaLine.text && r.body.filmUrl === `/a/${ap1.token}/film` && r.body.approver === "Ana (team)");
+  check("the approver's page has the film, the treatment, the DNA used and the music", r.status === 200 && r.body.treatment.text === act.treatments[0].text && r.body.dna[0].text === dnaLine.text && r.body.filmUrl === `/a/${ap1.token}/film` && r.body.approver === "Ana (team)" && r.body.music?.text === "No music.");
   const pg = await fetch(`${B}/a/${ap1.token}`);
   check("the approver's page is a phone page", pg.status === 200 && /width=device-width/.test(await pg.text()));
   const af = await fetch(`${B}/a/${ap1.token}/film`, { headers: { range: "bytes=0-9" } });
@@ -392,7 +392,7 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
   check("approved", r.status === 200 && r.body.status === "approved");
   E = (await call("GET", `/api/activations/${actId}/edits`)).body;
   const reg = E.register[0];
-  check("approval writes a line in the rights register: talent, film, brand, date, approver, providers", E.register.length === 1 && reg.talent_id === syn.id && reg.talent_name === tone("SELECT name FROM talents WHERE id=?", syn.id).name && reg.film === "Edit 1 v4" && reg.brand === brand.name
+  check("approval writes a line in the rights register: talent, film, brand, date, approver, providers, music", E.register.length === 1 && reg.music?.kind === "none" && reg.talent_id === syn.id && reg.talent_name === tone("SELECT name FROM talents WHERE id=?", syn.id).name && reg.film === "Edit 1 v4" && reg.brand === brand.name
     && reg.date === new Date().toISOString().slice(0, 10) && reg.approver === "Ana (team)" && Array.isArray(reg.providers) && /records/.test(reg.method) && reg.export_sha256 === x3.sha256, JSON.stringify(reg));
   const copy = E.exports.find((x) => x.approved_from === x3.id);
   const xc = await waitExport(copy.id);
@@ -433,6 +433,60 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
     && JSON.stringify(JSON.parse(tone("SELECT payload FROM jobs WHERE id=?", r.body.job.id).payload).clips) === JSON.stringify([c1.id]));
   rj = await waitJob(r.body.job.id);
   check("…which reads the film and then asks Claude (off here, so it fails and says so)", rj.status === "failed" && /Claude calls are off/.test(rj.error), rj.error);
+
+  // --- texts wrap without parting a number from what belongs to it
+  fs.writeFileSync(ovJob, JSON.stringify({ W: 720, H: 1280, safe: { l: 0.05, t: 0.07, r: 0.10, b: 0.20 }, labels: null, texts: [
+    { text: "Cablul Firul USB-C, 2 metri, împletit. 49 de lei.", font_file: path.join(ROOT, "assets/fonts/SourceSans3-Semibold.ttf"), size_px: 36, position: "bottom", color: "#ffffff", file: path.join(ovDir, "w1.png") },
+    { text: "Reducere de 30 % azi la tot, doar 2 metri", font_file: SS3, size_px: 70, position: "middle", color: "#ffffff", file: path.join(ovDir, "w2.png") }] }));
+  const wr = JSON.parse(execFileSync("python3", ["-I", path.join(ROOT, "server/letters.py"), PYP, ovJob]).toString()).texts;
+  check("wrapping keeps a number with what belongs to it (“49 de lei”, “2 metri”, “30 %”)", wr[0].lines.at(-1) === "49 de lei." && wr[0].lines[0].includes("2 metri") && wr[1].lines.some((l) => l.endsWith("30 %")) && wr[1].lines.some((l) => l.startsWith("2 metri") || l.endsWith("2 metri")), JSON.stringify(wr.map((t) => t.lines)));
+
+  // --- music, chosen per film at the brief
+  const MU = await import(path.join(ROOT, "server/music.js"));
+  tdb.prepare("UPDATE clips SET film_id=NULL WHERE film_id=?").run(fid); // (the auto-edit test above used a bought card; set aside until the lock test)
+  let mus = (await call("GET", `/api/activations/${actId}/music`)).body;
+  check("music starts as “No music in the film”", mus.choice?.kind === "none" && mus.choice.default && !mus.locked, JSON.stringify(mus));
+  r = await call("GET", `/api/activations/${actId}/director/preview?treatment_id=${mine.id}`);
+  check("the director is told there's no music, and its prompts must say so", /The owner has chosen the music: no music in the film/.test(r.body.text) && /every prompt must say there is no music at all/.test(r.body.text));
+  check("a “no music” prompt that asks for music is said in the check message", MU.musicIssues(actId, [{ name: "s1", spec: { prompt: "A hall. Lăutari play a sârbă. She laughs." } }, { name: "s2", spec: { prompt: "A kitchen. No music at all, only the kettle." } }]).length === 1
+    && /s1 asks for music.*sârbă/.test(MU.musicIssues(actId, [{ name: "s1", spec: { prompt: "A hall. Lăutari play a sârbă. She laughs." } }])[0]));
+  check("a card's line on sound: voices and ambience, no music", MU.musicLine(actId) === "voices and ambience, no music");
+  const songFile = path.join(DATA, "song.wav");
+  execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=330:duration=20", "-f", "lavfi", "-i", "sine=frequency=495:duration=20", "-filter_complex", "amix=inputs=2", "-ar", "44100", songFile]);
+  const song = (await (await fetch(`${B}/api/activations/${actId}/videos?song=1&name=client-song.wav`, { method: "POST", body: fs.readFileSync(songFile) })).json());
+  check("the client's song is uploaded and kept with its hash", song.origin === "song" && song.kind === "audio" && /^[0-9a-f]{64}$/.test(song.sha256));
+  const pk = (await call("GET", `/api/videos/${song.id}/peaks`)).body;
+  check("its waveform comes as peaks to pick the fragment on", pk.peaks?.length === 1000 && Math.abs(pk.seconds - 20) < 0.1 && Math.max(...pk.peaks) > 0.05, JSON.stringify(pk).slice(0, 300));
+  r = await call("PUT", `/api/activations/${actId}/music`, { kind: "client", song_id: song.id, start_s: 2, end_s: 8 });
+  check("the client's song needs the rights confirmed, and by whom", r.status === 400 && /rights/.test(r.body.error));
+  r = await call("PUT", `/api/activations/${actId}/music`, { kind: "client", song_id: song.id, start_s: 2, end_s: 25, rights_confirmed: true, confirmed_by: "Ioana P." });
+  check("the fragment must be inside the song", r.status === 400 && /fragment/.test(r.body.error));
+  r = await call("PUT", `/api/activations/${actId}/music`, { kind: "client", song_id: song.id, start_s: 2, end_s: 8, tempo_bpm: 120, title: "Cântec de probă", rights_confirmed: true, confirmed_by: "Ioana P. (client), email" });
+  check("the client's song is saved as a new version of the choice", r.status === 200 && r.body.choice.kind === "client" && r.body.choice.version === 1 && r.body.choice.length_s === 6);
+  r = await call("GET", `/api/activations/${actId}/director/preview?treatment_id=${mine.id}`);
+  check("with the client's song the director gets the fragment's length and tempo, and no music in the prompts", /the client's song, “Cântec de probă”.*fragment of 6 s.*120 BPM \(a beat every 0\.5 s\).*every prompt must say there is no music at all/.test(r.body.text), r.body.text.slice(-700));
+  check("the author gets the choice as a fact", /The client's song, “Cântec de probă”: a fragment of 6 s at 120 BPM, added in editing/.test(MU.musicForAuthor(actId)));
+  // the edit's music track, and the two files every export makes
+  const evm = (await call("POST", `/api/edits/${ed.id}/versions`, { spec: { ...ev3.spec, music: { id: song.id, from: 2, to: 8, at: 0.5, level: -6 } } })).body;
+  check("the edit keeps a music track: fragment, place, level, ducking and fades", evm.spec.music.at === 0.5 && evm.spec.music.level === -6 && evm.spec.music.duck === true && evm.spec.music.fade_in === 0.5 && evm.spec.music_in_film === false);
+  const xm = await waitExport((await call("POST", `/api/edit-versions/${evm.id}/export`)).body.id);
+  const amd5 = (f) => execFileSync("ffmpeg", ["-v", "error", "-i", f, "-map", "0:a", "-f", "md5", "-"]).toString().trim();
+  const vmd5 = (f) => execFileSync("ffmpeg", ["-v", "error", "-i", f, "-map", "0:v", "-c", "copy", "-f", "md5", "-"]).toString().trim();
+  const xmFile = path.join(DATA, "exports", xm.file), xmClean = path.join(DATA, "exports", xm.clean_file || "none");
+  check("an export makes two files: complete, and clean (same picture, without the music added in editing)", xm.status === "done" && fs.existsSync(xmClean) && vmd5(xmFile) === vmd5(xmClean) && amd5(xmFile) !== amd5(xmClean)
+    && (await fetch(`${B}/exports/${xm.id}/clean`)).status === 200 && xm.checks.clean.made && /without/.test(xm.clean_note), JSON.stringify(xm.error || xm.checks?.clean));
+  check("the export records which music: song, fragment, who confirmed", xm.music.kind === "client" && xm.music.from === 2 && xm.music.to === 8 && xm.music.confirmed_by === "Ioana P. (client), email" && /Cântec de probă/.test(xm.music.text));
+  const xn = await waitExport((await call("POST", `/api/edit-versions/${ev3.id}/export`)).body.id);
+  check("without a music track the clean file sounds the same as the complete one", xn.status === "done" && xn.clean_file && amd5(path.join(DATA, "exports", xn.file)) === amd5(path.join(DATA, "exports", xn.clean_file)));
+  r = await call("PUT", `/api/activations/${actId}/music`, { kind: "scene", note: "a radio plays a hora" });
+  check("“music is in the scene”: the card says so", r.status === 200 && MU.musicLine(actId) === "music in the scene: a radio plays a hora");
+  const evs = (await call("POST", `/api/edits/${ed.id}/versions`, { spec: ev3.spec })).body;
+  const xs = await waitExport((await call("POST", `/api/edit-versions/${evs.id}/export`)).body.id);
+  check("with music in the scene there's no clean version, and the export says so", xs.status === "done" && !xs.clean_file && /no clean version/.test(xs.clean_note) && evs.spec.music_in_film === true && xs.music.kind === "scene" && /can't be removed/.test(xs.music.text));
+  tdb.prepare("UPDATE clips SET film_id=? WHERE id=?").run(fid, c1.id); // a real, approved card for this film: a video was bought
+  r = await call("PUT", `/api/activations/${actId}/music`, { kind: "none" });
+  mus = (await call("GET", `/api/activations/${actId}/music`)).body;
+  check("once a video is bought the choice is locked: music in the scene stays in the film", r.status === 409 && /in the film/.test(r.body.error) && /locked/.test(mus.locked) && mus.choice.kind === "scene");
 
   // --- the director (docs/craft/director.md): exact texts, notes, moves
   const DIR = await import(path.join(ROOT, "server/director.js"));

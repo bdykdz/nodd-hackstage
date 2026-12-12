@@ -7,6 +7,7 @@ import { enqueue, jobView, registerHandler, setLive } from "./jobs.js";
 import { converse, craftNoteByTitle, craftNotes, imageBlock } from "./claude.js";
 import { httpError, readVerified } from "./media.js";
 import { today } from "./dates.js";
+import { musicForAuthor } from "./music.js";
 import { assertPictureAllowed, loadTalent } from "./talents.js";
 import {
   BEGINNINGS_SYSTEM, COLLEAGUE_SYSTEM, CRITIC_SYSTEM, GO_ON, READERS_PREFIX, STARTING_POINTS_MINE, STARTING_POINTS_USER,
@@ -56,7 +57,7 @@ export const apiMessages = (convId) => messagesOf(convId).map((m) => ({ role: m.
 /** "THE BRIEF", an empty line, the brief; then the talent(s); then brand, wishes and files when there are any. */
 function briefAndTalent(b) {
   const talents = talentsOf(b.activation_id);
-  const blocks = [{ type: "text", text: `THE BRIEF\n\n${briefJSON(b)}` }, ...talentBlocks(talents)];
+  const blocks = [{ type: "text", text: `THE BRIEF\n\n${briefJSON(b)}` }, { type: "text", text: musicForAuthor(b.activation_id) }, ...talentBlocks(talents)];
   const brand = JSON.parse(b.brand_snapshot);
   blocks.push({ type: "text", text: `THE BRAND\n\n${brandText(brand)}` });
   const wishes = wishesText(b.activation_id);

@@ -26,6 +26,7 @@ import { askJSON } from "./claude.js";
 import { PROVIDERS, SECTIONS, loadTalent, talentContext } from "./talents.js";
 import { latestBrief, talentsOf } from "./activations.js";
 import { today } from "./dates.js";
+import { musicOf, musicRecord } from "./music.js";
 
 const VIDEO_DIR = path.join(DATA, "videos");
 const EXPORT_DIR = path.join(DATA, "exports");
@@ -124,7 +125,7 @@ export function probe(p) {
 }
 
 // ---------- uploads (raw body, streamed to disk): clips, and sound to put back under a picture ----------
-export async function uploadVideo(req, activationId, rawName) {
+export async function uploadVideo(req, activationId, rawName, origin = "upload") {
   live("activations", activationId, "activation");
   const name = String(rawName || "clip.mp4").replace(/[\u0000-\u001f]/g, "").slice(0, 200) || "clip.mp4";
   const ext = path.extname(name).toLowerCase();
@@ -146,11 +147,12 @@ export async function uploadVideo(req, activationId, rawName) {
     if (!size) throw httpError(400, "The file was empty.");
     const pr = await probe(tmp);
     if (pr.error || !(pr.seconds > 0)) throw httpError(400, `That doesn't play (${pr.error || "no length"}).`);
-    if (!audio && pr.kind !== "video") throw httpError(400, "That file has no picture.");
+    if (origin === "song" && !pr.sound) throw httpError(400, "That file has no sound.");
+    if (!audio && origin !== "song" && pr.kind !== "video") throw httpError(400, "That file has no picture.");
     const file = `${id}${ext}`;
     storeOnce(tmp, path.join(VIDEO_DIR, file));
     return insert("videos", { id, activation_id: activationId, name, file, sha256: hash.digest("hex"), bytes: size, probe: JSON.stringify(pr),
-      kind: audio ? "audio" : "video", origin: "upload", created_at: now() });
+      kind: audio || origin === "song" ? "audio" : "video", origin, created_at: now() });
   } finally { fs.rmSync(tmp, { force: true }); }
 }
 on("DELETE", "/api/videos/:id", ({ params }) => { // hidden from the list; the file stays (an export may use it)
@@ -259,9 +261,24 @@ export function cleanSpec(aid, s = {}) {
     }
     return out;
   });
+  // the music track: a fragment of a sound file, placed in the film, at a level, lowered under speech, with fades
+  let music = null;
+  if (s.music && s.music.id) {
+    const v = one("SELECT * FROM videos WHERE id=? AND activation_id=? AND deleted_at IS NULL", String(s.music.id), aid);
+    const pr = v ? JSON.parse(v.probe || "{}") : null;
+    if (!v || !pr.sound) throw httpError(400, "The music track must be a sound file uploaded on this activation.");
+    const from = r2(Math.max(0, Number(s.music.from) || 0)), to = r2(s.music.to == null || s.music.to === "" ? pr.seconds : Number(s.music.to));
+    if (!(to > from) || to > pr.seconds + 0.05) throw httpError(400, `Music: the fragment must end after it starts, inside the file (${pr.seconds} s).`);
+    const at = r2(Number(s.music.at) || 0), level = r2(s.music.level == null || s.music.level === "" ? -10 : Number(s.music.level));
+    if (!(at >= 0)) throw httpError(400, "Music: it starts at 0 s or later in the film.");
+    if (!(level >= -40 && level <= 6)) throw httpError(400, "Music: the level is −40 to +6 dB.");
+    const fade = (k, d) => { const x = s.music[k] == null || s.music[k] === "" ? d : r2(Number(s.music[k])); if (!(x >= 0 && x <= 10)) throw httpError(400, "Music: fades are 0 to 10 s."); return x; };
+    music = { id: v.id, name: v.name, from, to, at, level, duck: s.music.duck !== false, fade_in: fade("fade_in", 0.5), fade_out: fade("fade_out", 1.5) };
+  }
+  const music_in_film = musicOf(aid).kind === "scene"; // made by the video model with the voices; it can't be taken out
   let treatment_id = s.treatment_id || null;
   if (treatment_id && !one("SELECT 1 FROM treatments WHERE id=? AND activation_id=?", treatment_id, aid)) throw httpError(400, "That treatment isn't on this activation.");
-  return { spec: { size, fps, items, texts, treatment_id }, notices };
+  return { spec: { size, fps, items, texts, music, music_in_film, treatment_id }, notices };
 }
 /** How long a piece runs in the film: whole frames (the doc's join), slowed, plus any held frame. */
 export function pieceFrames(it, fps) {
@@ -288,7 +305,8 @@ export function exportProblems(spec, aid) {
 function editJSON(e, v, extra = {}) {
   const spec = JSON.parse(v.spec);
   return JSON.stringify({ edit: e.name, edit_id: e.id, version: v.version, ...extra, size: spec.size, fps: spec.fps || DEFAULT_FPS, treatment_id: spec.treatment_id,
-    pieces: spec.items, texts: spec.texts.map((t) => ({ ...t, font_file: path.basename(FONTS[t.font || TEXT_FONT].file) })), safe_area: safeFor(spec.size) }, null, 2);
+    pieces: spec.items, texts: spec.texts.map((t) => ({ ...t, font_file: path.basename(FONTS[t.font || TEXT_FONT].file) })), safe_area: safeFor(spec.size),
+    music: spec.music || null, music_in_film: !!spec.music_in_film }, null, 2);
 }
 export function newVersion(e, spec, fields) {
   const v = (one("SELECT MAX(version) n FROM edit_versions WHERE edit_id=?", e.id).n || 0) + 1;
@@ -400,7 +418,8 @@ export function newExport(v, e, extraLabels = [], approvedFrom = null) {
   const id = newId("exp");
   const ej = `${id}.edit.json`;
   const sha = writeOnce(path.join(EXPORT_DIR, ej), editJSON(e, v, { export: id, labels }));
-  insert("exports", { id, edit_id: e.id, version_id: v.id, activation_id: e.activation_id, spec: v.spec, labels: JSON.stringify(labels),
+  const music = musicRecord(e.activation_id, JSON.parse(v.spec).music);
+  insert("exports", { id, edit_id: e.id, version_id: v.id, activation_id: e.activation_id, spec: v.spec, labels: JSON.stringify(labels), music: JSON.stringify(music),
     approved_from: approvedFrom, status: "queued", edit_json: ej, edit_json_sha256: sha, created_at: now() });
   enqueue("export_render", null, { exportId: id }, e.activation_id);
   return one("SELECT * FROM exports WHERE id=?", id);
@@ -421,7 +440,7 @@ on("POST", "/api/exports/:id/again", ({ params }) => { // a failed render: run t
 });
 
 /** The ffmpeg arguments for a spec: the doc's join(), then its overlay() for each text, then the label (no fade, no end). */
-export function ffmpegArgs(spec, inputs, overlays, labelsPng, out) {
+export function ffmpegArgs(spec, inputs, overlays, labelsPng, out, music = null, cleanAudio = null) {
   const [W, H] = spec.size.split("x").map(Number);
   const fps = spec.fps || DEFAULT_FPS;
   const T = total(spec);
@@ -455,9 +474,25 @@ export function ffmpegArgs(spec, inputs, overlays, labelsPng, out) {
   });
   args.push("-loop", "1", "-framerate", String(fps), "-t", String(T), "-i", labelsPng);
   f.push(`[${prev}][${k}:v]overlay=0:0,format=yuv420p[vout]`); // the AI label: no fade, no enable — from the first frame to the last
-  args.push("-filter_complex", f.join(";"), "-map", "[vout]", "-map", "[aout]",
+  k++;
+  // the music track (added in editing): its fragment, level and fades, placed at its time, lowered under the film's own sound
+  let amap = "[aout]";
+  if (spec.music && music) {
+    const m = spec.music, len = r2(Math.min(m.to - m.from, Math.max(0.1, T - m.at)));
+    args.push("-i", music.path);
+    f.push(`[aout]asplit=3[afilm][akey][aclean]`);
+    f.push(`[${k}:a:0]atrim=${m.from}:${r2(m.from + len)},asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,volume=${m.level}dB`
+      + `${m.fade_in ? `,afade=in:d=${Math.min(m.fade_in, len / 2)}` : ""}${m.fade_out ? `,afade=out:st=${r2(Math.max(0, len - Math.min(m.fade_out, len / 2)))}:d=${Math.min(m.fade_out, len / 2)}` : ""}`
+      + `,adelay=${Math.round(m.at * 1000)}:all=1,apad,atrim=0:${T}[mus]`);
+    if (m.duck) f.push(`[akey]highpass=f=250,lowpass=f=3500[kspeech]`, `[mus][kspeech]sidechaincompress=threshold=0.015:ratio=12:attack=20:release=400[mduck]`); // keyed on the speech band
+    else f.push(`[akey]anullsink;[mus]anull[mduck]`);
+    f.push(`[afilm][mduck]amix=inputs=2:duration=first:normalize=0[amix]`);
+    amap = "[amix]";
+  } else if (cleanAudio) f.push(`[aout]asplit=2[amain][aclean]`), (amap = "[amain]");
+  args.push("-filter_complex", f.join(";"), "-map", "[vout]", "-map", amap,
     "-c:v", "libx264", "-preset", "medium", "-crf", "17", "-pix_fmt", "yuv420p", "-r", String(fps),
     "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2", "-movflags", "+faststart", "-t", String(T), out);
+  if (cleanAudio) args.push("-map", "[aclean]", "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2", "-t", String(T), cleanAudio); // the film's own sound, without the music added here
   return args;
 }
 
@@ -520,10 +555,26 @@ registerHandler("export_render", async ({ exportId }, job) => {
     const overlays = spec.texts.map((t, j) => ({ ...t, file: tj.texts[j].file, x: report.texts[j].x, y: report.texts[j].y }));
     setLive(job.id, `joining at ${W}×${H}, ${spec.fps} fps`);
     const tmpOut = path.join(work, "out.mp4");
-    await runFile("ffmpeg", ffmpegArgs(spec, inputs, overlays, tj.labels.file, tmpOut), 60 * 60 * 1000);
+    const inFilm = spec.music_in_film || musicOf(x.activation_id).kind === "scene";
+    const music = spec.music ? { path: sourcePath({ source: "video", id: spec.music.id }) } : null;
+    const cleanAudio = inFilm ? null : path.join(work, "clean.m4a");
+    await runFile("ffmpeg", ffmpegArgs(spec, inputs, overlays, tj.labels.file, tmpOut, music, cleanAudio), 60 * 60 * 1000);
+    // the clean file, for posting where a platform sound is added: the same picture (copied), the film's sound without the music added in editing
+    let clean = null;
+    if (cleanAudio) {
+      setLive(job.id, "the clean version (without the music added in editing)");
+      const tmpClean = path.join(work, "clean.mp4");
+      await runFile("ffmpeg", ["-v", "error", "-y", "-i", tmpOut, "-i", cleanAudio, "-map", "0:v:0", "-map", "1:a:0", "-c", "copy", "-movflags", "+faststart", tmpClean]);
+      const same = (await md5Picture(tmpOut)) === (await md5Picture(tmpClean));
+      if (!same) throw new Error("The clean version's picture differs from the complete one; nothing was kept.");
+      clean = { tmp: tmpClean, sha: hashFile(tmpClean), bytes: fs.statSync(tmpClean).size, probe: await probe(tmpClean) };
+    }
     setLive(job.id, "checking the export");
     const b = latestBrief(x.activation_id);
     const checks = await checkExport(tmpOut, spec, total(spec), tj.labels.file, b ? JSON.parse(b.required) : [], report, work);
+    checks.music = JSON.parse(x.music || "null");
+    checks.clean = clean ? { made: true, picture_same: true, seconds: clean.probe.seconds, ok: Math.abs(clean.probe.seconds - checks.seconds.got) < 0.1, without: spec.music ? `without “${spec.music.name}”` : "no music was added in editing, so it sounds the same as the complete one" }
+      : { made: false, why: "Music is in the scene: the video model made it with the voices and it can't be taken out, so there is no clean version." };
     setLive(job.id, "stills of each text moment and the label");
     const stills = [{ what: "the label, first frame", t: 0 }, ...spec.texts.map((t, j) => ({ what: `text ${j + 1}`, t: r2(Math.min(total(spec) - 0.05, (t.start + t.end) / 2)) }))];
     checks.stills = [];
@@ -537,16 +588,23 @@ registerHandler("export_render", async ({ exportId }, job) => {
     const pr = await probe(tmpOut);
     const file = `${x.id}.mp4`;
     storeOnce(tmpOut, path.join(EXPORT_DIR, file));
-    update("exports", x.id, { status: "done", file, sha256: sha, bytes, probe: JSON.stringify(pr), report: JSON.stringify(report), checks: JSON.stringify(checks), finished_at: now() });
+    const cleanFile = clean ? `${x.id}.clean.mp4` : null;
+    if (clean) storeOnce(clean.tmp, path.join(EXPORT_DIR, cleanFile));
+    update("exports", x.id, { status: "done", file, sha256: sha, bytes, probe: JSON.stringify(pr), report: JSON.stringify(report), checks: JSON.stringify(checks), finished_at: now(),
+      clean_file: cleanFile, clean_sha256: clean?.sha || null, clean_bytes: clean?.bytes || null, clean_note: clean ? checks.clean.without : checks.clean.why });
     return { file, seconds: pr.seconds };
   } catch (e) {
     update("exports", x.id, { status: "failed", error: e.message, finished_at: now() });
     throw e;
   } finally { fs.rmSync(work, { recursive: true, force: true }); }
 });
-export function exportFile(id) {
+export function exportFile(id, clean = false) {
   const x = one("SELECT * FROM exports WHERE id=?", id);
   if (!x?.file) throw httpError(404, "No such film.");
+  if (clean) {
+    if (!x.clean_file) throw httpError(404, x.clean_note || "This export has no clean version.");
+    return { path: checked(path.join(EXPORT_DIR, x.clean_file), x.clean_sha256, "Exported film (clean)"), mime: "video/mp4" };
+  }
   return { path: checked(path.join(EXPORT_DIR, x.file), x.sha256, "Exported film"), mime: "video/mp4" };
 }
 /** The export's edit.json and its stills (stills are made with the export, read-only). */
@@ -759,7 +817,7 @@ function approvalPage(ap) {
   const tr = one("SELECT version, text FROM treatments WHERE id=?", ap.treatment_id);
   const copy = one("SELECT id, status FROM exports WHERE approved_from=? ORDER BY created_at DESC LIMIT 1", x.id);
   return { talent: t.name, approver: ap.approver, brand, film: `${e.name} v${v.version}`, seconds: JSON.parse(x.probe || "{}").seconds,
-    status: ap.status, words: ap.words, decided_at: ap.decided_at, filmUrl: `/a/${ap.token}/film`, treatment: tr,
+    status: ap.status, words: ap.words, decided_at: ap.decided_at, filmUrl: `/a/${ap.token}/film`, treatment: tr, music: JSON.parse(x.music || "null"),
     dna: ap.dna_used ? JSON.parse(ap.dna_used) : null, sections: Object.fromEntries(Object.entries(SECTIONS).map(([k, l]) => [k, l.split(" (")[0]])),
     approvedCopy: copy?.status === "done" ? `/a/${ap.token}/approved` : copy ? "rendering" : null, today: today() };
 }
@@ -788,7 +846,7 @@ on("POST", "/api/approve/:token", ({ params, body }) => {
       update("approvals", ap.id, { status: "approved", words: words || null, decided_at: now() });
       insert("rights_register", { id: newId("reg"), at: now(), approval_id: ap.id, talent_id: t.id, talent_name: t.name, activation_id: a.id,
         brand: one("SELECT name FROM brands WHERE id=?", a.brand_id)?.name || null, film: `${e.name} v${v.version}`, export_id: x.id, export_sha256: x.sha256,
-        date: today(), approver: ap.approver, providers: JSON.stringify(providersFor(t)), method: PROVIDERS_METHOD });
+        date: today(), approver: ap.approver, providers: JSON.stringify(providersFor(t)), method: PROVIDERS_METHOD, music: x.music || JSON.stringify({ kind: "unknown", text: "Not recorded (an export made before music was recorded)." }) });
       logEvent(t.id, "approval.approved", { approval: ap.id, export: x.id, approver: ap.approver });
       const aps = all("SELECT * FROM approvals WHERE export_id=? ORDER BY created_at", x.id);
       if (aps.every((p) => p.status === "approved") && !one("SELECT 1 FROM exports WHERE approved_from=?", x.id)) {
@@ -815,7 +873,7 @@ on("GET", "/api/activations/:id/edits", ({ params }) => {
     ...e, versions: all("SELECT * FROM edit_versions WHERE edit_id=? ORDER BY version DESC", e.id).map(versionView) }));
   const exports = all("SELECT * FROM exports WHERE activation_id=? ORDER BY created_at DESC", a.id).map((x) => ({
     ...x, spec: JSON.parse(x.spec), labels: JSON.parse(x.labels), probe: x.probe ? JSON.parse(x.probe) : null,
-    checks: x.checks ? JSON.parse(x.checks) : null, report: x.report ? JSON.parse(x.report) : null,
+    checks: x.checks ? JSON.parse(x.checks) : null, report: x.report ? JSON.parse(x.report) : null, music: x.music ? JSON.parse(x.music) : null,
     version: one("SELECT version FROM edit_versions WHERE id=?", x.version_id)?.version,
     summary: JSON.parse(one("SELECT summary FROM edit_versions WHERE id=?", x.version_id)?.summary || "null"),
     approvals: all("SELECT * FROM approvals WHERE export_id=? ORDER BY created_at", x.id).map((ap) => ({
@@ -824,8 +882,8 @@ on("GET", "/api/activations/:id/edits", ({ params }) => {
   return {
     sizes: SIZES, defaultSize: DEFAULT_SIZE, frameRates: FRAME_RATES, fonts: Object.fromEntries(Object.entries(FONTS).map(([k, f]) => [k, f.label])), textFont: TEXT_FONT,
     safeAreas: { vertical: safeFor("720x1280"), other: safeFor("1280x720") }, aiLabel: AI_LABEL, edits, exports, ...sourcesOf(a.id),
-    register: all("SELECT * FROM rights_register WHERE activation_id=? ORDER BY at DESC", a.id).map((r) => ({ ...r, providers: JSON.parse(r.providers) })),
+    register: all("SELECT * FROM rights_register WHERE activation_id=? ORDER BY at DESC", a.id).map((r) => ({ ...r, providers: JSON.parse(r.providers), music: JSON.parse(r.music || "null") })),
     jobs: all("SELECT * FROM jobs WHERE activation_id=? AND kind IN ('export_render','dna_used','relabel','sound_swap','auto_edit') ORDER BY created_at DESC LIMIT 30", a.id).map(jobView),
   };
 });
-on("GET", "/api/register", () => all("SELECT * FROM rights_register ORDER BY at DESC").map((r) => ({ ...r, providers: JSON.parse(r.providers) })));
+on("GET", "/api/register", () => all("SELECT * FROM rights_register ORDER BY at DESC").map((r) => ({ ...r, providers: JSON.parse(r.providers), music: JSON.parse(r.music || "null") })));

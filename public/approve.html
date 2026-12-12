@@ -57,6 +57,8 @@ function render(d, err = "") {
     <h1>${esc(d.talent)}: approve this film?</h1>
     <p class="muted">For ${esc(d.approver)}. Nothing is published from here.</p>
     <video src="${d.filmUrl}" controls playsinline preload="metadata"></video>
+    <h2>Music</h2>
+    <div class="card">${esc(d.music?.text || "Not recorded.")}</div>
     <h2>The treatment${d.treatment ? ` (version ${d.treatment.version})` : ""}</h2>
     <div class="card treatment">${esc(d.treatment?.text || "")}</div>
     <h2>What of ${esc(d.talent)}'s DNA it uses</h2>

@@ -22,6 +22,7 @@ import { on } from "./api.js";
 import { enqueue, jobView, registerHandler, setLive } from "./jobs.js";
 import { httpError, imagePath, readVerified } from "./media.js";
 import { assertPictureAllowed, loadTalent } from "./talents.js";
+import { musicLine } from "./music.js";
 
 export const OFFERED = ["google/gemini-omni-1.2-flash", "bytedance/seedance-2.5"];
 const ORIGIN = "https://openrouter.ai";
@@ -242,6 +243,7 @@ export async function makeCard(input) {
     talent_ids: JSON.stringify([...new Set(b.pics.map((p) => p.talent_id).filter(Boolean))]), created_at: now(),
     take, body_sha256: b.bodySha, send_key: sendKey, approval_code: code, card_hash: code,
     film_id: input.film_id || null, shot_name: input.shot_name || null,
+    music: input.film_id ? musicLine(one("SELECT activation_id FROM films WHERE id=?", input.film_id)?.activation_id) : null, // the card's line on sound
   };
   insert("clips", card);
   return clipView(one("SELECT * FROM clips WHERE id=?", card.id));
@@ -271,6 +273,10 @@ on("POST", "/api/clips/:id/approve", async ({ params, body }) => {
   if (!m) throw httpError(409, `${c.model} is no longer in OpenRouter's list. Nothing was sent.`);
   const b = await buildBody(m, { ...req, pictures: req.pictures.map((p) => ({ image_id: p.image_id, name: p.name })) });
   if (b.bodySha !== c.body_sha256 || codeOf(c.model, b.bodySha, c.max_usd, c.take) !== c.approval_code) throw httpError(409, "Something in this request changed since the card was made. Make a new card. Nothing was sent.");
+  if (c.film_id && c.music) { // the prompt was written for the music choice as it stood; a changed choice needs a new card
+    const nowLine = musicLine(one("SELECT activation_id FROM films WHERE id=?", c.film_id)?.activation_id);
+    if (nowLine !== c.music) throw httpError(409, `The music choice changed since this card was made (card: “${c.music}”, now: “${nowLine}”). Make a new card. Nothing was sent.`);
+  }
   if (c.mode === "real" && !process.env.OPENROUTER_API_KEY) throw httpError(400, "OPENROUTER_API_KEY isn't set in .env, so nothing can be bought. Nothing was sent.");
   db.exec("BEGIN IMMEDIATE");
   try {

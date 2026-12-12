@@ -27,6 +27,21 @@ def missing_in(font, text):
     return out
 
 
+def keep_together(words, font, max_w):
+    """A number and what belongs to it stay on one line: "49 de lei", "2 metri", "30 %". A number takes the next word
+    (and the one after "de"); if the group is wider than the space, its words wrap on their own."""
+    out, i = [], 0
+    while i < len(words):
+        g = [words[i]]
+        if any(c.isdigit() for c in words[i]) and i + 1 < len(words) and not any(c.isdigit() for c in words[i + 1]):
+            g.append(words[i + 1])
+            if words[i + 1].lower() == "de" and i + 2 < len(words): g.append(words[i + 2])
+        joined = " ".join(g)
+        if len(g) > 1 and font.getlength(joined) <= max_w: out.append(joined); i += len(g)
+        else: out.append(words[i]); i += 1
+    return out
+
+
 def letters(text, font_file, size, max_w, color=(255, 255, 255, 255), out="t.png", box=None):
     # docs/craft/editing.md letters(), kept as it is; added: every missing letter named at once, and an optional box behind.
     font = ImageFont.truetype(str(font_file), size)
@@ -34,7 +49,7 @@ def letters(text, font_file, size, max_w, color=(255, 255, 255, 255), out="t.png
     if miss: raise ValueError("this font has no " + " ".join(repr(c) for c in miss))
     lines, cur = [], ""
     for para in text.split("\n"):
-        for word in para.split():
+        for word in keep_together(para.split(), font, max_w):
             if cur and font.getlength(f"{cur} {word}") > max_w: lines.append(cur); cur = word
             else: cur = f"{cur} {word}".strip()
         lines.append(cur); cur = ""

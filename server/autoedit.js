@@ -23,6 +23,7 @@ import { onClipCompleted } from "./clips.js";
 import { askJSON, imageBlock } from "./claude.js";
 import { assertPictureAllowed, loadTalent } from "./talents.js";
 import { latestBrief } from "./activations.js";
+import { musicOf, musicForAuthor } from "./music.js";
 import { FONTS, SIZES, FRAME_RATES, AI_LABEL, TEXT_FONT, DEFAULT_SIZE, safeFor, cleanSpec, newVersion, newExport, exportProblems, sourcePath,
   repairWords, total, py, runFile, probe } from "./edits.js";
 
@@ -211,6 +212,7 @@ registerHandler("auto_edit", async (P, job) => {
       `THE FILM: ${size.replace("x", "×")}, ${fps} fps, ${fmt(offset)} long, made of:\n${pieces.join("\n")}`,
       `THE DIRECTOR'S HAND-OVER\n\nGraphics:\n${graphics.map((g, i) => `${i + 1}. ${g}`).join("\n") || "(none)"}\n\nAfter:\n${film.after || "(nothing)"}\n\nScript:\n${(film.script || []).map((s) => `${s.who}: ${s.line}`).join("\n") || "(none)"}\n\nChanges the director made:\n${(film.changes || []).map((c) => `- ${c}`).join("\n") || "(none)"}\n\nDoubts:\n${film.doubts || "(none)"}`,
       `THE PROMPTS THE VIDEO MODEL WAS GIVEN\n\n${parts.map((p, i) => `${i + 1}. ${JSON.parse(p.clip.request).prompt || ""}`).join("\n\n")}`,
+      `${musicForAuthor(f.activation_id).replace("(the owner's choice for this film)", "(the owner's choice for this film; the program lays the client's fragment on a music track itself)")}`,
       `THE BRIEF'S REQUIRED WORDINGS (exact, character for character)\n\n${required.map((r) => `- ${r}`).join("\n") || "(none)"}`,
       seeFrames ? `THE FILM'S FRAMES, about one a second, each after its time:` : `No frames: ${notSeen} So no repairs can be proposed; place the texts from the hand-over alone.`,
     ].join("\n\n---\n\n");
@@ -274,7 +276,10 @@ registerHandler("auto_edit", async (P, job) => {
   }
 
   // the version
-  const { spec, notices } = cleanSpec(f.activation_id, { size, fps, items, texts: texts.map(({ _graphic, ...t }) => t), treatment_id: f.treatment_id });
+  // the music track: the client's fragment from the film's first frame, lowered under speech, with fades; or empty
+  const mc = musicOf(f.activation_id);
+  const musicTrack = mc.kind === "client" && mc.song ? { id: mc.song.id, from: mc.start_s, to: mc.end_s, at: 0, level: -10, duck: true, fade_in: 0.5, fade_out: 1.5 } : null;
+  const { spec, notices } = cleanSpec(f.activation_id, { size, fps, items, texts: texts.map(({ _graphic, ...t }) => t), music: musicTrack, treatment_id: f.treatment_id });
   const lines = [];
   lines.push(`Film: ${parts.map((p, i) => `“${p.clip.shot_name}”${p.clip.take > 1 ? ` take ${p.clip.take}` : ""}${p.clip.mode === "test" ? " (test)" : ""}${items[i].source === "video" ? ", words repaired" : ""}`).join(" + ")}, ${fmt(total(spec))}, ${size.replace("x", "×")} at ${fps} fps.`);
   spec.texts.forEach((t, i) => {
@@ -283,6 +288,9 @@ registerHandler("auto_edit", async (P, job) => {
     lines.push(`Text «${t.text.replace(/\n/g, " / ")}» ${fmt(t.start)}–${fmt(t.end)}, ${where}, ${FONTS[t.font].label} ${t.size}%${t.box !== "none" ? `, ${t.box} box` : ""}${t.fade ? `, fade ${t.fade} s` : ", cut"} — ${g ? `graphic ${g}` : "required wording"}.`);
   });
   lines.push(`“${AI_LABEL}” from the first frame (top left, where it always is, no fade).`);
+  if (spec.music) { const m = spec.music; lines.push(`Music track: the client's song “${mc.title || m.name}”, fragment ${m.from}–${m.to} s (${r2(m.to - m.from)} s), from ${fmt(m.at)}${m.to - m.from > total(spec) - m.at ? ` to the film's end (cut there)` : ""}, ${m.level} dB, lowered under speech, fades ${m.fade_in} s in and ${m.fade_out} s out. Every export also makes a clean file without it.`); }
+  else if (spec.music_in_film) lines.push("Music track: the music is in the film (music in the scene). The video model made it with the voices, so it can't be removed, and there's no clean version.");
+  else lines.push("Music track: empty (no music in the film). The clean file sounds the same as the complete one.");
   if (A.end_card_start != null) lines.push(`End card from ${fmt(cardStart)}.`);
   lines.push(...summary);
   for (const n of A.not_laid) lines.push(`Not laid on: graphic ${n.graphic}${graphics[n.graphic - 1] ? ` (${graphics[n.graphic - 1].slice(0, 70)}…)` : ""}: ${n.why}`);

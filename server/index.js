@@ -8,6 +8,7 @@ import "./activations.js";
 import "./craft.js";
 import "./director.js";
 import "./autoedit.js";
+import "./music.js";
 import { approvalFile, exportExtra, exportFile, uploadVideo, videoFile } from "./edits.js";
 import { clipFile } from "./clips.js";
 import { readVerified } from "./media.js";
@@ -70,7 +71,7 @@ const server = http.createServer(async (req, res) => {
       const origin = req.headers.origin;
       if (req.method !== "GET" && origin && !ALLOWED_ORIGINS.has(origin)) return send(res, 403, { error: `Requests from ${origin} aren't allowed.` });
       const up = req.method === "POST" && url.pathname.match(/^\/api\/activations\/([^/]+)\/videos$/);
-      if (up) return send(res, 200, await uploadVideo(req, up[1], url.searchParams.get("name"))); // raw bytes, streamed to disk
+      if (up) return send(res, 200, await uploadVideo(req, up[1], url.searchParams.get("name"), url.searchParams.get("song") ? "song" : "upload")); // raw bytes, streamed to disk
       const body = ["POST", "PATCH", "PUT"].includes(req.method) ? await readBody(req) : {};
       return send(res, 200, await handleApi(req, url, body));
     }
@@ -87,8 +88,8 @@ const server = http.createServer(async (req, res) => {
     if (vm) return sendFile(req, res, videoFile(vm[1], vm[2]));
     const xe = url.pathname.match(/^\/exports\/(exp_[a-f0-9]+)\/(edit\.json|stills\/(\d+))$/);
     if (xe) return sendFile(req, res, exportExtra(xe[1], xe[2] === "edit.json" ? "edit.json" : "still", xe[3]));
-    const xm = url.pathname.match(/^\/exports\/(exp_[a-f0-9]+)$/);
-    if (xm) return sendFile(req, res, exportFile(xm[1]), url.searchParams.has("download") ? `nodd-${xm[1]}.mp4` : null);
+    const xm = url.pathname.match(/^\/exports\/(exp_[a-f0-9]+)(\/clean)?$/);
+    if (xm) return sendFile(req, res, exportFile(xm[1], !!xm[2]), url.searchParams.has("download") ? `nodd-${xm[1]}${xm[2] ? "-clean" : ""}.mp4` : null);
     // the approver's page (a link with a token): the page itself, its film, and the approved copy
     const am = url.pathname.match(/^\/a\/([a-f0-9]{48})(?:\/(film|approved))?$/);
     if (am && am[2]) return sendFile(req, res, approvalFile(am[1], am[2]));

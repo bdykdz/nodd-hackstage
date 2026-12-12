@@ -277,3 +277,8 @@ table.register th, table.register td { text-align: left; vertical-align: top; bo
 .auto-summary { margin: 8px 0; padding: 8px 10px; border-left: 3px solid var(--accent, #6a8); background: rgba(127,127,127,.07); }
 .auto-summary ul { margin: 4px 0 0 18px; padding: 0; }
 .auto-summary li { margin: 2px 0; }
+.music-kinds { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; }
+.waveform { width: 100%; max-width: 760px; height: 80px; background: rgba(127,127,127,.08); border-radius: 4px; cursor: crosshair; display: block; margin: 4px 0; }
+.music-client { margin-top: 6px; }
+.music-track { padding: 6px 8px; border: 1px solid rgba(127,127,127,.25); border-radius: 6px; }
+.music-track input[type=range] { width: 180px; vertical-align: middle; }
