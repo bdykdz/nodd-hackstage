@@ -239,6 +239,9 @@ export const en: Dict = {
   "camp.working": "Nodd is working",
   "camp.toReviewV": "v{n} to review",
 
+  "sc.reading": "Nodd is reading the script's angle, hook and format…",
+  "sc.angle": "Angle", "sc.hook": "Hook", "sc.format": "Format", "sc.emotion": "Emotion", "sc.persona": "Persona",
+  "sc.look": "Look:", "sc.claims": "On-screen claims", "sc.product": "Product", "sc.placement": "Placement", "sc.length": "Length",
   "ed.today": "today",
   "ed.editor": "Editor",
   "ed.versions": "Versions",

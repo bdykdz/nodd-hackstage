@@ -51,7 +51,7 @@ try {
   check("not usable at start, with reasons", !r.body.readiness.usable && /No picture/.test(r.body.readiness.avatar.why));
   const up = (await call("POST", `/api/talents/${syn.id}/images`, { dataUrl })).body;
   await call("POST", `/api/talents/${syn.id}/avatar`, { image_id: up.image });
-  for (const s of ["think", "look", "sound", "move"]) await call("POST", `/api/talents/${syn.id}/dna`, { section: s, text: `line ${s}` });
+  for (const s of ["hooks", "formats", "tone", "pacing", "phrases", "likes"]) await call("POST", `/api/talents/${syn.id}/dna`, { section: s, text: `line ${s}` });
   await call("PATCH", `/api/talents/${syn.id}`, { consent_level: 2, approver: "Ana (team)" });
   await call("POST", `/api/talents/${syn.id}/exclusivities`, { brand: "OldBrand", until: "2026-01-31" });
   r = await call("GET", `/api/talents/${syn.id}`);
@@ -844,6 +844,16 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
         && v1.scripts.answered === 1 && same.status === 400 && ch.status === 200
         && ed.versions.length === 2 && ed.versions[1].source === "you" && ed.approved?.n === 1 && ed.chat[0]?.who === "you" && ed.chat[0].text === "Open on the can." && ed.chat[0].on === 2 && other.status === 404,
         JSON.stringify({ a0: v0.scripts?.answered, bad: badOk.status, a1: v1.scripts?.answered, det: v1.campaign?.detail, same: same.status, ch: ch.status, chb: ch.status !== 200 ? await ch.text() : "", vs: ed.versions?.map((x) => x.source), ap: ed.approved, chat: ed.chat, other: other.status }));
+    }
+    { // the card beside a script: asked once per version and language, read from the version (here Claude is off, so it stops)
+      const e1 = await (await A("GET", `/agency/campaigns/${made.id}/scripts/conv_smk`, null, cookie)).json();
+      await new Promise((r) => setTimeout(r, 600));
+      const e2 = await (await A("GET", `/agency/campaigns/${made.id}/scripts/conv_smk`, null, cookie)).json();
+      const { DatabaseSync } = await import("node:sqlite");
+      const n = new DatabaseSync(path.join(DATA, "nodd.db")).prepare("SELECT COUNT(*) n FROM script_cards WHERE treatment_id='trt_smk1'").get().n;
+      check("script card: each version gets one, read once per language, never asked again by itself",
+        e1?.versions?.every((v) => v.card && ["running", "failed", "done"].includes(v.card.status)) && ["failed", "done"].includes(e2?.versions?.[0]?.card?.status) && n === 1,
+        JSON.stringify({ c1: e1?.versions?.map((v) => v.card), c2: e2?.versions?.map((v) => v.card), n }));
     }
     { // the language: kept per user; errors come as a key the app puts into words
       const bad = await A("PUT", "/agency/me", { lang: "fr" }, cookie), badJ = await bad.json();

@@ -89,7 +89,7 @@ export async function agencyApi(req, res, url, body, send) {
   if (cm && cm[1] !== "new") {
     const a = one("SELECT * FROM activations WHERE id=?", cm[1]);
     if (!a) throw E(404, "err.noCampaign", {}, "No such campaign.");
-    if (M === "GET" && !cm[2]) { send(res, 200, campaignView(a)); return true; }
+    if (M === "GET" && !cm[2]) { send(res, 200, campaignView(a, L)); return true; }
     const out = campaignApi(a, M, cm[2] || "", body, L);
     if (out !== undefined) { send(res, 200, out); return true; }
   }
@@ -158,14 +158,14 @@ function briefFacts(a) {
     rules: JSON.parse(b.brand_rules || "[]"), due: a.due || null, text: b.text };
 }
 /** 4.01–4.08: the campaign with its creator, the brief and its rule check, and the scripts. */
-function campaignView(a) {
+function campaignView(a, L) {
   const b = latestBrief(a.id);
   const t = one("SELECT t.id, t.name, t.handle, t.avatar_image_id FROM activation_talents x JOIN talents t ON t.id=x.talent_id WHERE x.activation_id=? ORDER BY x.position LIMIT 1", a.id);
   const check = b && { status: b.check_status, ...(b.check_result ? JSON.parse(b.check_result) : {}) };
   return {
     campaign: campaignOf(a), brief: briefFacts(a), check,
     creator: t ? { id: t.id, name: t.name, handle: t.handle || null, photo: t.avatar_image_id ? `/media/${t.avatar_image_id}` : null } : null,
-    scripts: scriptsOf(a),
+    scripts: scriptsOf(a, L),
   };
 }
 function matchView(a) {

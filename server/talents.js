@@ -3,12 +3,19 @@ import { all, one } from "./db.js";
 import { checkImage, httpError } from "./media.js";
 import { isPast, today, untilText } from "./dates.js";
 
+// The style profile (decided 2026-12-12, from the agency design 2.02/2.06): six rows the agency sees and checks, and that
+// every script is written from. They replace the four earlier lists (think, look, sound, move), whose lines stay stored
+// (nothing is deleted) but are no longer shown, counted or passed on.
 export const SECTIONS = {
-  think: "How they think (themes, formats, humour)",
-  look: "How they look (palette, shots, places)",
-  sound: "How they sound (phrases, rhythm, things to avoid)",
-  move: "How they move (gestures)",
+  hooks: "Usual hooks (how their videos open)",
+  formats: "Formats (the kinds of video they make)",
+  tone: "Tone (how they come across)",
+  pacing: "Pacing (cuts, length, rhythm)",
+  phrases: "Recurring phrases (what they say again and again)",
+  likes: "What their audience likes (what gets a response)",
 };
+export const OLD_SECTIONS = { think: "How they think", look: "How they look", sound: "How they sound", move: "How they move" };
+export const sectionLabel = (s) => (SECTIONS[s] || OLD_SECTIONS[s] || s).split(" (")[0];
 export const PROVIDERS = {
   anthropic: "Anthropic (Claude: reads pictures, writes text)",
   openai: "OpenAI (Codex / ChatGPT image generation)",
@@ -85,7 +92,7 @@ export function readiness(t) {
   }
 
   // DNA: at least one confirmed line in each of the four lists.
-  const lines = all("SELECT section, status FROM dna WHERE talent_id=? AND deleted_at IS NULL", t.id);
+  const lines = all("SELECT section, status FROM dna WHERE talent_id=? AND deleted_at IS NULL", t.id).filter((l) => SECTIONS[l.section]);
   const missing = Object.keys(SECTIONS).filter((s) => !lines.some((l) => l.section === s && l.status === "confirmed"));
   const pending = lines.filter((l) => l.status === "proposed").length;
   const dna = missing.length

@@ -8,7 +8,7 @@ import { api, type CampaignPage as Data, type Review, type Script } from "../api
 import { TopNav } from "../components/TopNav";
 import { Spinner } from "../components/Spinner";
 import { ScriptText } from "../components/ScriptText";
-import { Steps, BriefCard } from "../components/Bits";
+import { Steps, BriefCard, ScriptCard } from "../components/Bits";
 import { useT } from "../i18n";
 
 export const first = (n?: string | null) => (n || "").split(" ")[0];
@@ -19,7 +19,7 @@ export function Campaign() {
   const review = useQuery({ queryKey: ["review"], queryFn: () => api<Review>("GET", "/review") });
   const q = useQuery({
     queryKey: ["campaign", id], queryFn: () => api<Data>("GET", `/campaigns/${id}`),
-    refetchInterval: (x) => { const d = x.state.data; return d && (d.scripts?.status === "running" || ["pending", "running"].includes(d.check?.status || "") || d.scripts?.scripts.some((s) => s.status === "running")) ? 2000 : false; },
+    refetchInterval: (x) => { const d = x.state.data; return d && (d.scripts?.status === "running" || ["pending", "running"].includes(d.check?.status || "") || d.scripts?.scripts.some((s) => s.status === "running" || s.latest?.card?.status === "running")) ? 2000 : false; },
   });
   const write = useMutation({ mutationFn: () => api("POST", `/campaigns/${id}/scripts`), onSuccess: () => qc.invalidateQueries() });
   const approve = useMutation({ mutationFn: (s: Script) => api("POST", `/campaigns/${id}/scripts/${s.conversation}/approve`, { treatment_id: s.latest!.id }), onSuccess: () => qc.invalidateQueries() });
@@ -119,12 +119,14 @@ export function Campaign() {
                     <span className="caption text-ink-muted">v{sel.latest.n} · {sel.latest.source === "you" ? t("camp.editedByYou") : t("camp.writtenBy", { name: who })}</span>
                   </div>
                   {sel.differs && <p className="body-s m-0 text-ink-muted"><Sparkle weight="fill" className="mr-1.5 inline text-accent" />{sel.differs}</p>}
+                  <ScriptCard card={sel.latest.card} part="top" />
                   <div className="flex flex-wrap gap-6">
                     {d.creator?.photo && <div className="flex flex-[0_0_160px] flex-col gap-2">
                       <img src={d.creator.photo} alt="" className="block h-[213px] w-[160px] object-cover" style={{ objectPosition: "center 30%", borderRadius: "var(--radius-m) var(--radius-m) var(--radius-m) var(--radius-tail)" }} />
                       <span className="caption text-ink-muted">{t("camp.twin", { name: d.creator.name })}</span></div>}
                     <div className="max-h-[56vh] min-w-0 flex-[1_1_280px] overflow-y-auto pr-2"><ScriptText text={sel.latest.text} /></div>
                   </div>
+                  <ScriptCard card={sel.latest.card} part="bottom" />
                   <div className="mt-auto flex flex-wrap items-center gap-3 border-t border-line pt-5">
                     <span className="body-s flex-[1_1_220px] text-ink-muted">{t("camp.inEditor")}</span>
                     <Link className="nd-btn nd-btn--outline" to={`/campaigns/${id}/scripts/${sel.conversation}`}><PencilSimple />{t("camp.openEditor")}</Link>

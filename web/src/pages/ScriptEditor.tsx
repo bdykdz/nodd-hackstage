@@ -10,6 +10,7 @@ import { TopNav } from "../components/TopNav";
 import { Spinner } from "../components/Spinner";
 import { ScriptText } from "../components/ScriptText";
 import { first } from "./Campaign";
+import { ScriptCard } from "../components/Bits";
 import { useT } from "../i18n";
 
 export function ScriptEditor() {
@@ -18,7 +19,7 @@ export function ScriptEditor() {
   const review = useQuery({ queryKey: ["review"], queryFn: () => api<Review>("GET", "/review") });
   const camp = useQuery({ queryKey: ["campaign", id], queryFn: () => api<CampaignPage>("GET", `/campaigns/${id}`) });
   const q = useQuery({ queryKey: ["script", id, conv], queryFn: () => api<ScriptEdit>("GET", `/campaigns/${id}/scripts/${conv}`),
-    refetchInterval: (x) => (x.state.data?.status === "running" ? 2000 : false) });
+    refetchInterval: (x) => (x.state.data?.status === "running" || x.state.data?.versions.some((y) => y.card?.status === "running") ? 2000 : false) });
   const d = q.data;
   const [pick, setPick] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
@@ -74,7 +75,7 @@ export function ScriptEditor() {
                 <div className="overline pb-3 text-ink-muted">V{v.n} · {(who ? t("camp.twin", { name: who }) : t("ed.theScript")).toUpperCase()}</div>
                 {editing != null ? (
                   <textarea className="nd-input w-full" style={{ minHeight: 420, font: "400 16px/1.55 var(--font-sans)", padding: 16 }} value={editing} onChange={(e) => setEditing(e.target.value)} aria-label={t("ed.editV", { n: v.n })} autoFocus />
-                ) : <ScriptText text={v.text} />}
+                ) : <div className="flex flex-col gap-5"><ScriptCard card={v.card} part="top" /><ScriptText text={v.text ?? ""} /><ScriptCard card={v.card} part="bottom" /></div>}
               </motion.div>
             </AnimatePresence>
             <div className="flex flex-wrap items-center gap-3 border-t border-line pt-5">

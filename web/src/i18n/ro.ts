@@ -238,6 +238,9 @@ export const ro: Dict = {
   "camp.working": "Nodd lucrează",
   "camp.toReviewV": "v{n} de revizuit",
 
+  "sc.reading": "Nodd citește unghiul, hook-ul și formatul scriptului…",
+  "sc.angle": "Unghi", "sc.hook": "Hook", "sc.format": "Format", "sc.emotion": "Emoție", "sc.persona": "Persona",
+  "sc.look": "Look:", "sc.claims": "Afirmații pe ecran", "sc.product": "Produs", "sc.placement": "Plasare", "sc.length": "Durată",
   "ed.today": "azi",
   "ed.editor": "Editor",
   "ed.versions": "Versiuni",

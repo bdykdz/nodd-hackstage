@@ -23,7 +23,7 @@ import { enqueue, jobView, registerHandler, setLive } from "./jobs.js";
 import { httpError } from "./media.js";
 import { clipFile } from "./clips.js";
 import { askJSON } from "./claude.js";
-import { PROVIDERS, SECTIONS, loadTalent, talentContext } from "./talents.js";
+import { OLD_SECTIONS, PROVIDERS, SECTIONS, loadTalent, sectionLabel, talentContext } from "./talents.js";
 import { latestBrief, talentsOf } from "./activations.js";
 import { today } from "./dates.js";
 import { musicOf, musicRecord } from "./music.js";
@@ -742,7 +742,7 @@ registerHandler("dna_used", async ({ approvalId }, job) => {
         prompts.length ? `THE PROMPTS THE VIDEO MODEL WAS GIVEN FOR THE CLIPS IN THIS FILM\n\n${prompts.map((p, i) => `${i + 1}.\n${p}`).join("\n\n")}` : "No generated clips in this film (only uploaded ones).",
         spec.texts.length ? `TEXT ON SCREEN\n\n${spec.texts.map((s) => `- ${s.text}`).join("\n")}` : "No text on screen.",
         `THE TALENT\n\n${talentContext(t, { withDna: false })}`,
-        `THEIR CONFIRMED DNA (id: section: line)\n\n${lines.map((l) => `${l.id}: ${SECTIONS[l.section].split(" (")[0]}: ${l.text}`).join("\n")}`,
+        `THEIR CONFIRMED DNA (id: section: line)\n\n${lines.filter((l) => SECTIONS[l.section]).map((l) => `${l.id}: ${sectionLabel(l.section)}: ${l.text}`).join("\n")}`,
       ].join("\n\n---\n\n");
       const r = await askJSON({
         system: "You read what a finished short film was made from (its treatment, the prompts its clips were generated from and its text on screen) and say which of the talent's confirmed DNA lines it actually uses. List only lines that really show in it; for each, say in a few words where. The person who approves for the talent will read this to see what of them went into the film.",
@@ -826,7 +826,7 @@ function approvalPage(ap) {
   const copy = one("SELECT id, status FROM exports WHERE approved_from=? ORDER BY created_at DESC LIMIT 1", x.id);
   return { talent: t.name, approver: ap.approver, brand, film: `${e.name} v${v.version}`, seconds: JSON.parse(x.probe || "{}").seconds,
     status: ap.status, words: ap.words, decided_at: ap.decided_at, filmUrl: `/a/${ap.token}/film`, treatment: tr, music: JSON.parse(x.music || "null"),
-    dna: ap.dna_used ? JSON.parse(ap.dna_used) : null, sections: Object.fromEntries(Object.entries(SECTIONS).map(([k, l]) => [k, l.split(" (")[0]])),
+    dna: ap.dna_used ? JSON.parse(ap.dna_used) : null, sections: Object.fromEntries(Object.keys({ ...SECTIONS, ...OLD_SECTIONS }).map((k) => [k, sectionLabel(k)])),
     approvedCopy: copy?.status === "done" ? `/a/${ap.token}/approved` : copy ? "rendering" : null, today: today() };
 }
 on("GET", "/api/approve/:token", ({ params }) => approvalPage(byToken(params.token)));

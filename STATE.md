@@ -309,13 +309,19 @@ The real UI, built from the agency handoff (46 screens, the build spec, the desi
 
 **Emails (2026-12-12; server/mail.js):** one layout in the design system (the dark bar with the wordmark, the white card with the design's radii, Unbounded for the title with Arial Black as fallback, Geist or the system font, the accent) and one sender (Resend, once, never retried). The wordmark goes inside the email as an inline image (cid:), because the site is behind Cloudflare Access. The sign-in code email is in the language the sign-in page was in (header x-nodd-lang). In test mode (NODD_NO_EMAIL, or no RESEND_API_KEY) the email is written to .cache/mail/ instead of sent. Smoke: 239 checks.
 
+**Decided 2026-12-12, from the colleague's "Nodd · current state" doc:**
+- *Style profile = the six rows of the design (2.02/2.06):* usual hooks, formats, tone, pacing, recurring phrases, what their audience likes (SECTIONS in server/talents.js). They replace think/look/sound/move everywhere (readiness, prompts, the old app's lists); the old lines stay stored but aren't shown, counted or passed on. Tudor's six rows were proposed from his life, picture and old lines (34 lines, $0.06) and wait for confirmation, so he isn't Ready until they're confirmed (old app, his page).
+- *The card beside a script (4.04):* the author's prompt stays the user's; a reader (job script_card, low effort) fills angle, hook, format, emotion, persona, look, claims on screen, product moment, placement and length from each version, in the agency's language, once per version and language, nothing from a list, empty when the script doesn't say. Shown on the campaign page and in the editor.
+- *Creators reach Nodd past Cloudflare Access* through a bypass the user sets for /c/*, /api/creator/* and /api/auth/*; Better Auth with the emailed code protects them (creator emails to be allowed once invites exist).
+- *TikTok:* the user brings a package (pg dumps) with the creators' TikTok data; nothing reads TikTok until then. The user also gives the reference photos; real people's photos still go only to Higgsfield. Smoke: 240 checks.
+
 ### To fix in the agency app (noted 2026-12-12)
 - "Invite" on the shortlist picks the creator straight away: a real invite (4.01 invite sent, waiting; 4.02 declined) needs creators who sign in.
 - The shortlist knows no audience figures (followers, ages, views): Nodd has none for its creators yet, so the reasons come only from DNA, rules and past campaigns.
 - 3.09 has only "Find creators again": "Edit the brief" and "Add a creator" need those screens (2.04–2.07 and a brief edit).
 - Videos on the campaign page (5.01–5.10) aren't built; the film is still made from the old app (/), where "Generate" on a script buys it.
 - 4.08 "Send to the creator" and 4.09–4.12 (the creator answers, asks for changes) need creators who sign in. Decided 2026-12-12: in the agency app the creator's approval of a script generates its video (no extra click from the user); the cap and the voice allowance still hold. Build it when creators can sign in.
-- The design's script fields (angle, hook, format, emotion, persona, look, on-screen claims, length) aren't shown: the author writes free text and nothing reshapes it. 4.06 (swap the look) needs looks per creator.
+- 4.06 (swap the look) needs looks per creator.
 - The editor's chat has only been tried with the author off (smoke); the first real change request is the first one typed in.
 - Remind (rows waiting on a creator, 1.04) needs creators who sign in and invites: not built.
 - A (approve) on Review: no task can be approved straight from the list yet.
