@@ -314,6 +314,16 @@ try {
     r.status === 200 && im2.status === 409 && imDone.status === "completed" && imImg?.sha256 === imDone.answer.sha256 && imImg.mime === "image/jpeg" && imImg.talent_id === syn.id, JSON.stringify(imDone));
   const { jpegFor } = await import("../server/clips.js");
   check("…and a JPEG picture goes to the video model byte for byte", (await jpegFor(imImg.id)).jpeg.sha256 === imImg.sha256);
+  // Seedream editing its own picture of the same talent: that picture alone goes in, as its exact bytes
+  r = await call("POST", `/api/talents/${syn.id}/image-cards`, { mode: "test", model: "bytedance-seed/seedream-5-5", prompt: "Edit this sheet.", aspect_ratio: "3:2", output_format: "jpeg", edit_of: good.image });
+  check("only a Seedream picture bought here can be edited by Seedream", r.status === 400 && /Only a Seedream picture/.test(r.body.error), r.body?.error);
+  r = await call("POST", `/api/talents/${syn.id}/image-cards`, { mode: "test", model: "bytedance-seed/seedream-5-5", prompt: "Edit this sheet.", aspect_ratio: "3:2", output_format: "jpeg", edit_of: imImg.id });
+  const sed = r.body;
+  check("an edit card shows the reference by name, size and hash (its bytes go in the exact body)", r.status === 200 && sed.refs[0].image_id === imImg.id && sed.body.input_references[0].image_url.url === `<${imImg.id} · image/jpeg · ${imImg.bytes.toLocaleString("en")} bytes · sha256 ${imImg.sha256}>`, JSON.stringify(r.body).slice(0, 400));
+  r = await call("POST", `/api/image-cards/${sed.id}/approve`, { code: sed.approval_code });
+  let edDone; for (let i = 0; i < 40; i++) { await new Promise((res) => setTimeout(res, 300)); edDone = (await call("GET", `/api/image-cards/${sed.id}`)).body; if (["completed", "unknown", "refused"].includes(edDone.status)) break; }
+  const edImg = edDone.image_id && ddb.prepare("SELECT * FROM images WHERE id=?").get(edDone.image_id);
+  check("…the edited picture is saved as returned, with the picture it was made from", edDone.status === "completed" && edImg?.parent_id === imImg.id && edImg.tool === "seedream" && /editing its own picture/.test(edImg.note), JSON.stringify(edDone).slice(0, 300));
   // a face for Seedance comes from Seedream, text only (docs/craft/avatars.md); a Codex face is refused, a Codex picture without a face isn't
   const { faceProblems } = await import("../server/clips.js");
   const gRow = ddb.prepare("SELECT * FROM images WHERE id=?").get(good.image);

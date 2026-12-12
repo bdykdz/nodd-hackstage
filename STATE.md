@@ -10,7 +10,7 @@ _Last updated 2026-12-12 · piece 1: talents · piece 2: avatar craft · piece 3
 ```bash
 npm install          # once; the only dependency is @anthropic-ai/sdk
 npm start            # listens on http://127.0.0.1:4317 (PORT / HOST); public at PUBLIC_URL
-node test/smoke.mjs  # 202 checks on a throwaway data folder (no Claude: NODD_NO_CLAUDE makes any call fail; nothing leaves the machine); --codex <png> adds a real Codex edit (165)
+node test/smoke.mjs  # 205 checks on a throwaway data folder (no Claude: NODD_NO_CLAUDE makes any call fail; nothing leaves the machine); --codex <png> adds a real Codex edit (165)
 ```
 
 The public address is `PUBLIC_URL` in `.env` (now `https://nodd.bdycot.com`). Keys live in `.env` (git-ignored): `ANTHROPIC_API_KEY` (set), `OPENROUTER_API_KEY` and `ELEVENLABS_API_KEY` (empty, not used yet).
@@ -125,6 +125,8 @@ They never reach the page or Codex. All data is in `data/` (SQLite `nodd.db` and
   - **Mouths from frames:** `GET /api/activations/:id/mouth/:source/:sid?at=&before=&after=` gives every frame around a moment as one picture with times (Replace a spoken line → “Frames of the mouth”). The recording's place is now to 0.01 s. The how-to is in docs/craft/editing.md, “Laying a reading on a mouth”.
 
 - **The voice test's result (2026-12-12):** `clip_761851c2b55c` has `voice-tudor-v2` marked as its chosen version (`POST /api/clips/:id/chosen-version`, a version in `data/clips/versions` checked against the sha256 in its .json; played on the clip card from `/clips/:id/chosen`). The film itself is unchanged. Tudor's avatar is now the Seedream sheet `img_13adddaebd17`, clothes included; the look lines of his DNA that described the old Codex man were replaced (kept as deleted) by six lines describing this man, all proposed.
+
+- **Seedream editing its own picture (`edit_of` on `POST /api/talents/:id/image-cards`):** the one route not yet tried for a film's own clothes. Only a Seedream picture bought here (JPEG, as returned) of the same talent can be the reference; its exact bytes go in `input_references` (the card shows it by name, size and hash; the hash is checked at the click and at sending). Price: the picture out at the highest rate plus $0.008 for the picture in. The result is saved as returned, with `parent_id` the picture it was edited from. First card: `imc_992f81f21e07` (Tudor's sheet in a dark suit, no headphones), not approved. If Seedance refuses its result, the talent keeps his text-only Seedream sheet and a film's clothes are asked for in the prompt.
 
 ## Voices (ElevenLabs) and replacing a spoken line
 

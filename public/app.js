@@ -1063,6 +1063,7 @@ function imageCardView(c) {
     h("div", { class: "panel-head" }, h("strong", {}, `${c.mode === "real" ? "REAL" : "TEST"} · ${c.model} · picture`), h("span", { class: "status" }, IMC_STATUS[c.status] || c.status), h("div", { class: "spacer" }), h("span", { class: "muted small" }, fmtTime(c.created_at))),
     h("p", { class: "small" }, `Will send, once: ${c.address}`),
     h("details", { open: c.status === "card" }, h("summary", {}, "The exact body"), h("pre", { class: "small", style: "white-space:pre-wrap" }, JSON.stringify(c.body, null, 2))),
+    (c.refs || []).length ? h("div", {}, h("p", { class: "small" }, "The picture sent in (its exact bytes), to be edited:"), c.refs.map((r) => h("img", { src: `/media/${r.image_id}`, style: "max-width:320px;border-radius:6px" }))) : null,
     h("p", { class: "small" }, `Price: ${c.price_basis} Maximum: $${c.max_usd.toFixed(2)} (+20%, rounded up). Approval code ${c.code}…`),
     c.cap ? h("p", { class: "small" }, c.cap.text) : null,
     c.image_id ? h("div", {}, h("img", { src: `/media/${c.image_id}`, style: "max-width:100%;border-radius:6px" }), h("p", { class: "muted small" }, `${c.image_id} · ${c.answer?.media_type} · ${c.answer?.bytes?.toLocaleString("en")} bytes · sha256 ${c.answer?.sha256} (as returned, unmodified)`)) : null,

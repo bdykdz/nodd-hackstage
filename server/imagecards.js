@@ -1,4 +1,5 @@
-// Paid pictures through OpenRouter's images API (POST /api/v1/images), text only: no reference picture goes out.
+// Paid pictures through OpenRouter's images API (POST /api/v1/images), from text only, or (edit_of) Seedream editing one
+// of its own pictures of the same talent: that picture, and nothing else, goes out as the one reference, byte for byte.
 // Same money rules as clips: the card shows the exact body and its maximum; only the user's click on that card
 // (with its code) buys it, under the cap's lock; it is sent at most once and never retried; an unclear answer
 // counts as bought and stays held at the maximum. The returned bytes are saved exactly as they came (no crop,
@@ -7,7 +8,7 @@ import { execFileSync } from "node:child_process";
 import { all, db, getSetting, insert, logEvent, newId, now, one, run, update } from "./db.js";
 import { on } from "./api.js";
 import { enqueue, jobView, registerHandler, setLive } from "./jobs.js";
-import { httpError, sha256, storeImage } from "./media.js";
+import { httpError, readVerified, sha256, storeImage } from "./media.js";
 import { loadTalent } from "./talents.js";
 import { committed } from "./clips.js";
 
@@ -17,6 +18,22 @@ db.exec(`CREATE TABLE IF NOT EXISTS image_cards(
   price_basis TEXT NOT NULL, ledger_id TEXT, cost_usd REAL, cost_note TEXT, image_id TEXT, answer TEXT, error TEXT, log TEXT,
   created_at TEXT NOT NULL, approved_at TEXT, sent_at TEXT, finished_at TEXT)`);
 
+try { db.exec("ALTER TABLE image_cards ADD COLUMN refs TEXT"); } catch {} // JSON [{image_id, sha256, bytes}]: the picture an edit is made from
+
+// The body as shown keeps the reference as a name; the exact body puts the picture's checked bytes in its place.
+const refName = (r) => `<${r.image_id} · image/jpeg · ${r.bytes.toLocaleString("en")} bytes · sha256 ${r.sha256}>`;
+function refsOf(c) { return c.refs ? JSON.parse(c.refs) : []; }
+function exactText(c) {
+  const refs = refsOf(c);
+  if (!refs.length) return c.body;
+  const b = JSON.parse(c.body);
+  b.input_references = refs.map((r) => {
+    const { img, buf } = readVerified(r.image_id); // refused if the picture changed
+    if (img.sha256 !== r.sha256) throw httpError(409, `The reference ${r.image_id} isn't the picture the card was made with. Nothing was sent.`);
+    return { type: "image_url", image_url: { url: `data:${img.mime};base64,${buf.toString("base64")}` } };
+  });
+  return JSON.stringify(b);
+}
 const ORIGIN = "https://openrouter.ai";
 const ADDRESS = "POST https://openrouter.ai/api/v1/images";
 const MARGIN = 1.2;
@@ -42,7 +59,7 @@ async function modelInfo(id) {
 function view(c) {
   const cap = getSetting("video.cap_usd"), used = committed();
   const after = used + c.max_usd;
-  return { ...c, body: JSON.parse(c.body), answer: c.answer ? JSON.parse(c.answer) : null, code: c.approval_code.slice(0, 12), address: ADDRESS,
+  return { ...c, body: JSON.parse(c.body), refs: refsOf(c), answer: c.answer ? JSON.parse(c.answer) : null, code: c.approval_code.slice(0, 12), address: ADDRESS,
     cap: c.mode === "real" && c.status === "card" ? { cap, used, after, over: cap == null || after > cap + 1e-9,
       text: cap == null ? "No spending cap set yet." : after > cap + 1e-9 ? `This card would go over your cap: $${used.toFixed(2)} + at most $${c.max_usd.toFixed(2)} = $${after.toFixed(2)}, cap $${cap.toFixed(2)}.`
         : `Cap $${cap.toFixed(2)} · $${used.toFixed(2)} already spent or held · this card at most $${c.max_usd.toFixed(2)} → at most $${after.toFixed(2)}.` } : null };
@@ -55,22 +72,38 @@ on("POST", "/api/talents/:id/image-cards", async ({ params, body }) => {
   const model = String(body.model || "");
   const prompt = String(body.prompt ?? "").trim();
   if (!prompt) throw httpError(400, "The prompt is empty.");
-  if (body.input_references?.length || body.refs?.length) throw httpError(400, "Image cards are text only: no reference picture is sent.");
+  if (body.input_references?.length || body.refs?.length) throw httpError(400, "Image cards are text only: no reference picture is sent (except edit_of: Seedream editing its own picture).");
+  // the one route to a film's own clothes being tested: Seedream editing a Seedream picture of the same talent, sent as it was returned
+  let refs = [];
+  if (body.edit_of) {
+    const { img, buf } = readVerified(String(body.edit_of));
+    if (img.talent_id !== t.id) throw httpError(400, "That picture belongs to another talent.");
+    if (!(img.tool === "seedream" && img.source === "openrouter" && img.mime === "image/jpeg")) throw httpError(400, "Only a Seedream picture bought here (a JPEG, as returned) can be edited this way.");
+    if (!/seedream/i.test(String(body.model || ""))) throw httpError(400, "A Seedream picture is edited by Seedream.");
+    refs = [{ image_id: img.id, sha256: img.sha256, bytes: buf.length }];
+  }
   const info = await modelInfo(model);
   const P = info.params;
   const req = { model, prompt, n: 1 };
+  if (refs.length && P.input_references && refs.length > (P.input_references.max ?? 0)) throw httpError(400, `${model} takes no reference picture.`);
   if (body.aspect_ratio) { if (P.aspect_ratio?.values && !P.aspect_ratio.values.includes(body.aspect_ratio)) throw httpError(400, `${model} shapes: ${P.aspect_ratio.values.join(", ")}.`); req.aspect_ratio = String(body.aspect_ratio); }
   if (body.resolution) { if (P.resolution?.values && !P.resolution.values.includes(body.resolution)) throw httpError(400, `${model} resolutions: ${P.resolution.values.join(", ")}.`); req.resolution = String(body.resolution); }
   if (body.output_format) { if (P.output_format?.values && !P.output_format.values.includes(body.output_format)) throw httpError(400, `${model} formats: ${P.output_format.values.join(", ")}.`); req.output_format = String(body.output_format); }
   const outs = info.pricing.filter((p) => p.billable === "output_image" && p.unit === "image");
   if (!outs.length || info.pricing.some((p) => p.billable !== "output_image" && p.billable !== "input_image")) throw httpError(502, `I can't read ${model}'s price per picture; no card.`);
   const top = Math.max(...outs.map((p) => Number(p.cost_usd)));
-  const basis = `${outs.map((p) => `$${Number(p.cost_usd).toFixed(3)} a picture${p.variant ? ` (${p.variant.replace(/_/g, " ")})` : ""}`).join(" or ")}; no picture is sent in, so no input charge. One picture, priced at the highest: $${top.toFixed(3)}.`;
-  const text = JSON.stringify(req);
+  const ins = info.pricing.filter((p) => p.billable === "input_image");
+  const inTop = ins.length ? Math.max(...ins.map((p) => Number(p.cost_usd))) : 0;
+  const est = top + refs.length * inTop;
+  const basis = `${outs.map((p) => `$${Number(p.cost_usd).toFixed(3)} a picture${p.variant ? ` (${p.variant.replace(/_/g, " ")})` : ""}`).join(" or ")}; `
+    + (refs.length ? `${refs.length} picture sent in at $${inTop.toFixed(3)}${ins.length ? "" : " (no input charge listed)"}. One picture out, priced at the highest, plus the input: $${est.toFixed(3)}.` : `no picture is sent in, so no input charge. One picture, priced at the highest: $${top.toFixed(3)}.`);
+  const shown = refs.length ? { ...req, input_references: refs.map((r) => ({ type: "image_url", image_url: { url: refName(r) } })) } : req;
+  const draft = { body: JSON.stringify(shown), refs: refs.length ? JSON.stringify(refs) : null };
+  const text = exactText(draft);
   const bodySha = sha256(Buffer.from(text));
-  const max = cents(top * MARGIN);
-  const c = insert("image_cards", { id: newId("imc"), mode, status: "card", talent_id: t.id, model, body: text, body_sha256: bodySha, approval_code: codeOf(model, bodySha, max),
-    estimate_usd: top, max_usd: max, price_basis: basis, created_at: now() });
+  const max = cents(est * MARGIN);
+  const c = insert("image_cards", { id: newId("imc"), mode, status: "card", talent_id: t.id, model, body: draft.body, refs: draft.refs, body_sha256: bodySha, approval_code: codeOf(model, bodySha, max),
+    estimate_usd: est, max_usd: max, price_basis: basis, created_at: now() });
   log(c, "card made (nothing sent)");
   return view(live(c.id));
 });
@@ -88,7 +121,7 @@ on("POST", "/api/image-cards/:id/approve", ({ params, body }) => {
   let c = live(params.id);
   if (c.status !== "card") throw httpError(409, c.status === "withdrawn" ? "This card was withdrawn; it can't be approved." : "This card was already approved. To buy again, make a new card.");
   if (String(body.code ?? "") !== c.approval_code) throw httpError(409, "That isn't the card you were shown (the code doesn't fit).");
-  if (sha256(Buffer.from(c.body)) !== c.body_sha256 || codeOf(c.model, c.body_sha256, c.max_usd) !== c.approval_code) throw httpError(409, "Something in this request changed since the card was made. Nothing was sent.");
+  if (sha256(Buffer.from(exactText(c))) !== c.body_sha256 || codeOf(c.model, c.body_sha256, c.max_usd) !== c.approval_code) throw httpError(409, "Something in this request changed since the card was made. Nothing was sent.");
   if (c.mode === "real" && !key()) throw httpError(400, "OPENROUTER_API_KEY isn't set in .env. Nothing was sent.");
   db.exec("BEGIN IMMEDIATE");
   try {
@@ -116,7 +149,9 @@ function settle(c, usd, note) {
 const fakeJpeg = () => execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=gray:s=48x32", "-frames:v", "1", "-f", "mjpeg", "-"]);
 async function send(c) {
   if (c.mode === "test" || FAKE_ALL) return { status: 200, text: JSON.stringify({ created: 1, data: [{ b64_json: fakeJpeg().toString("base64"), media_type: "image/jpeg" }], usage: { cost: c.mode === "test" ? null : 0.02 } }) };
-  const r = await fetch(`${ORIGIN}/api/v1/images`, { method: "POST", headers: { Authorization: `Bearer ${key()}`, "Content-Type": "application/json" }, body: c.body, signal: AbortSignal.timeout(300000) });
+  const text = exactText(c);
+  if (sha256(Buffer.from(text)) !== c.body_sha256) throw new Error("the exact body changed since approval"); // checked at the click too
+  const r = await fetch(`${ORIGIN}/api/v1/images`, { method: "POST", headers: { Authorization: `Bearer ${key()}`, "Content-Type": "application/json" }, body: text, signal: AbortSignal.timeout(300000) });
   return { status: r.status, text: await r.text() };
 }
 registerHandler("image_send", async ({ cardId }, job) => {
@@ -143,8 +178,10 @@ registerHandler("image_send", async ({ cardId }, job) => {
   const answer = { created: j.created, media_type: item.media_type || null, bytes: buf.length, sha256: sha256(buf), usage: j.usage || null, pictures_returned: j.data.length };
   let img;
   try {
+    const refs = refsOf(c);
     img = storeImage(buf, { talent_id: c.talent_id, source: "openrouter", tool: "seedream", kind: "sheet", prompt: JSON.parse(c.body).prompt, job_id: job.id,
-      note: `Made by ${c.model} from text alone (card ${c.id}); saved byte for byte as returned (sha256 ${answer.sha256}), never cropped, resized or re-encoded.` });
+      ...(refs.length ? { parent_id: refs[0].image_id, refs: JSON.stringify(refs.map((r) => r.image_id)) } : {}),
+      note: `Made by ${c.model} ${refs.length ? `editing its own picture ${refs[0].image_id}` : "from text alone"} (card ${c.id}); saved byte for byte as returned (sha256 ${answer.sha256}), never cropped, resized or re-encoded.` });
   } catch (e) { update("image_cards", c.id, { status: "unknown", answer: JSON.stringify(answer), error: `A picture came back but couldn't be saved: ${e.message}. Held at the maximum.`, finished_at: now() }); return { status: "unknown" }; }
   if (img.sha256 !== answer.sha256) throw new Error("the saved picture isn't the returned bytes");
   update("image_cards", c.id, { status: "completed", image_id: img.id, answer: JSON.stringify(answer), finished_at: now() });
