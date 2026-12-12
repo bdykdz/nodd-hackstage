@@ -10,7 +10,7 @@ _Last updated 2026-12-12 · piece 1: talents · piece 2: avatar craft · piece 3
 ```bash
 npm install          # once; the only dependency is @anthropic-ai/sdk
 npm start            # listens on http://127.0.0.1:4317 (PORT / HOST); public at PUBLIC_URL
-node test/smoke.mjs  # 196 checks on a throwaway data folder (no Claude: NODD_NO_CLAUDE makes any call fail; nothing leaves the machine); --codex <png> adds a real Codex edit (165)
+node test/smoke.mjs  # 201 checks on a throwaway data folder (no Claude: NODD_NO_CLAUDE makes any call fail; nothing leaves the machine); --codex <png> adds a real Codex edit (165)
 ```
 
 The public address is `PUBLIC_URL` in `.env` (now `https://nodd.bdycot.com`). Keys live in `.env` (git-ignored): `ANTHROPIC_API_KEY` (set), `OPENROUTER_API_KEY` and `ELEVENLABS_API_KEY` (empty, not used yet).
@@ -213,7 +213,7 @@ They never reach the page or Codex. All data is in `data/` (SQLite `nodd.db` and
 
 - **Codex CLI 0.177.1, signed in with ChatGPT.** No extra cost; it uses the plan's limits. It runs `codex exec --json --skip-git-repo-check -s read-only` from an empty folder under `.cache/codex-runs/`, with no `OPENAI_*` or other API keys in its environment and stdin closed. References are passed as `-i`. The output is read from `~/.codex/generated_images/<thread_id>/` and copied into `data/media/`. About 2 minutes per picture, 1536×1024.
 - **agy (Antigravity CLI 1.5.30), for Nano Banana.** Wired in (`server/agy.js`) but **unavailable**: for the `deploy` user, `agy usage` says "Please sign in" and `~/.config/antigravity/` doesn't exist. T3's own Antigravity provider shows a Google login, but the CLI doesn't see it. Once `agy usage` answers, someone must read it, confirm a picture costs nothing extra, and record that (setting `agy.free_verified`). Only then can it be chosen. The draw call (`agy -p … --output-format stream-json`, references copied into an empty folder, the picture picked up from that folder or agy's `brain/`) is **untested**.
-- **No paid image service is used.** The only purchases are video clips, each approved by your click on its card.
+- **Paid pictures, text only (`server/imagecards.js`):** a card for OpenRouter's images API (`POST /api/v1/images`), made with `POST /api/talents/:id/image-cards`. It shows the exact body, the price read from the model's endpoint list (maximum = the highest per-picture price + 20%, rounded up) and the cap line, and has its own approval code. It is approved and withdrawn on the Clips page under the same cap and ledger as clips, sent once, never retried; an unclear answer counts as bought. No reference picture is ever sent. The returned bytes are saved exactly as the talent's picture (with their sha256); a JPEG goes on to Seedance byte for byte, because `jpegFor` sends JPEGs as they are.
 
 ## What's shaky
 

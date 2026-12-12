@@ -313,6 +313,21 @@ try {
   const acDone = await wait(ac.id, (c) => c?.pub?.[0]?.status === "closed");
   check("…then it's deleted once the request is over, and every fetch is written down", acDone.status === "completed" && (await fetch(B + pubPath)).status === 404 && !fs.existsSync(pubDir)
     && acDone.pub[0].status === "closed" && acDone.pub[0].fetches.filter((f) => f.served).length === 1 && acDone.pub[0].fetches.length === 3, JSON.stringify(acDone.pub));
+  // --- a picture bought through OpenRouter's images API: text only, one click, sent once, the bytes kept as returned
+  r = await call("POST", `/api/talents/${syn.id}/image-cards`, { mode: "test", model: "bytedance-seed/seedream-5-5", prompt: "A sheet.", aspect_ratio: "3:2", output_format: "jpeg", refs: [good.image] });
+  check("a picture card is text only: no reference picture", r.status === 400 && /text only/.test(r.body.error));
+  r = await call("POST", `/api/talents/${syn.id}/image-cards`, { mode: "test", model: "bytedance-seed/seedream-5-5", prompt: "A sheet.", aspect_ratio: "3:2", output_format: "jpeg" });
+  const im = r.body;
+  check("the picture card shows the exact body and a maximum from the highest listed price", r.status === 200 && JSON.stringify(im.body) === JSON.stringify({ model: "bytedance-seed/seedream-5-5", prompt: "A sheet.", n: 1, aspect_ratio: "3:2", output_format: "jpeg" }) && im.max_usd === 0.05, JSON.stringify(r.body));
+  check("…and needs its own code", (await call("POST", `/api/image-cards/${im.id}/approve`, { code: "x" })).status === 409);
+  r = await call("POST", `/api/image-cards/${im.id}/approve`, { code: im.approval_code });
+  const im2 = await call("POST", `/api/image-cards/${im.id}/approve`, { code: im.approval_code });
+  let imDone; for (let i = 0; i < 40; i++) { await new Promise((res) => setTimeout(res, 300)); imDone = (await call("GET", `/api/image-cards/${im.id}`)).body; if (["completed", "unknown", "refused"].includes(imDone.status)) break; }
+  const imImg = imDone.image_id && ddb.prepare("SELECT * FROM images WHERE id=?").get(imDone.image_id);
+  check("one click sends it once; the returned bytes are saved exactly (same sha256, a JPEG, never re-encoded) as the talent's picture",
+    r.status === 200 && im2.status === 409 && imDone.status === "completed" && imImg?.sha256 === imDone.answer.sha256 && imImg.mime === "image/jpeg" && imImg.talent_id === syn.id, JSON.stringify(imDone));
+  const { jpegFor } = await import("../server/clips.js");
+  check("…and a JPEG picture goes to the video model byte for byte", (await jpegFor(imImg.id)).jpeg.sha256 === imImg.sha256);
 
 
   // --- editing (docs/craft/editing.md): exact words laid on, words repaired, sound put back, the label; every result a new file

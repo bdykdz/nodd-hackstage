@@ -11,6 +11,7 @@ import "./autoedit.js";
 import "./music.js";
 import "./voice.js";
 import "./linefix.js";
+import "./imagecards.js";
 import { approvalFile, exportExtra, exportFile, uploadVideo, videoFile } from "./edits.js";
 import { audioRefFile, clipFile, pubFile, uploadAudioRef } from "./clips.js";
 import { readVerified } from "./media.js";

@@ -79,7 +79,7 @@ async function refresh() {
   try {
     if (view.route === "roster") data = { talents: await api("GET", "/api/talents") };
     else if (view.route === "brands") data = { brands: await api("GET", "/api/brands") };
-    else if (view.route === "clips") { const [d, dirs] = await Promise.all([api("GET", "/api/clips"), api("GET", "/api/clips/director")]); data = { ...d, directors: dirs }; api("GET", "/api/clips/account").then((a) => { account = a; render(); }).catch(() => {}); }
+    else if (view.route === "clips") { const [d, dirs, imc] = await Promise.all([api("GET", "/api/clips"), api("GET", "/api/clips/director"), api("GET", "/api/image-cards")]); data = { ...d, directors: dirs, imageCards: imc.cards }; api("GET", "/api/clips/account").then((a) => { account = a; render(); }).catch(() => {}); }
     else if (view.route === "activations") data = { activations: await api("GET", "/api/activations") };
     else if (view.route === "newActivation") data = { brands: await api("GET", "/api/brands"), talents: await api("GET", "/api/talents") };
     else if (view.route === "activation") {
@@ -1032,11 +1032,30 @@ function renderClips() {
               h("img", { src: `/media/${im.id}` }), h("div", { class: "small" }, i >= 0 ? `${i + 1}` : "not sent")); }))))),
       h("button", { class: "primary", style: "margin-top:12px", onclick: make }, byDirector ? "Ask the director (nothing is sent)" : test ? "Make a test card" : "Make the card (nothing is sent yet)"))
       : h("p", { class: "gate" }, data.modelError || "OpenRouter's model list is unavailable."),
+    (data.imageCards || []).length ? [h("h2", { style: "margin:22px 0 8px" }, "Pictures bought through OpenRouter (text only)"), data.imageCards.map(imageCardView)] : null,
     (data.directors || []).length ? [h("h2", { style: "margin:22px 0 8px" }, "Written by the director"), data.directors.map((c) => directorConv(c, { jobs: c.job ? [c.job] : [] }))] : null,
     h("h2", { style: "margin:22px 0 8px" }, "Real"),
     data.real.length ? data.real.map((c) => clipCard(c)) : h("p", { class: "muted" }, "No real cards yet."),
     h("h2", { style: "margin:22px 0 8px" }, "Test runs"), h("p", { class: "muted small" }, "Kept apart: never in the cap, never in the ledger."),
     data.test.length ? data.test.map((c) => clipCard(c)) : h("p", { class: "muted" }, "No test runs yet."));
+}
+const IMC_STATUS = { card: "card: nothing sent yet", withdrawn: "withdrawn: never sent", approved: "approved, about to send (once)", sending: "sending (once)",
+  completed: "done", refused: "refused: not billed", unknown: "unclear answer: counted as bought" };
+function imageCardView(c) {
+  const approve = () => act(() => api("POST", `/api/image-cards/${c.id}/approve`, { code: c.approval_code }), "Approved: sending once");
+  const withdraw = () => { if (confirm("Withdraw this card? It stays listed and can never be approved.")) act(() => api("POST", `/api/image-cards/${c.id}/withdraw`), "Withdrawn"); };
+  return h("section", { class: `panel clip-card ${c.mode === "test" ? "test-mode" : ""}` },
+    h("div", { class: "panel-head" }, h("strong", {}, `${c.mode === "real" ? "REAL" : "TEST"} · ${c.model} · picture`), h("span", { class: "status" }, IMC_STATUS[c.status] || c.status), h("div", { class: "spacer" }), h("span", { class: "muted small" }, fmtTime(c.created_at))),
+    h("p", { class: "small" }, `Will send, once: ${c.address}`),
+    h("details", { open: c.status === "card" }, h("summary", {}, "The exact body"), h("pre", { class: "small", style: "white-space:pre-wrap" }, JSON.stringify(c.body, null, 2))),
+    h("p", { class: "small" }, `Price: ${c.price_basis} Maximum: $${c.max_usd.toFixed(2)} (+20%, rounded up). Approval code ${c.code}…`),
+    c.cap ? h("p", { class: "small" }, c.cap.text) : null,
+    c.image_id ? h("div", {}, h("img", { src: `/media/${c.image_id}`, style: "max-width:100%;border-radius:6px" }), h("p", { class: "muted small" }, `${c.image_id} · ${c.answer?.media_type} · ${c.answer?.bytes?.toLocaleString("en")} bytes · sha256 ${c.answer?.sha256} (as returned, unmodified)`)) : null,
+    c.cost_usd != null ? h("p", { class: "small" }, `Price: $${c.cost_usd} (${c.cost_note})`) : c.cost_note ? h("p", { class: "small" }, c.cost_note) : null,
+    c.error ? h("p", { class: "gate" }, c.error) : null,
+    c.status === "card" ? h("div", { class: "row" },
+      h("button", { class: "primary", disabled: c.mode === "real" && c.cap?.over, onclick: approve }, `Approve: buy this exact picture, at most $${c.max_usd.toFixed(2)}`),
+      h("button", { class: "ghost", onclick: withdraw }, "Withdraw")) : null);
 }
 const settingsLine = (rq, c) => `${rq.model} · ${rq.resolution} · ${rq.duration} s · ${rq.aspect_ratio} · ${"generate_audio" in rq ? (rq.generate_audio ? "sound on" : "silent") : "sound on (always)"}${rq.seed != null ? ` · seed ${rq.seed}` : ""}${c.take ? ` · take ${c.take}` : ""}`;
 function clipCard(c, { keySet = data.keySet } = {}) {
