@@ -46,6 +46,7 @@ export function latestBrief(activationId) {
 export function briefView(b) {
   return b && { ...b, required: JSON.parse(b.required), allowed: JSON.parse(b.allowed), not_claimed: JSON.parse(b.not_claimed),
     language: b.language || "Romanian", length_s: b.length_s ?? null, assumed: JSON.parse(b.assumed || "[]"),
+    brand_rules: JSON.parse(b.brand_rules || "[]"), read: b.read ? JSON.parse(b.read) : null,
     brand: JSON.parse(b.brand_snapshot), check: b.check_result ? JSON.parse(b.check_result) : null };
 }
 function assertTalentsUsable(talents) {
@@ -102,6 +103,7 @@ function briefText(b) {
     "REQUIRED — the client's exact wording. It is required: it must appear in the finished ad exactly so, character for character:", list(bv.required), "",
     "ALLOWED — may be said, needn't be:", list(bv.allowed), "",
     "NOT TO BE CLAIMED — this limits claims, not imagination:", list(bv.not_claimed),
+    ...(bv.brand_rules.length ? ["", "THE BRAND'S RULES, as the agency typed them:", list(bv.brand_rules)] : []),
   ].join("\n");
 }
 /**
@@ -111,7 +113,7 @@ function briefText(b) {
 export function briefJSON(b) {
   const v = briefView(b);
   return JSON.stringify({ brief: v.text, required: v.required, allowed: v.allowed, notToClaim: v.not_claimed,
-    language: v.language, lengthS: v.length_s, assumed: v.assumed }, null, 2);
+    language: v.language, lengthS: v.length_s, assumed: v.assumed, ...(v.brand_rules.length ? { brandRules: v.brand_rules } : {}) }, null, 2);
 }
 export function wishesText(activationId) {
   const ws = all("SELECT * FROM wishes WHERE activation_id=? AND deleted_at IS NULL ORDER BY created_at", activationId);
@@ -179,13 +181,15 @@ function lengthS(v) {
   if (!Number.isFinite(n) || n <= 0 || n > 600) throw httpError(400, "Length is a number of seconds, or empty to let the idea decide.");
   return Math.round(n);
 }
-function newBrief(activationId, body, brand) {
+export function newBrief(activationId, body, brand) {
   const text = String(body.brief ?? body.text ?? "");
   if (!text.trim()) throw httpError(400, "The brief is empty.");
   const prev = latestBrief(activationId);
   const b = insert("briefs", {
     id: newId("brief"), activation_id: activationId, version: (prev?.version || 0) + 1, text, // exactly as typed
     required: JSON.stringify(lines(body.required)), allowed: JSON.stringify(lines(body.allowed)), not_claimed: JSON.stringify(lines(body.not_claimed)),
+    brand_rules: JSON.stringify(lines(body.brand_rules ?? (prev ? JSON.parse(prev.brand_rules || "[]") : []))),
+    read: body.read ? JSON.stringify(body.read) : prev?.read ?? null,
     language: str(body.language, 100) || (prev ? prev.language : null), length_s: lengthS(body.length_s), assumed: JSON.stringify(lines(body.assumed)),
     brand_snapshot: JSON.stringify({ id: brand.id, name: brand.name, category: brand.category, products: brand.products, restrictions: brand.restrictions }),
     check_status: "pending", created_at: now(),

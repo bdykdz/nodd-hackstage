@@ -121,7 +121,13 @@ addColumn("clips", "probe", "TEXT");          // what arrived: seconds, width, h
 for (const [c, t] of [["take", "INTEGER"], ["body_sha256", "TEXT"], ["send_key", "TEXT"], ["approval_code", "TEXT"], ["sent", "TEXT"],
   ["film_id", "TEXT"], ["shot_name", "TEXT"], ["record_usd", "REAL"], ["record", "TEXT"], ["settled_by", "TEXT"]]) addColumn("clips", c, t);
 // docs/craft/director.md: per-film settings and pictures, the director's requests and its hand-over.
-addColumn("activations", "film", "TEXT");     // JSON {model, seconds, aspect_ratio, resolution, sound, seed, missing}
+addColumn("activations", "film", "TEXT");
+addColumn("activations", "title", "TEXT");          // the campaign's short name, as read from the brief (agency app)
+addColumn("activations", "due", "TEXT");            // YYYY-MM-DD: when the videos must be ready
+addColumn("activations", "audience", "TEXT");       // JSON {country, age, gender}
+addColumn("activations", "named_talent_id", "TEXT"); // the creator the brand named, checked first at matching
+addColumn("briefs", "brand_rules", "TEXT");          // JSON list, the brand's rules as typed
+addColumn("briefs", "read", "TEXT");                 // JSON {product, category, goal, placement, summary}: what Nodd read from the brief     // JSON {model, seconds, aspect_ratio, resolution, sound, seed, missing}
 db.exec(`
 CREATE TABLE IF NOT EXISTS sent_pictures(     -- the JPEG (q96) a picture is sent as, stored once with its hash
   image_id TEXT NOT NULL, image_sha256 TEXT NOT NULL, file TEXT NOT NULL, sha256 TEXT NOT NULL, bytes INTEGER NOT NULL,

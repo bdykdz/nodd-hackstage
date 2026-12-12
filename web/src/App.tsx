@@ -4,6 +4,7 @@ import { api, type Me } from "./api";
 import { SignIn } from "./pages/SignIn";
 import { Campaigns } from "./pages/Campaigns";
 import { Review } from "./pages/Review";
+import { NewBrief } from "./pages/NewBrief";
 
 export function useMe() {
   return useQuery({ queryKey: ["me"], queryFn: () => api<Me>("GET", "/me"), staleTime: 60_000 });
@@ -22,6 +23,7 @@ export function App() {
     <Routes>
       <Route path="/sign-in" element={<SignIn />} />
       <Route path="/campaigns" element={<Signed><Campaigns /></Signed>} />
+      <Route path="/campaigns/new" element={<Signed><NewBrief /></Signed>} />
       <Route path="/review" element={<Signed><Review /></Signed>} />
       <Route path="*" element={<Navigate to="/campaigns" replace />} />
     </Routes>

@@ -800,6 +800,19 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
     check("the review list holds exactly the campaigns with a task, its count matches the top bar's",
       Array.isArray(rev.items) && rev.items.every((c) => c.task) && rev.review === rev.items.length && rev.review === camp.review
       && rev.campaigns.length === camp.campaigns.length && rev.items.length === camp.campaigns.filter((c) => c.task).length, JSON.stringify(rev).slice(0, 300));
+    const brief = { text: "Hi team, Lumo Lime for students, 3 lei a can. Up to 3 TikToks.", due: "2099-01-16", audience: { country: "Romania", age: "18–24", gender: "All" }, brand_rules: ["Say sparkling water, never soda.", "  "],
+      read: { brand: "Lumo Smoke", product: "Lumo Lime", category: "sparkling water", goal: "try it", placement: "TikTok", title: "Lime summer", summary: "Lumo Lime · TikTok" } };
+    const short = await A("POST", "/agency/brief/read", { text: "hi" }, cookie);
+    const late = await A("POST", "/agency/campaigns", { ...brief, due: "2000-01-01" }, cookie);
+    const noBrand = await A("POST", "/agency/campaigns", { ...brief, read: { ...brief.read, brand: "" } }, cookie);
+    const made = await (await A("POST", "/agency/campaigns", brief, cookie)).json();
+    const after = (await (await A("GET", "/agency/campaigns", null, cookie)).json()).campaigns.find((c) => c.id === made.id);
+    const av = await (await A("GET", `/activations/${made.id}`)).json();
+    const bv = av.briefs?.[0];
+    check("new brief: a deadline in the past, or no brand, is refused; otherwise the campaign is made with its brand, title, deadline, the brief verbatim and its rules, waiting for a creator",
+      short.status === 400 && late.status === 400 && noBrand.status === 400 && after?.name === "Lumo Smoke · Lime summer" && after?.due === "2099-01-16" && after?.task === "Pick a creator"
+      && bv?.text === brief.text && JSON.stringify(bv?.brand_rules) === JSON.stringify(["Say sparkling water, never soda."]) && bv?.read?.product === "Lumo Lime" && JSON.parse(av.activation.audience).age === "18–24",
+      JSON.stringify({ short: short.status, late: late.status, noBrand: noBrand.status, after, bv }).slice(0, 500));
     await A("POST", "/auth/sign-out", {}, cookie);
     check("…and signing out ends the session", (await A("GET", "/agency/me", null, cookie)).status === 401);
   }

@@ -1,6 +1,8 @@
 // The agency web app's API (web/, served at /app), built to the agency handoff. Signing in is Better Auth's
 // (server/auth.js, at /api/auth/*); everything under /api/agency/ needs its session.
-import { all, db, one } from "./db.js";
+import { all, db, insert, newId, now, one } from "./db.js";
+import { askJSON } from "./claude.js";
+import { newBrief } from "./activations.js";
 import { httpError } from "./media.js";
 import { sessionOf } from "./auth.js";
 
@@ -53,5 +55,56 @@ export async function agencyApi(req, res, url, body, send) {
     send(res, 200, { items, campaigns: list.reverse(), review: items.length });
     return true;
   }
+  if (M === "POST" && p === "/brief/read") { send(res, 200, await readBrief(body?.text)); return true; }
+  if (M === "GET" && p === "/creators") {
+    send(res, 200, { creators: all("SELECT id, name, handle, avatar_image_id FROM talents WHERE withdrawn_at IS NULL ORDER BY name").map((t) => ({ id: t.id, name: t.name || "Unnamed", handle: t.handle || null, photo: t.avatar_image_id ? `/media/${t.avatar_image_id}` : null })) });
+    return true;
+  }
+  if (M === "POST" && p === "/campaigns") { send(res, 200, createCampaign(body || {})); return true; }
   throw httpError(404, "No such route.");
+}
+
+// ---------- new brief (3.01–3.05) ----------
+const clean = (v, max = 400) => (typeof v === "string" ? v.trim().slice(0, max) : "");
+const READ_SCHEMA = { type: "object", additionalProperties: false, required: ["brand", "product", "category", "goal", "placement", "title", "summary"], properties: {
+  brand: { type: "string" }, product: { type: "string" }, category: { type: "string" }, goal: { type: "string" }, placement: { type: "string" }, title: { type: "string" }, summary: { type: "string" } } };
+/** 3.01: Nodd reads the brand, product, category, goal and placement from the brief as the brand wrote it. Nothing is saved. */
+async function readBrief(text) {
+  text = typeof text === "string" ? text : "";
+  if (text.trim().length < 20) throw httpError(400, "Paste the brief first.");
+  if (text.length > 50000) throw httpError(400, "That brief is too long.");
+  const { data } = await askJSON({
+    purpose: "brief read", effort: "low", schema: READ_SCHEMA,
+    system: [
+      "An agency pasted a brief exactly as a brand sent it. Read what it says; don't add anything it doesn't say.",
+      "brand: the brand's name. product, category, goal, placement: as the brief gives them, in a few words each; empty when the brief doesn't say.",
+      "title: a short name for this campaign, 2 to 4 words, from the brief. summary: one short line, e.g. \"Lumo Lime, sparkling water · Lumo's TikTok · get 18–24s to try it at 3 lei\".",
+      "Write in the language the brief is written in.",
+    ].join("\n"),
+    content: [{ type: "text", text: `<<<BRIEF\n${text}\nBRIEF>>>` }],
+  });
+  return data;
+}
+const COUNTRIES = ["Romania", "Moldova", "Anywhere"], AGES = ["18–24", "25–34", "35+"], GENDERS = ["All", "Mostly women", "Mostly men"];
+/** 3.05 "Find creators": the campaign, its brief (version 1) and the brand (found by name, or added). The creator is picked at matching. */
+function createCampaign(b) {
+  const text = typeof b.text === "string" ? b.text : "";
+  if (!text.trim()) throw httpError(400, "Paste the brief first.");
+  const r = b.read || {};
+  const name = clean(r.brand, 200);
+  if (!name) throw httpError(400, "Nodd couldn't find the brand's name in the brief; add it to the brief.");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(b.due || "") || b.due < new Date().toISOString().slice(0, 10)) throw httpError(400, "Pick a deadline from today on.");
+  const a0 = b.audience || {};
+  if (![a0.country].every((x) => COUNTRIES.includes(x)) || !AGES.includes(a0.age) || !GENDERS.includes(a0.gender)) throw httpError(400, "Pick the audience.");
+  const named = b.named_talent_id ? one("SELECT id FROM talents WHERE id=? AND withdrawn_at IS NULL", b.named_talent_id) : null;
+  if (b.named_talent_id && !named) throw httpError(400, "That creator isn't on your roster.");
+  const key = (x) => x.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+  let brand = all("SELECT * FROM brands WHERE deleted_at IS NULL").find((x) => key(x.name) === key(name));
+  if (!brand) brand = insert("brands", { id: newId("brand"), name, category: clean(r.category, 200) || null, products: clean(r.product, 400) || null, restrictions: null, created_at: now(), updated_at: now() });
+  const a = insert("activations", { id: newId("act"), brand_id: brand.id, title: clean(r.title, 80) || null, due: b.due,
+    audience: JSON.stringify({ country: a0.country, age: a0.age, gender: a0.gender }), named_talent_id: named?.id || null, created_at: now(), updated_at: now() });
+  const rules = (Array.isArray(b.brand_rules) ? b.brand_rules : []).map((x) => clean(x, 1000)).filter(Boolean).slice(0, 30);
+  newBrief(a.id, { brief: text, brand_rules: rules,
+    read: { product: clean(r.product), category: clean(r.category), goal: clean(r.goal), placement: clean(r.placement), summary: clean(r.summary) } }, brand);
+  return { id: a.id };
 }

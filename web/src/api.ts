@@ -23,3 +23,5 @@ export type Campaign = {
 };
 export type Campaigns = { campaigns: Campaign[]; stages: Stage[]; review: number };
 export type Review = { items: Campaign[]; campaigns: Campaign[]; review: number };
+export type BriefRead = { brand: string; product: string; category: string; goal: string; placement: string; title: string; summary: string };
+export type Creator = { id: string; name: string; handle: string | null; photo: string | null };
