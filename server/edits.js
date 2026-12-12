@@ -711,6 +711,12 @@ registerHandler("sound_swap", async (P, job) => {
   } finally { fs.rmSync(tmp, { force: true }); }
 });
 
+/** Whose voice the talent speaks with, for the rights register (the latest talent_voices row). */
+function voiceLine(t) {
+  const v = one("SELECT * FROM talent_voices WHERE talent_id=? ORDER BY version DESC LIMIT 1", t.id);
+  if (!v || v.how === "none") return "no voice of their own";
+  return `${v.voice_name} (ElevenLabs ${v.voice_id}): ${v.real_person ? `${v.owner}'s voice, consent from ${v.consent_by} until ${v.consent_until}` : v.owner}`;
+}
 // ---------- approval ----------
 const DNA_SCHEMA = { type: "object", additionalProperties: false, required: ["used"], properties: { used: { type: "array", items: {
   type: "object", additionalProperties: false, required: ["id", "where"], properties: { id: { type: "string" }, where: { type: "string" } } } } } };
@@ -846,7 +852,7 @@ on("POST", "/api/approve/:token", ({ params, body }) => {
       update("approvals", ap.id, { status: "approved", words: words || null, decided_at: now() });
       insert("rights_register", { id: newId("reg"), at: now(), approval_id: ap.id, talent_id: t.id, talent_name: t.name, activation_id: a.id,
         brand: one("SELECT name FROM brands WHERE id=?", a.brand_id)?.name || null, film: `${e.name} v${v.version}`, export_id: x.id, export_sha256: x.sha256,
-        date: today(), approver: ap.approver, providers: JSON.stringify(providersFor(t)), method: PROVIDERS_METHOD, music: x.music || JSON.stringify({ kind: "unknown", text: "Not recorded (an export made before music was recorded)." }) });
+        date: today(), approver: ap.approver, providers: JSON.stringify(providersFor(t)), method: PROVIDERS_METHOD, music: x.music || JSON.stringify({ kind: "unknown", text: "Not recorded (an export made before music was recorded)." }), voice: voiceLine(t) });
       logEvent(t.id, "approval.approved", { approval: ap.id, export: x.id, approver: ap.approver });
       const aps = all("SELECT * FROM approvals WHERE export_id=? ORDER BY created_at", x.id);
       if (aps.every((p) => p.status === "approved") && !one("SELECT 1 FROM exports WHERE approved_from=?", x.id)) {
@@ -883,7 +889,9 @@ on("GET", "/api/activations/:id/edits", ({ params }) => {
     sizes: SIZES, defaultSize: DEFAULT_SIZE, frameRates: FRAME_RATES, fonts: Object.fromEntries(Object.entries(FONTS).map(([k, f]) => [k, f.label])), textFont: TEXT_FONT,
     safeAreas: { vertical: safeFor("720x1280"), other: safeFor("1280x720") }, aiLabel: AI_LABEL, edits, exports, ...sourcesOf(a.id),
     register: all("SELECT * FROM rights_register WHERE activation_id=? ORDER BY at DESC", a.id).map((r) => ({ ...r, providers: JSON.parse(r.providers), music: JSON.parse(r.music || "null") })),
+    rightsNotes: all(`SELECT * FROM rights_notes WHERE talent_id IN (SELECT talent_id FROM activation_talents WHERE activation_id=?) ORDER BY at DESC`, a.id),
     jobs: all("SELECT * FROM jobs WHERE activation_id=? AND kind IN ('export_render','dna_used','relabel','sound_swap','auto_edit','line_fix','voice_send') ORDER BY created_at DESC LIMIT 30", a.id).map(jobView),
   };
 });
-on("GET", "/api/register", () => all("SELECT * FROM rights_register ORDER BY at DESC").map((r) => ({ ...r, providers: JSON.parse(r.providers), music: JSON.parse(r.music || "null") })));
+on("GET", "/api/register", () => ({ lines: all("SELECT * FROM rights_register ORDER BY at DESC").map((r) => ({ ...r, providers: JSON.parse(r.providers), music: JSON.parse(r.music || "null") })),
+  notes: all("SELECT * FROM rights_notes ORDER BY at DESC") }));

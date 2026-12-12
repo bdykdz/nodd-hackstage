@@ -1265,6 +1265,7 @@ function editPanel() {
     E.exports.length ? h("h3", { style: "margin-top:18px" }, `Exports (${E.exports.length})`) : null,
     E.exports.map((x) => exportView(x, E)),
     h("h3", { style: "margin-top:18px" }, "Rights register"),
+    (E.rightsNotes || []).map((n) => h("div", { class: "small" }, `${n.at.slice(0, 10)} · ${n.text}`)),
     E.register.length ? h("table", { class: "register" },
       h("tr", {}, ["Date", "Talent", "Film", "Brand", "Approver", "Music", "Providers that saw the avatar"].map((t) => h("th", {}, t))),
       E.register.map((r) => h("tr", {}, h("td", {}, r.date), h("td", {}, r.talent_name), h("td", {}, r.film, h("div", { class: "muted small" }, `${r.export_id} · sha256 ${r.export_sha256.slice(0, 12)}…`)), h("td", {}, r.brand || ""), h("td", {}, r.approver), h("td", { class: "small" }, r.music?.text || "not recorded"),
@@ -1562,7 +1563,7 @@ function voiceCard(c, { onUse } = {}) {
       h("button", { class: "ghost", onclick: () => act(() => api("POST", `/api/voice-cards/${c.id}/settle`, { chars: val(`${k}:settle`) }), "Settled") }, "Settle by hand (from the account's history)")) : null,
     c.results.filter((r) => r.what === "reading" && r.status === "done").length ? h("div", { class: "readings" }, c.results.filter((r) => r.what === "reading").map((r) => h("div", { class: "row" },
       h("span", { class: "small" }, `Reading ${r.n}${r.seconds ? ` · ${secs(r.seconds)}` : ""}`),
-      r.status === "done" ? [h("audio", { src: `/videos/${r.video}`, controls: true, preload: "none" }), onUse ? h("button", { class: "ghost", onclick: () => onUse(r.video) }, "Use in “Replace a spoken line”") : null] : h("span", { class: "gate small" }, `${r.status}: ${r.error || ""}`)))) : null,
+      r.status === "done" ? [h("audio", { src: r.audio ? `/audio/${r.audio}` : `/videos/${r.video}`, controls: true, preload: "none" }), r.audio ? h("span", { class: "muted small" }, `kept as audio ${r.audio}`) : null, onUse && r.video ? h("button", { class: "ghost", onclick: () => onUse(r.video) }, "Use in “Replace a spoken line”") : null] : h("span", { class: "gate small" }, `${r.status}: ${r.error || ""}`)))) : null,
     c.results.filter((r) => r.what === "add_voice" && r.status === "done").map((r) => h("div", { class: "ok small" }, `Voice made: ${r.voice_id}${r.requires_verification ? " — ElevenLabs says it needs verification before use" : ""}`)),
     c.results.filter((r) => r.status !== "done" && r.what !== "reading").map((r) => h("div", { class: "gate small" }, `${r.what}: ${r.status}${r.error ? ` — ${r.error}` : ""}`)));
 }
@@ -1731,6 +1732,7 @@ function talentVoicePanel(t) {
         h("button", { class: "primary", disabled: !F.recording, onclick: () => act(() => api("POST", `/api/talents/${t.id}/voice-cards`, { recording_id: F.recording, from: F.from ?? 0, to: F.to ?? "", isolate: F.isolate, name: val(k("name")), gender: F.gender, mode: F.test ? "test" : "real", ...vals() })
           .then((r) => r.notices.forEach((n) => toast(n))), "Card made; nothing sent") }, "Make the card")),
     VD.cards.map((c) => voiceCard(c)),
+    VD.rights_notes?.length ? h("div", { style: "margin-top:10px" }, h("h3", {}, "In the rights register"), VD.rights_notes.map((n) => h("div", { class: "small" }, `${n.at.slice(0, 10)} · ${n.text}`, n.document ? h("div", { class: "muted small" }, `Document: ${n.document}`) : null))) : null,
     VD.history.length > 1 ? h("details", {}, h("summary", { class: "small" }, `History (${VD.history.length})`), h("ul", { class: "small" }, VD.history.map((v) => h("li", {}, `v${v.version} · ${fmtTime(v.created_at)} · ${v.how === "none" ? "removed" : `${v.voice_name} (${v.how})`}`)))) : null);
 }
 

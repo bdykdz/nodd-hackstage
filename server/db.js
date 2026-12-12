@@ -233,3 +233,9 @@ db.exec(`CREATE TABLE IF NOT EXISTS voice_cards(
   activation_id TEXT, talent_id TEXT, display TEXT NOT NULL, request TEXT NOT NULL, approval_code TEXT NOT NULL,
   credits_est INTEGER NOT NULL, credits_max INTEGER NOT NULL, credits_used INTEGER, used_note TEXT,
   results TEXT, error TEXT, log TEXT, created_at TEXT NOT NULL, approved_at TEXT, sent_at TEXT, finished_at TEXT)`);
+// Notes in the rights register that aren't an approval of a film, e.g. whose voice a talent speaks with. Never changed.
+db.exec(`CREATE TABLE IF NOT EXISTS rights_notes(
+  id TEXT PRIMARY KEY, at TEXT NOT NULL, talent_id TEXT NOT NULL, talent_name TEXT, kind TEXT NOT NULL, text TEXT NOT NULL,
+  document TEXT, document_sha256 TEXT, ref TEXT)`);
+addColumn("rights_register", "voice", "TEXT"); // whose voice the talent spoke with, as it stood at the approval
+addColumn("talent_voices", "consent_sha256", "TEXT");

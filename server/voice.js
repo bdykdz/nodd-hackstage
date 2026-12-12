@@ -170,8 +170,25 @@ export function voiceProblem(t, v = voiceOf(t.id)) {
   if (!v.confirmed_by) return `${t.name}'s voice: nobody is recorded as having confirmed its terms.`;
   return null;
 }
+const CONSENT_DIR = path.join(DATA, "consents");
+fs.mkdirSync(CONSENT_DIR, { recursive: true });
+/** A written consent given as text (e.g. a message): kept write-once under its hash; the voice record points at it. */
+function consentDocument(text, by) {
+  const t = String(text || "").normalize("NFC").trim();
+  if (!t) return null;
+  const body = `${t}\n\n— recorded in Nodd on ${new Date().toISOString()} as the written consent of ${by}\n`;
+  const sha = sha256(Buffer.from(body)), file = path.join(CONSENT_DIR, `${sha}.txt`);
+  if (!fs.existsSync(file)) fs.writeFileSync(file, body, { flag: "wx", mode: 0o444 });
+  return { doc: `the text of ${by}'s written consent, kept as ${path.relative(DATA, file)} (sha256 ${sha})`, sha, file: path.relative(DATA, file) };
+}
+/** A line in the rights register saying whose voice the talent speaks with. Real voices only; never changed. */
+function rightsNote(t, v, ref) {
+  const text = `${t.name}'s voice is ${v.real_person ? `${v.owner}'s` : `not a real person's (${v.owner})`}: “${v.voice_name}” (ElevenLabs ${v.voice_id})${v.real_person ? `, by written consent of ${v.consent_by} until ${v.consent_until}` : ""}; advertising ${v.ads_allowed ? `allowed (confirmed by ${v.confirmed_by})` : "not allowed"}.`;
+  insert("rights_notes", { id: newId("rn"), at: now(), talent_id: t.id, talent_name: t.name, kind: "voice", text, document: v.consent_document || null, document_sha256: v.consent_sha256 || null, ref });
+}
 function voiceFields(b, t) {
-  const f = { owner: str(b.owner, 200), real_person: b.real_person ? 1 : 0, consent_by: str(b.consent_by, 200) || null, consent_document: str(b.consent_document, 1000) || null,
+  const cd = b.consent_text ? consentDocument(b.consent_text, str(b.consent_by, 200) || "the owner") : null;
+  const f = { owner: str(b.owner, 200), real_person: b.real_person ? 1 : 0, consent_by: str(b.consent_by, 200) || null, consent_document: cd ? cd.doc : str(b.consent_document, 1000) || null, consent_sha256: cd ? cd.sha : null,
     consent_until: str(b.consent_until, 10) || null, terms: str(b.terms, 4000) || null, ads_allowed: b.ads_allowed ? 1 : 0, confirmed_by: str(b.confirmed_by, 200) || null, note: str(b.note, 1000) || null };
   if (!f.owner) throw httpError(400, "Say whose voice it is (a person, or where a synthetic voice came from).");
   if (f.consent_until && !/^\d{4}-\d{2}-\d{2}$/.test(f.consent_until)) throw httpError(400, "Consent until is a date (YYYY-MM-DD).");
@@ -189,7 +206,8 @@ on("GET", "/api/talents/:id/voice", ({ params }) => {
   const v = voiceOf(t.id);
   return { voice: v && v.how !== "none" ? { ...v, recording: JSON.parse(v.recording || "null") } : null, problem: v && v.how !== "none" ? voiceProblem(t, v) : null,
     history: all("SELECT * FROM talent_voices WHERE talent_id=? ORDER BY version DESC", t.id),
-    cards: all("SELECT * FROM voice_cards WHERE talent_id=? AND kind='make_voice' ORDER BY created_at DESC", t.id).map(cardView),
+    cards: all("SELECT * FROM voice_cards WHERE talent_id=? AND activation_id IS NULL ORDER BY created_at DESC", t.id).map(cardView),
+    rights_notes: all("SELECT * FROM rights_notes WHERE talent_id=? ORDER BY at DESC", t.id),
     recordings: all("SELECT id, name, sha256, bytes, probe, created_at FROM audio_refs ORDER BY created_at DESC LIMIT 40").map((a) => ({ ...a, probe: JSON.parse(a.probe || "{}") })) };
 });
 on("PUT", "/api/talents/:id/voice", async ({ params, body }) => { // a voice already in the account
@@ -199,7 +217,8 @@ on("PUT", "/api/talents/:id/voice", async ({ params, body }) => { // a voice alr
   if (!av) throw httpError(400, "That voice isn't in the ElevenLabs account.");
   if (mode === "real" && madeByTest(av.id)) throw httpError(400, "That voice was made by a test card.");
   const f = voiceFields(body, t);
-  insert("talent_voices", { id: newId("tvo"), talent_id: t.id, version: nextVersion(t.id), how: "account", voice_id: av.id, voice_name: av.name, category: av.category, ...f, created_at: now() });
+  const row = insert("talent_voices", { id: newId("tvo"), talent_id: t.id, version: nextVersion(t.id), how: "account", voice_id: av.id, voice_name: av.name, category: av.category, ...f, created_at: now() });
+  if (mode === "real") rightsNote(t, row, row.id);
   logEvent(t.id, "voice.set", { voice: av.name, ads_allowed: !!f.ads_allowed });
   return { ok: true };
 });
@@ -234,14 +253,19 @@ async function voiceForLine(mode, talent, chosenId) {
 on("POST", "/api/activations/:id/voice-cards", async ({ params, body }) => {
   const a = one("SELECT * FROM activations WHERE id=?", params.id);
   if (!a) throw httpError(404, "No such activation.");
+  const talent = body.talent_id ? talentsOf(a.id).find((t) => t.id === body.talent_id) : null;
+  if (body.talent_id && !talent) throw httpError(400, "That talent isn't in this activation.");
+  return readingCard(a.id, talent, body);
+});
+/** Readings for a talent outside any activation (e.g. an audio reference for a video card): kept as audio files. */
+on("POST", "/api/talents/:id/reading-cards", async ({ params, body }) => readingCard(null, loadTalent(params.id), body));
+async function readingCard(aid, talent, body) {
   const mode = body.mode === "test" ? "test" : "real";
   if (mode === "real" && !key() && !FAKE_ALL) throw httpError(400, "ELEVENLABS_API_KEY isn't set in .env.");
   let text = str(body.text, 2000);
   const notices = [];
   if (/[şţŞŢ]/.test(text)) { text = text.replace(/[şţŞŢ]/g, (c) => CEDILLA[c]); notices.push("ş/ţ (cedilla) turned into ș/ț (comma below)."); }
   if (!text) throw httpError(400, "Write the line.");
-  const talent = body.talent_id ? talentsOf(a.id).find((t) => t.id === body.talent_id) : null;
-  if (body.talent_id && !talent) throw httpError(400, "That talent isn't in this activation.");
   const model = (await roModels(mode)).find((m) => m.id === body.model_id);
   if (!model) throw httpError(400, "Choose a model that speaks Romanian.");
   if (chars(text) > model.max_chars) throw httpError(400, `${model.id} takes at most ${model.max_chars} characters a request.`);
@@ -256,11 +280,11 @@ on("POST", "/api/activations/:id/voice-cards", async ({ params, body }) => {
   const display = { line: text, speaker: talent ? talent.name : "someone else", voice, model: model.id, multiplier: model.multiplier, readings, chars: chars(text), each, notices,
     usd: Math.round(max / 1000 * (PRICE_PER_1K[model.multiplier] ?? 0.08) * 1000) / 1000,
     note: "No seed, so each reading comes out differently. Each request is sent once, in order; nothing is retried." };
-  const c = { id: newId("vc"), kind: "reading", mode, status: "card", activation_id: a.id, talent_id: talent?.id || null, display: JSON.stringify(display),
+  const c = { id: newId("vc"), kind: "reading", mode, status: "card", activation_id: aid, talent_id: talent?.id || null, display: JSON.stringify(display),
     request: JSON.stringify({ address: EL, steps, voice_id: voice.id, talent_voice: voice.talent_voice }), approval_code: codeOf("reading", mode, steps, max), credits_est: max, credits_max: max, created_at: now() };
   insert("voice_cards", c);
   return { card: cardView(live(c.id)), notices };
-});
+}
 
 /** A voice from a recording: trimmed here (mp3 192 kbps), optionally isolated by ElevenLabs (paid), then an instant clone. */
 on("POST", "/api/talents/:id/voice-cards", async ({ params, body }) => {
@@ -393,7 +417,14 @@ registerHandler("voice_send", async ({ cardId }, job) => {
       else { results.push({ step: i, what: s.what, n: s.n, status: "unknown", http: res.status, error: msg }); status = "unknown"; error = `HTTP ${res.status}. ${UNCLEAR}`; }
       break;
     }
-    if (s.what === "reading") {
+    if (s.what === "reading" && !c.activation_id) { // outside an activation: an audio file, usable as an audio reference
+      const sha = sha256(res.buf), file = `${sha}.mp3`, p = path.join(DATA, "media", "audio", file);
+      if (!fs.existsSync(p)) fs.writeFileSync(p, res.buf, { flag: "wx", mode: 0o444 });
+      const pr = await probe(p), id = newId("aud");
+      const name = `${(D.speaker || "voice").replace(/[^\p{L}\p{N}]+/gu, "-")}-${D.line.slice(0, 30).replace(/[^\p{L}\p{N}]+/gu, "-")}-take-${s.n}${c.mode === "test" ? "-TEST" : ""}.mp3`.replace(/-+/g, "-");
+      insert("audio_refs", { id, name, file, sha256: sha, bytes: res.buf.length, probe: JSON.stringify({ seconds: pr.seconds, codec: "mp3", sample_rate: 44100, channels: null }), created_at: now() });
+      results.push({ step: i, what: "reading", n: s.n, status: "done", audio: id, seconds: pr.seconds, headers: res.headers });
+    } else if (s.what === "reading") {
       const id = newId("vid"), tmp = path.join(VIDEO_DIR, `.vc-${id}.mp3`);
       fs.writeFileSync(tmp, res.buf, { flag: "wx" });
       const pr = await probe(tmp), sha = sha256(res.buf), file = `${id}.mp3`;
@@ -410,10 +441,11 @@ registerHandler("voice_send", async ({ cardId }, job) => {
       let j = null; try { j = JSON.parse(res.buf.toString("utf8")); } catch {}
       if (!j?.voice_id) { results.push({ step: i, what: "add_voice", status: "unknown", error: "no voice id in the answer" }); status = "unknown"; error = `Making the voice: no voice id in the answer. ${UNCLEAR}`; break; }
       const t = loadTalent(c.talent_id), v = D.voice;
-      insert("talent_voices", { id: newId("tvo"), talent_id: t.id, version: nextVersion(t.id), how: "made", voice_id: j.voice_id, voice_name: s.form.name, category: "cloned",
-        owner: v.owner, real_person: v.real_person, consent_by: v.consent_by, consent_document: v.consent_document, consent_until: v.consent_until, terms: v.terms, ads_allowed: v.ads_allowed,
+      const row = insert("talent_voices", { id: newId("tvo"), talent_id: t.id, version: nextVersion(t.id), how: "made", voice_id: j.voice_id, voice_name: s.form.name, category: "cloned",
+        owner: v.owner, real_person: v.real_person, consent_by: v.consent_by, consent_document: v.consent_document, consent_sha256: v.consent_sha256, consent_until: v.consent_until, terms: v.terms, ads_allowed: v.ads_allowed,
         confirmed_by: v.confirmed_by, note: v.note, card_id: c.id, created_at: now(),
         recording: JSON.stringify({ ...D.recording, isolated: D.isolate ? results.find((r) => r.what === "isolate")?.sha256 : null }) });
+      if (c.mode === "real") rightsNote(t, row, c.id);
       logEvent(t.id, "voice.made", { name: s.form.name, voice_id: j.voice_id, card: c.id });
       results.push({ step: i, what: "add_voice", status: "done", voice_id: j.voice_id, requires_verification: !!j.requires_verification, library_voice_match: j.library_voice_match || null });
       if (j.requires_verification) error = "ElevenLabs says this voice requires verification before use.";
