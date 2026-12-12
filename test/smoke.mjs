@@ -9,7 +9,7 @@ const ROOT = path.resolve(import.meta.dirname, "..");
 const DATA = path.join(ROOT, ".cache", "test-data");
 fs.rmSync(DATA, { recursive: true, force: true });
 const PORT = 4391, B = `http://127.0.0.1:${PORT}`;
-const srv = spawn("node", ["server/index.js"], { cwd: ROOT, env: { ...process.env, PORT, NODD_DATA: DATA, NODD_VIDEO_MODELS: "test/fixtures/video-models.json", OPENROUTER_API_KEY: "dummy-smoke-never-sent", HIGGSFIELD_API_KEY: "dummy-smoke-never-sent", AGENCY_EMAILS: "as@smoke.test", NODD_FAKE_OPENROUTER: "1", NODD_NO_CLAUDE: "1", ELEVENLABS_API_KEY: "dummy-smoke-never-sent", NODD_FAKE_ELEVENLABS: "1" }, stdio: ["ignore", "pipe", "inherit"] });
+const srv = spawn("node", ["server/index.js"], { cwd: ROOT, env: { ...process.env, PORT, NODD_DATA: DATA, NODD_VIDEO_MODELS: "test/fixtures/video-models.json", OPENROUTER_API_KEY: "dummy-smoke-never-sent", HIGGSFIELD_API_KEY: "dummy-smoke-never-sent", AGENCY_EMAILS: "as@smoke.test", NODD_NO_EMAIL: "1", NODD_FAKE_OPENROUTER: "1", NODD_NO_CLAUDE: "1", ELEVENLABS_API_KEY: "dummy-smoke-never-sent", NODD_FAKE_ELEVENLABS: "1" }, stdio: ["ignore", "pipe", "inherit"] });
 let srvOut = ""; srv.stdout.on("data", (d) => { srvOut += d; });
 await new Promise((r) => srv.stdout.on("data", (d) => String(d).includes("running") && r()));
 
