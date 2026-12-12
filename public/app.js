@@ -1137,7 +1137,7 @@ function renderClips() {
       h("div", { class: "panel-head" }, h("h2", {}, "Spending"), h("div", { class: "spacer" })),
       h("p", {}, data.cap == null ? h("strong", {}, "No cap set yet. Nothing real can be bought until you set one. ") : `Cap $${data.cap.toFixed(2)} · `,
         `spent or held in the ledger $${data.committed.toFixed(2)}`,
-        data.keySet ? "" : h("span", { class: "no", style: "color:var(--no)" }, " · OPENROUTER_API_KEY isn't set in .env, so real cards can't be approved.")),
+        data.keySet ? "" : h("span", { class: "no", style: "color:var(--no)" }, " · HIGGSFIELD_API_KEY isn't set in .env, so real cards can't be approved.")),
       account ? h("p", { class: "small" }, account.error ? h("span", { class: "muted" }, `OpenRouter account: ${account.error}`)
         : `OpenRouter, read just now (free): this key has used $${account.key.usage.toFixed(4)}${account.key.limit != null ? ` of its $${account.key.limit} limit` : ""}; the account has $${account.credits.left.toFixed(2)} of credits left ($${account.credits.used.toFixed(2)} used of $${account.credits.total.toFixed(2)}).`) : null,
       h("div", { class: "row" }, h("label", { class: "inline" }, "Total cap, USD", field("clipcap", data.cap != null ? String(data.cap) : "", { type: "number" })), h("button", { onclick: setCap }, "Save cap")),
@@ -1220,7 +1220,7 @@ function clipCard(c, { keySet = data.keySet } = {}) {
         h("button", { onclick: () => act(() => api("POST", `/api/clips/${c.id}/choose`).then((r) => { if (r.waiting) toast(r.waiting); }), "This take goes into the film; the edit is being made") }, c.chosen_at ? "Use this take again" : "Use this take"),
         c.chosen_at ? h("span", { class: "muted small" }, `Chosen ${fmtTime(c.chosen_at)}.`) : h("span", { class: "muted small" }, "Makes the edit again from the director's hand-over with this take (Claude: some cents).")) : null,
     open ? h("div", {},
-      h("p", { class: "small" }, h("strong", {}, testCard ? "Would send (to the local test transport, never to OpenRouter): " : "Will send, once: "), "POST https://openrouter.ai/api/v1/videos"),
+      h("p", { class: "small" }, h("strong", {}, testCard ? "Would send (to the local test transport, never to a provider): " : "Will send, once: "), c.address || "POST https://openrouter.ai/api/v1/videos"),
       rq.prompt != null ? h("details", { open: c.status === "card" }, h("summary", {}, "The prompt, in full"), h("div", { class: "treatment-text" }, rq.prompt)) : null,
       (rq.audios || []).length ? h("div", { class: "audio-refs" }, rq.audios.map((a) => {
         const pf = (c.pub || []).find((p) => p.name === a.name) || {};
@@ -1246,7 +1246,7 @@ function clipCard(c, { keySet = data.keySet } = {}) {
       !testCard && c.record ? h("p", { class: "small muted" }, `OpenRouter's generation record: ${c.record.total_cost == null ? "no price" : `$${c.record.total_cost}`}${c.record.provider_name ? ` · ${c.record.provider_name}` : ""} · read ${fmtTime(c.record.read_at)}`) : null,
       c.status === "card" ? h("div", { class: "row" },
         h("button", { class: testCard ? "" : "accent", disabled: blocked, onclick: approve }, testCard ? "Run this test (nothing bought)" : `Approve: buy this exact clip, at most $${c.max_usd.toFixed(2)}`),
-        h("span", { class: "muted small" }, !c.approval_code ? "Made before approval codes: make a new card." : blocked ? (!keySet ? "OPENROUTER_API_KEY isn't set in .env." : "Over the cap: raise it or make a cheaper card.")
+        h("span", { class: "muted small" }, !c.approval_code ? "Made before approval codes: make a new card." : blocked ? (!keySet ? "The provider's API key isn't set in .env." : "Over the cap: raise it or make a cheaper card.")
           : testCard ? "" : "This click approves only this card. Any change means a new card."),
         h("button", { class: "ghost", onclick: () => confirm("Withdraw this card? It stays visible as withdrawn and can never be approved.") && act(() => api("POST", `/api/clips/${c.id}/withdraw`), "Withdrawn") }, "Withdraw")) : null,
       c.status === "collect_failed" ? h("button", { onclick: () => act(() => api("POST", `/api/clips/${c.id}/collect`), "Collecting (reading only, nothing is bought)") }, "Collect again (reads only)") : null,

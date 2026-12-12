@@ -178,6 +178,9 @@ db.exec(`CREATE TABLE IF NOT EXISTS music_choices(
   rights_confirmed INTEGER, confirmed_by TEXT, created_at TEXT NOT NULL, UNIQUE(activation_id, version))`);
 addColumn("clips", "music", "TEXT");          // the card's line on sound, as it stood when the card was made
 addColumn("clips", "director_id", "TEXT");    // the director conversation that wrote a card made without an activation
+addColumn("clips", "provider", "TEXT");        // higgsfield | openrouter (null: an OpenRouter clip made before Higgsfield)
+addColumn("clips", "idempotency_key", "TEXT"); // Higgsfield: the card's key; the same key and text never charge twice
+addColumn("clips", "uploads", "TEXT");         // Higgsfield: each picture's hash and the URL it was uploaded to at send time
 addColumn("clips", "chosen_version", "TEXT"); // JSON: a version made from the film (data/clips/versions) chosen as its result; the film stays
 // docs/craft/pictures.md: the picture preparer's versions (name-1, name-2 …), one row per draw and per picture it returned.
 db.exec(`CREATE TABLE IF NOT EXISTS prep_pictures(

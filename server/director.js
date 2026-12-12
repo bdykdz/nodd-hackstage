@@ -13,7 +13,7 @@ import { SECTIONS, assertPictureAllowed, loadTalent } from "./talents.js";
 import { DIRECTOR_SYSTEM } from "./prompts.js";
 import { assertCanCreate, briefView, latestBrief, talentsOf } from "./activations.js";
 import { addMessage, apiMessages, convView, messagesOf, newConversation, touch } from "./craft.js";
-import { DEFAULTS, OFFERED, clipView, dryBuild, faceProblems, jpegFor, limits, makeCard, models, priceOf } from "./clips.js";
+import { DEFAULTS, OFFERED, providerOf, clipView, dryBuild, faceProblems, jpegFor, limits, makeCard, models, priceOf } from "./clips.js";
 
 const NOTES_DIR = "docs/craft/director-notes";
 const MAX_REPLIES = 16;
@@ -310,7 +310,7 @@ export async function dryRun(conv, filmJSON) {
     if (typeof shot.settings.seconds === "string") probs.push(`“seconds: ${shot.settings.seconds}” isn't a whole number`);
     if (typeof shot.settings.sound === "string") probs.push(`“sound: ${shot.settings.sound}” should be on or off`);
     if (film.aspect_ratio && spec.aspect_ratio !== film.aspect_ratio) probs.push(`the owner fixed the shape at ${film.aspect_ratio}, and this says ${spec.aspect_ratio}`);
-    for (const p of spec.pictures) { try { await jpegFor(p.image_id); } catch (e) { probs.push(`picture “${p.name}” can't be sent: ${e.message}`); } }
+    for (const p of spec.pictures) { try { await jpegFor(p.image_id, providerOf(ex.model)); } catch (e) { probs.push(`picture “${p.name}” can't be sent: ${e.message}`); } }
     probs.push(...faceProblems(ex.model, spec.pictures, pics.filter((p) => p.avatar).map((p) => p.image_id)));
     const d = await dryBuild(ex.model, { ...spec, duration: typeof spec.duration === "number" ? spec.duration : null });
     probs.push(...d.problems);
@@ -498,14 +498,14 @@ async function cardFrom(body) {
   if (!ask) throw httpError(400, "Say what you want; the director writes the request from it.");
   const pictures = (body.pictures || []).map((p, i) => ({ image_id: String(p.image_id || p), name: String(p.name || `Image ${i + 1}`).trim(), note: p.note ? String(p.note).trim() : null }));
   if (new Set(pictures.map((p) => p.name.toLowerCase())).size !== pictures.length || pictures.some((p) => !p.name || /[,\n]/.test(p.name))) throw httpError(400, "Each picture needs its own name, without commas.");
-  for (const p of pictures) { const img = live("images", p.image_id); if (img.talent_id) { assertPictureAllowed(loadTalent(img.talent_id), "anthropic"); assertPictureAllowed(loadTalent(img.talent_id), "openrouter"); } readVerified(img); }
+  for (const p of pictures) { const img = live("images", p.image_id); if (img.talent_id) { assertPictureAllowed(loadTalent(img.talent_id), "anthropic"); assertPictureAllowed(loadTalent(img.talent_id), providerOf(m.id)); } readVerified(img); }
   if ((body.audios || []).length) throw httpError(400, "No voice files go with a film request: the video model made its own voice anyway. The director writes the lines; they're repaired afterwards with the talent's own v4 readings, line by line.");
   const seconds = Number(body.seconds ?? body.duration);
   if (!L.durations.includes(seconds)) throw httpError(400, `Fix the seconds (${L.durations[0]}–${L.durations.at(-1)}); they set the price.`);
   const fixed = { seconds, resolution: body.resolution || DEFAULTS.resolution, aspect_ratio: body.aspect_ratio || DEFAULTS.aspect_ratio,
     sound: L.sound === "always" ? true : L.sound === "none" ? false : !(body.sound === false || body.sound === "false"),
     seed: body.seed === "" || body.seed == null ? null : Number(body.seed) };
-  const d = await dryBuild(m.id, { prompt: "x", duration: seconds, resolution: fixed.resolution, aspect_ratio: fixed.aspect_ratio, sound: fixed.sound, seed: fixed.seed, pictures: [] });
+  const d = await dryBuild(m.id, { prompt: "x", duration: seconds, resolution: fixed.resolution, aspect_ratio: fixed.aspect_ratio, sound: fixed.sound, seed: fixed.seed }); // the settings only: the pictures are checked per shot
   if (d.problems.length) throw httpError(400, d.problems.join("; "));
   return { m, card: { ask, pictures, audios: [], fixed, mode: body.mode === "test" ? "test" : "real", take: Math.max(1, Math.floor(Number(body.take) || 1)), scenario: body.scenario || null } };
 }
@@ -551,5 +551,5 @@ on("GET", "/api/activations/:id/film", async ({ params }) => {
     cards: all("SELECT * FROM clips WHERE film_id=? ORDER BY created_at", f.id).map(clipView) }));
   const jobs = all("SELECT * FROM jobs WHERE activation_id=? AND kind='director' ORDER BY created_at DESC LIMIT 20", a.id).map(jobView);
   return { film: filmOf(a), defaults: DEFAULTS, pictures: filmPictures(a.id), talents, offered, modelError, conversations, films, jobs,
-    keySet: !!process.env.OPENROUTER_API_KEY, notes: craftNotes(NOTES_DIR).map((n) => n.title) };
+    keySet: !!process.env.HIGGSFIELD_API_KEY, notes: craftNotes(NOTES_DIR).map((n) => n.title) };
 });

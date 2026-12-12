@@ -9,7 +9,7 @@ const ROOT = path.resolve(import.meta.dirname, "..");
 const DATA = path.join(ROOT, ".cache", "test-data");
 fs.rmSync(DATA, { recursive: true, force: true });
 const PORT = 4391, B = `http://127.0.0.1:${PORT}`;
-const srv = spawn("node", ["server/index.js"], { cwd: ROOT, env: { ...process.env, PORT, NODD_DATA: DATA, NODD_VIDEO_MODELS: "test/fixtures/video-models.json", OPENROUTER_API_KEY: "dummy-smoke-never-sent", NODD_FAKE_OPENROUTER: "1", NODD_NO_CLAUDE: "1", ELEVENLABS_API_KEY: "dummy-smoke-never-sent", NODD_FAKE_ELEVENLABS: "1" }, stdio: ["ignore", "pipe", "inherit"] });
+const srv = spawn("node", ["server/index.js"], { cwd: ROOT, env: { ...process.env, PORT, NODD_DATA: DATA, NODD_VIDEO_MODELS: "test/fixtures/video-models.json", OPENROUTER_API_KEY: "dummy-smoke-never-sent", HIGGSFIELD_API_KEY: "dummy-smoke-never-sent", NODD_FAKE_OPENROUTER: "1", NODD_NO_CLAUDE: "1", ELEVENLABS_API_KEY: "dummy-smoke-never-sent", NODD_FAKE_ELEVENLABS: "1" }, stdio: ["ignore", "pipe", "inherit"] });
 await new Promise((r) => srv.stdout.on("data", (d) => String(d).includes("running") && r()));
 
 const call = async (m, p, body) => {
@@ -295,6 +295,17 @@ try {
   const acId = done.c.extra.handed?.cards?.[0];
   r = { status: acId ? 200 : 500, body: (await call("GET", "/api/clips")).body.test.find((x) => x.id === acId) || { error: JSON.stringify(done.c.extra.handed || done.c.job) } };
   check("the director's request in the shape becomes a card as it stands (nothing sent), with the owner's settings", r.body.director_id === done.c.id && r.body.request.duration === 4 && r.body.request.resolution === "480p" && r.body.request.prompt === full, JSON.stringify(r.body).slice(0, 400));
+  { // Seedance goes through Higgsfield: its address, its rate × seconds, an Idempotency-Key, and pictures as their hashes until send time
+    const hc = ddb.prepare("SELECT * FROM clips WHERE id=?").get(acId);
+    const hb = JSON.parse(hc?.display || "{}");
+    check("a Seedance card goes to Higgsfield: its address, rate × seconds, its own Idempotency-Key, each picture by hash until it is uploaded at send time",
+      hc?.provider === "higgsfield" && /^[0-9a-f-]{36}$/.test(hc.idempotency_key || "") && r.body.address === "POST https://api.higgsfield.ai/bytedance/seedance-2.5/reference-to-video"
+      && /^Higgsfield's rate for 480p: \$0\.1177\/s × 4 s/.test(hc.price_basis) && Math.abs(hc.estimate_usd - 0.1177 * 4) < 1e-9 && hb.duration === 4 && hb.generate_audio === true
+      && Array.isArray(hb.image_urls) && /sha256 [0-9a-f]{64} · uploaded to Higgsfield at send time>$/.test(hb.image_urls[0]) && !("idempotency_key" in r.body), JSON.stringify({ ...hc, log: undefined }).slice(0, 500));
+    const HF = await import("../server/higgsfield.js");
+    check("Higgsfield's Seedance limits: 4 to 30 whole seconds, and at least one picture", (() => { try { HF.seedanceBody({ prompt: "x", imageUrls: [], duration: 4 }); return false; } catch { return true; } })()
+      && (() => { try { HF.seedanceBody({ prompt: "x", imageUrls: ["u"], duration: 31 }); return false; } catch { return true; } })());
+  }
   const off = await scripted(full, "resolution: 720p\n", { seq: 1, issues: [] }); // as if already told once: it hands over
   const offCard = (await call("GET", "/api/clips")).body.test.find((x) => x.id === off.c.extra.handed?.cards?.[0]);
   check("a setting the owner fixed stays the owner's on the card (and is among what the director is told)", offCard?.request.resolution === "480p" && (off.c.extra.handed?.issues || []).some((x) => /fixed the resolution at 480p, and this says 720p/.test(x)), JSON.stringify(off.c.extra.handed));

@@ -1,3 +1,14 @@
+## Provider (2026-12-12): Seedance through Higgsfield
+
+The user chose Higgsfield (it accepted a real person's face); OpenRouter keeps only Omni. `server/higgsfield.js` (from the spike's handoff) talks to `https://api.higgsfield.ai` with `Authorization: Key <HIGGSFIELD_API_KEY>`.
+- Endpoint `bytedance/seedance-2.5/reference-to-video`: `{prompt, image_urls, duration 4–30, resolution 480p|720p|1080p, aspect_ratio, generate_audio}`. At least one picture. No seed.
+- Price: the free estimate's rate table, rate × seconds (480p $0.1177/s, 720p $0.2647/s, 1080p $0.6518/s on 2026-12-12); the card's maximum is that + 20%.
+- The card's code and send key read each picture by its JPEG's sha256 (`nodd-picture:<sha>`). The pictures are uploaded to Higgsfield (free) only at send time, after the click, and their URLs put where the hashes stood. Each card carries its own Idempotency-Key.
+- `failed` and `nsfw` are terminal and not charged (settled at $0); the pipeline stops, and “Try to go on” makes a new card of the same request.
+- No price record in the API: a finished clip stays held at the card's maximum until you settle it from Higgsfield's console.
+- After the download the request is deleted from Higgsfield (photos, film, prompt).
+- The face rule learned on OpenRouter stays for invented faces; a real talent's pictures pass on Higgsfield.
+
 ## The request
 POST https://openrouter.ai/api/v1/videos with:
 {"model": "bytedance/seedance-2.5", "prompt": "<the director's prompt, byte for byte>", "duration": <seconds>, "resolution": "720p", "aspect_ratio": "9:16", "generate_audio": true,

@@ -20,7 +20,7 @@ import { briefView, latestBrief, talentsOf } from "./activations.js";
 import { addMessage, apiMessages, convView, messagesOf, newConversation, startTreatment, touch } from "./craft.js";
 import { addFilmPicture, filmOf, startDirector } from "./director.js";
 import { findPicture, givenImageId, givenPictures, startPictures, steerPictures, versionsOf } from "./pictures.js";
-import { approveClip, clipView } from "./clips.js";
+import { approveClip, clipView, makeCard } from "./clips.js";
 import { filmClips, graphicLine, graphicWords, sameWords, startAuto } from "./autoedit.js";
 import { sourcePath } from "./edits.js";
 import { approveVoiceCard, readingCard } from "./voice.js";
@@ -353,8 +353,28 @@ async function produce(run, job) {
         if (filmClips(f)) { log(run, "price card", "the film came back", null, { clips: filmClips(f).map((p) => ({ clip: p.clip.id, mode: p.clip.mode })) }); save(run, { phase: run.options.auto ? "listen" : "edit" }); break; }
         if (run.options.auto) { // bought by the owner's click on “Generate” for this script; the cap still holds
           const shots = JSON.parse(f.shots);
-          const cards = shots.map((sh) => one("SELECT * FROM clips WHERE film_id=? AND shot_name=? AND mode='real' AND status NOT IN ('withdrawn','failed') ORDER BY created_at DESC LIMIT 1", f.id, sh.name));
+          let cards = shots.map((sh) => one("SELECT * FROM clips WHERE film_id=? AND shot_name=? AND mode='real' AND status <> 'withdrawn' ORDER BY created_at DESC LIMIT 1", f.id, sh.name));
           if (cards.some((c) => !c)) throw new Error("The director's film has a shot without a card.");
+          // A bought take that failed is never bought again by itself. A refused one (nothing bought) is sent again
+          // only after you say “go on” (e.g. once credits are added), as a new card of the same request.
+          // Higgsfield charges nothing for a failed (or nsfw) film: that counts as refused, not as bought.
+          const free = (c) => c.status === "refused" || (c.status === "failed" && c.provider === "higgsfield" && c.cost_usd === 0);
+          const face = cards.find((c) => c.status === "refused_face");
+          if (face) throw new Error(`The provider refused a face in “${face.shot_name}”: ${face.error || ""} Stopped; nothing is worked around.`);
+          const bad = cards.find((c) => ["failed", "unknown", "collect_failed"].includes(c.status) && !free(c));
+          if (bad) throw new Error(`The video “${bad.shot_name}” was bought and ${bad.status === "failed" ? "failed" : "came back unclear"}: ${bad.error || ""} It isn't bought again by itself.`);
+          const refused = cards.filter(free);
+          if (refused.length && !S.retry) throw new Error(`The video was refused, nothing was bought: ${refused[0].error} Press “Try to go on” to send it again.`);
+          if (refused.length) {
+            cards = await Promise.all(cards.map(async (c) => {
+              if (!free(c)) return c;
+              const sh = shots.find((x) => x.name === c.shot_name);
+              const v = await makeCard({ mode: "real", model: f.model, ...sh.spec, take: (c.take || 1) + 1, film_id: f.id, shot_name: sh.name });
+              return one("SELECT * FROM clips WHERE id=?", v.id);
+            }));
+            delete S.retry; save(run);
+            log(run, "video", "again", `You said go on after the refusal (${refused[0].error}): a new card of the same request, take ${cards[0].take}.`);
+          }
           // A shot that shows the talent carries their sheet, or the video model invents another person.
           const sheets = givenPictures(a.id).filter((g) => g.talent);
           const bare = cards.filter((c) => { const req = JSON.parse(c.request); const ids = (req.pictures || []).map((x) => x.image_id);
@@ -538,6 +558,16 @@ async function produce(run, job) {
 
 // ---------- the price card's watcher: when the film comes back, it goes on by itself ----------
 setInterval(() => {
+  for (const r of all("SELECT * FROM producer_runs WHERE status='stopped' AND stop='video'")) { // the bought video failed or was refused: say so
+    const run = runOf(r.id);
+    const c = (run.state.bought || []).map((b) => one("SELECT * FROM clips WHERE id=?", b.clip)).find((x) => x && ["refused", "refused_face", "failed", "unknown", "collect_failed"].includes(x.status));
+    if (!c) continue;
+    const free = c.status === "refused" || (c.status === "failed" && c.provider === "higgsfield" && c.cost_usd === 0);
+    const why = c.status === "refused_face" ? `The provider refused a face in “${c.shot_name}”: ${c.error} Stopped; nothing is worked around.`
+      : free ? `The video was refused, nothing was bought: ${c.error} Press “Try to go on” to send it again.` : `The video “${c.shot_name}” ${c.status === "failed" ? "failed" : "came back unclear"}: ${c.error || ""} It isn't bought again by itself.`;
+    log(run, "video", "failed", why);
+    save(run, { status: "failed", stop: null });
+  }
   for (const r of all("SELECT * FROM producer_runs WHERE status='stopped' AND stop IN ('price','video')")) {
     const run = runOf(r.id);
     const f = run.state.film_id ? one("SELECT * FROM films WHERE id=?", run.state.film_id) : null;
@@ -580,7 +610,7 @@ on("POST", "/api/producer/:id/go-on", ({ params }) => {
     const st = one("SELECT status FROM conversations WHERE id=?", run.state.asking.conversation).status;
     if (["questions", "unfinished", "waiting"].includes(st)) throw httpError(409, "It's still waiting for your answer there.");
   }
-  if (run.status === "failed") { log(run, run.phase, "again", "You asked it to go on after the failure."); }
+  if (run.status === "failed") { log(run, run.phase, "again", "You asked it to go on after the failure."); if (run.phase === "price") { run.state.retry = true; save(run); } }
   return { job: resume(run, "you said go on") ? "started" : "already working" };
 });
 /** Your answer to whoever asked (the author, the preparer, the director, or the producer itself), exactly as typed. */

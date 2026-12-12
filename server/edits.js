@@ -786,7 +786,7 @@ on("POST", "/api/approvals/:id/read-again", ({ params }) => {
 });
 
 /** Which providers have seen this talent's pictures, from Nodd's own records. Written into the register line. */
-export const PROVIDERS_METHOD = "From Nodd's records up to the approval, over every picture of the talent: Anthropic if a stored conversation message carried one, or a finished job that sends one to Claude ran (face prompt with references, sheet fill, DNA proposal with an avatar set, an automatic edit that read frames of the film); OpenAI or Google if Codex or Nano Banana (agy) drew one; OpenRouter if a real video request was sent with one. Test clips never leave the machine; uploads alone reach no provider.";
+export const PROVIDERS_METHOD = "From Nodd's records up to the approval, over every picture of the talent: Anthropic if a stored conversation message carried one, or a finished job that sends one to Claude ran (face prompt with references, sheet fill, DNA proposal with an avatar set, an automatic edit that read frames of the film); OpenAI or Google if Codex or Nano Banana (agy) drew one; OpenRouter or Higgsfield if a real video request was sent with one. Test clips never leave the machine; uploads alone reach no provider.";
 export function providersFor(t) {
   const imgs = all("SELECT id, tool FROM images WHERE talent_id=?", t.id);
   const ids = new Set(imgs.map((i) => i.id));
@@ -803,8 +803,10 @@ export function providersFor(t) {
   if (agy) out.push({ provider: "google", evidence: `${agy} picture(s) drawn by Nano Banana` });
   const reads = all("SELECT payload, result FROM jobs WHERE kind='auto_edit' AND status='done'").filter((j) => (JSON.parse(j.payload).talentIds || []).includes(t.id) && JSON.parse(j.result || "{}").frames > 0).length;
   if (reads) { const a = out.find((p) => p.provider === "anthropic"); const ev = `${reads} automatic edit(s) that read frames of the film`; if (a) a.evidence += `; ${ev}`; else out.push({ provider: "anthropic", evidence: ev }); }
-  const sent = all("SELECT talent_ids FROM clips WHERE mode='real' AND sent IS NOT NULL").filter((c) => JSON.parse(c.talent_ids || "[]").includes(t.id)).length;
-  if (sent) out.push({ provider: "openrouter", evidence: `${sent} video request(s) sent with their picture` });
+  for (const pv of ["openrouter", "higgsfield"]) {
+    const sent = all("SELECT talent_ids, provider FROM clips WHERE mode='real' AND sent IS NOT NULL").filter((c) => (c.provider || "openrouter") === pv && JSON.parse(c.talent_ids || "[]").includes(t.id)).length;
+    if (sent) out.push({ provider: pv, evidence: `${sent} video request(s) sent with their picture` });
+  }
   return out.map((p) => ({ ...p, name: PROVIDERS[p.provider] }));
 }
 

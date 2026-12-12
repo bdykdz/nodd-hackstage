@@ -1,5 +1,6 @@
-// A prompt becomes a video clip through OpenRouter's video API (POST /api/v1/videos, poll, fetch /content),
-// built to docs/craft/video-api.md.
+// A prompt becomes a video clip: Seedance 2.5 through Higgsfield (server/higgsfield.js: pictures uploaded at send time,
+// an Idempotency-Key per card, no price record so the maximum stays held until settled), Omni through OpenRouter's video API
+// (POST /api/v1/videos, poll, fetch /content), built to docs/craft/video-api.md.
 //
 // Money rules (the user's):
 //  - A card shows exactly what will be sent and the maximum price. Its approval code is a hash of the address, the
@@ -26,8 +27,13 @@ import { enqueue, jobView, registerHandler, setLive } from "./jobs.js";
 import { httpError, imagePath, readVerified } from "./media.js";
 import { assertPictureAllowed, loadTalent } from "./talents.js";
 import { musicLine } from "./music.js";
+import * as hf from "./higgsfield.js";
 
 export const OFFERED = ["google/gemini-omni-1.2-flash", "bytedance/seedance-2.5"];
+// 2026-12-12 (the user): Seedance goes through Higgsfield (it accepts real faces); OpenRouter keeps only Omni.
+const PROVIDER_OF = { "google/gemini-omni-1.2-flash": "openrouter", "bytedance/seedance-2.5": "higgsfield" };
+export const providerOf = (modelId) => PROVIDER_OF[modelId] || "openrouter";
+const LEDGER = "provider IN ('openrouter','higgsfield')"; // the cap counts both
 const ORIGIN = "https://openrouter.ai";
 const VIDEO_HOSTS = ["https://openrouter.ai", "https://eu.openrouter.ai", "https://us.openrouter.ai"];
 const MARGIN = 1.2; // the maximum on a card: the listed-rate estimate + 20%, rounded up to the cent
@@ -46,16 +52,35 @@ const log = (c, line) => update("clips", c.id, { log: `${one("SELECT log FROM cl
 let modelCache = null;
 async function models() {
   if (modelCache && Date.now() - modelCache.at < 10 * 60 * 1000) return modelCache.data;
-  let all;
+  let all = [], orError = null, hfError = null;
   if (process.env.NODD_VIDEO_MODELS) all = JSON.parse(fs.readFileSync(path.resolve(ROOT, process.env.NODD_VIDEO_MODELS), "utf8")).data; // tests only
   else {
-    const r = await fetch(`${ORIGIN}/api/v1/videos/models`, { signal: AbortSignal.timeout(20000) });
-    if (!r.ok) throw httpError(502, `OpenRouter's model list answered ${r.status}; can't price a card without it.`);
-    all = (await r.json()).data || [];
+    try {
+      const r = await fetch(`${ORIGIN}/api/v1/videos/models`, { signal: AbortSignal.timeout(20000) });
+      if (!r.ok) throw new Error(`OpenRouter's model list answered ${r.status}`);
+      all = (await r.json()).data || [];
+    } catch (e) { orError = e.message; }
   }
-  const data = OFFERED.map((id) => all.find((m) => m.id === id)).filter(Boolean);
+  let seedance = null;
+  try { seedance = hfModel(await hfRates()); } catch (e) { hfError = e.message; }
+  const data = OFFERED.map((id) => (id === "bytedance/seedance-2.5" ? seedance : all.find((m) => m.id === id))).filter(Boolean);
+  if (!data.length) throw httpError(502, `Can't price a card: ${[hfError, orError].filter(Boolean).join("; ")}.`);
   modelCache = { at: Date.now(), data };
   return data;
+}
+// Higgsfield's Seedance 2.5 (reference-to-video): limits from higgsfield.js, rates from its free estimate (rate × seconds).
+const HF_TEST_RATES = { "480p": 0.1177, "720p": 0.2647, "1080p": 0.6518 }; // tests only (the rates of 2026-12-12)
+async function hfRates() {
+  if (process.env.NODD_VIDEO_MODELS) return HF_TEST_RATES;
+  const L = hf.SEEDANCE_25;
+  const est = await hf.estimate(L.endpoint, hf.seedanceBody({ prompt: "price check", imageUrls: ["https://example.com/price-check.jpg"], duration: L.minS }));
+  return Object.fromEntries(L.resolutions.map((r) => [r, hf.priceFromEstimate(est.raw, { resolution: r, duration: 1 }).rate]));
+}
+function hfModel(rates) {
+  const L = hf.SEEDANCE_25;
+  return { id: "bytedance/seedance-2.5", name: "ByteDance Seedance 2.5 (through Higgsfield)", provider: "higgsfield", endpoint: L.endpoint,
+    supported_resolutions: L.resolutions, supported_aspect_ratios: L.shapes, supported_durations: Array.from({ length: L.maxS - L.minS + 1 }, (_, i) => L.minS + i),
+    output_modalities: [{ supported_parameters: { generate_audio: true } }], input_modalities: ["image"], pricing_skus: { usd_per_second: rates }, seed: false };
 }
 const soundToggle = (m) => !!m.output_modalities?.[0]?.supported_parameters?.generate_audio;
 function limits(m) {
@@ -64,6 +89,7 @@ function limits(m) {
     durations: (m.supported_durations || []).filter((d) => d > 0), frames: m.supported_frame_images || [],
     sound: soundToggle(m) ? "choice" : m.generate_audio === true ? "always" : "none", skus: m.pricing_skus || {},
     seed: m.seed === true, refLimit: REF_LIMIT[m.id] ?? 0, audio: (m.input_modalities || []).some((x) => x === "audio" || x?.type === "audio"),
+    provider: m.provider || "openrouter",
   };
 }
 /** The pixel size billed for a resolution and shape, from the model's own size list. */
@@ -77,6 +103,14 @@ function sizeFor(m, res, ar) {
 /** Estimate from OpenRouter's listed rates (pricing_skus), with the arithmetic written out. */
 export function priceOf(m, { resolution, aspect_ratio, duration, sound }) {
   const skus = m.pricing_skus || {};
+  if (m.provider === "higgsfield") { // Higgsfield's rate table: price = rate × seconds (pictures only, no video input)
+    const rate = skus.usd_per_second?.[resolution];
+    if (!rate) throw httpError(400, `No Higgsfield rate for ${resolution}.`);
+    const [aw, ah] = aspect_ratio.split(":").map(Number), short = parseInt(resolution, 10), even = (x) => Math.round(x / 2) * 2;
+    const size = aw >= ah ? { w: even((short * aw) / ah), h: short } : { w: short, h: even((short * ah) / aw) };
+    const usd = rate * duration;
+    return { usd, size, basis: `Higgsfield's rate for ${resolution}: $${rate}/s × ${duration} s = $${usd.toFixed(4)}` };
+  }
   const size = sizeFor(m, resolution, aspect_ratio);
   if (!size) throw httpError(400, `No ${resolution} ${aspect_ratio} size in ${m.id}'s list.`);
   if (skus.video_tokens) { // tokens = width × height × seconds × 24 / 1024 (OpenRouter's formula for Seedance)
@@ -96,7 +130,7 @@ export function priceOf(m, { resolution, aspect_ratio, duration, sound }) {
 // Money is written down when it is approved: the card's maximum goes into the ledger as SPENT, under the same lock
 // that checks the cap. The provider's price (or the user) replaces it later. A test card never writes anything.
 export function committed() {
-  return one("SELECT COALESCE(SUM(usd),0) usd FROM costs WHERE provider='openrouter'").usd;
+  return one(`SELECT COALESCE(SUM(usd),0) usd FROM costs WHERE ${LEDGER}`).usd;
 }
 const capOf = () => getSetting("video.cap_usd");
 function capLine(maxUsd) {
@@ -118,7 +152,7 @@ function settle(c, usd, note, by = "openrouter") {
   if (c.mode !== "real") return;
   const purpose = `video clip ${c.id}${note ? ` (${note})` : ""}`;
   if (c.ledger_id) run("UPDATE costs SET usd=?, purpose=? WHERE id=?", usd, purpose, c.ledger_id);
-  else { const id = newId("cost"); insert("costs", { id, at: now(), provider: "openrouter", model: c.model, purpose, usd }); c.ledger_id = id; }
+  else { const id = newId("cost"); insert("costs", { id, at: now(), provider: c.provider || "openrouter", model: c.model, purpose, usd }); c.ledger_id = id; }
   update("clips", c.id, { cost_usd: usd, cost_note: note || null, ledger_id: c.ledger_id, settled_by: by });
 }
 const held = (c, note) => { if (c.mode === "real") update("clips", c.id, { cost_note: note }); };
@@ -141,8 +175,8 @@ else:
 im.save(sys.stdout.buffer, "JPEG", quality=96)
 sys.stderr.write("%d %d" % im.size)`;
 /** The JPEG a picture is sent as: made once from the checked original, stored write-once with its own hash, refused if changed. */
-export async function jpegFor(imageId) {
-  const { img, t, buf } = pictureFor(imageId);
+export async function jpegFor(imageId, provider = "openrouter") {
+  const { img, t, buf } = pictureFor(imageId, provider);
   let row = one("SELECT * FROM sent_pictures WHERE image_id=? AND image_sha256=?", img.id, img.sha256);
   if (!row) {
     let out, w = null, ht = null;
@@ -245,6 +279,7 @@ export function problems(L, spec) {
   if (L.sound === "none" && spec.sound === true) out.push(`${L.id} doesn't make sound`);
   if (spec.seed != null && spec.seed !== "" && (!Number.isInteger(Number(spec.seed)) || !L.seed)) out.push(L.seed ? "the seed must be a whole number" : `${L.id} takes no seed`);
   if ((spec.pictures || []).length > L.refLimit) out.push(`${spec.pictures.length} pictures; ${L.id} takes at most ${L.refLimit} reference pictures`);
+  if (L.provider === "higgsfield" && Array.isArray(spec.pictures) && !spec.pictures.length) out.push("Higgsfield's Seedance makes a film from pictures: give it at least one (Image 1 is the talent)");
   if ((spec.audios || []).length) {
     if (!L.audio) out.push(`${L.id} takes no audio reference`);
     if (!/^https:\/\//.test(PUBLIC_URL)) out.push("an audio reference needs a public https address (PUBLIC_URL in .env)");
@@ -252,12 +287,27 @@ export function problems(L, spec) {
   return out;
 }
 const ADDRESS = "POST https://openrouter.ai/api/v1/videos";
+const addressOf = (model) => (providerOf(model) === "higgsfield" ? `POST ${hf.ORIGIN}/${hf.SEEDANCE_25.endpoint}` : ADDRESS);
+const HF_PIC = "nodd-picture:"; // in the body the code is made from, each picture is its JPEG's sha256; the URL is filled in at send time
 /**
  * The exact JSON body, and a record of it with each picture replaced by its name, size and sha256.
  * Pictures go in input_references only, in the order given; never frame_images.
  */
 async function buildBody(m, spec) {
   const L = limits(m);
+  if (L.provider === "higgsfield") { // pictures go by URL: uploaded at send time, so the code and the send key read each one by its hash
+    const pics = [];
+    for (const p of spec.pictures || []) {
+      const j = await jpegFor(p.image_id, "higgsfield");
+      pics.push({ image_id: j.img.id, image_sha256: j.img.sha256, name: p.name || j.img.id, jpeg_sha256: j.jpeg.sha256, bytes: j.jpeg.bytes, talent_id: j.t?.id || null });
+    }
+    let body;
+    try { body = hf.seedanceBody({ prompt: spec.prompt, imageUrls: pics.map((p) => `${HF_PIC}${p.jpeg_sha256}`), duration: spec.duration, resolution: spec.resolution, aspect_ratio: spec.aspect_ratio, sound: spec.sound }); }
+    catch (e) { throw httpError(400, e.message); }
+    const text = JSON.stringify(body);
+    const record = { ...body, image_urls: pics.map((p) => `<${p.name} · image/jpeg q96 · ${p.bytes.toLocaleString("en")} bytes · sha256 ${p.jpeg_sha256} · uploaded to Higgsfield at send time>`) };
+    return { body, text, bodySha: sha256(Buffer.from(text)), keySha: sha256(Buffer.from(text)), record, pics, L };
+  }
   const body = { model: m.id, prompt: String(spec.prompt), duration: Number(spec.duration), resolution: spec.resolution, aspect_ratio: spec.aspect_ratio };
   if (L.sound === "choice") body.generate_audio = spec.sound !== false;
   if (spec.seed != null && spec.seed !== "") body.seed = Number(spec.seed);
@@ -275,7 +325,7 @@ async function buildBody(m, spec) {
   const keyText = JSON.stringify({ ...body, input_references: body.input_references?.map((r) => (r.type === "audio_url" ? { type: "audio_url", sha256: (spec.audios || []).find((a) => a.url === r.audio_url.url)?.sha256 } : r)) });
   return { body, text, bodySha: sha256(Buffer.from(text)), keySha: sha256(Buffer.from(keyText)), record, pics: pics.map(({ url, ...p }) => p), L };
 }
-const codeOf = (model, bodySha, max, take) => sha256(JSON.stringify([ADDRESS, model, bodySha, max.toFixed(2), take]));
+const codeOf = (model, bodySha, max, take) => sha256(JSON.stringify([addressOf(model), model, bodySha, max.toFixed(2), take]));
 const BOUGHT = ["approved", "submitting", "running", "unknown", "completed", "collect_failed", "failed"];
 const boughtAs = (mode, sendKey, except) => one(`SELECT id, take FROM clips WHERE mode=? AND send_key=? AND id<>? AND status IN (${BOUGHT.map(() => "?").join(",")})`, mode, sendKey, except || "", ...BOUGHT);
 
@@ -312,10 +362,13 @@ export function sheetAncestor(imageId, depth = 0) {
 export const REDRAWN_FACE = "Seedance refuses a face redrawn from a picture: the talent goes on their sheet as it is, and their clothes are drawn with no face";
 export function faceProblems(modelId, pictures, avatarIds = []) {
   if (!/seedance/i.test(String(modelId || ""))) return [];
+  // The rule below was learned on OpenRouter's Seedance. Higgsfield accepted a real person's sheet (2026-12-12), so a real
+  // talent's pictures pass there; invented faces keep the rule until a test on Higgsfield says otherwise (HANDOFF.md).
+  const hfReal = (img) => providerOf(modelId) === "higgsfield" && img.talent_id && one("SELECT origin FROM talents WHERE id=?", img.talent_id)?.origin === "real";
   const out = [];
   for (const p of pictures || []) {
-    const img = one("SELECT id, kind, tool, source, mime, parent_id, refs FROM images WHERE id=?", p.image_id);
-    if (!img) continue;
+    const img = one("SELECT id, kind, tool, source, mime, parent_id, refs, talent_id FROM images WHERE id=?", p.image_id);
+    if (!img || hfReal(img)) continue;
     const face = FACE_KINDS.includes(img.kind) || avatarIds.includes(img.id);
     if (!face) {
       const sheet = ["codex", "agy"].includes(img.tool) ? sheetAncestor(img.id) : null;
@@ -367,6 +420,7 @@ export async function makeCard(input) {
     scenario: mode === "test" || FAKE_ALL ? (["ok", "timeout", "server_error", "no_id", "face", "job_failed", "job_failed_unpriced", "stand_in"].includes(input.scenario) ? input.scenario : "ok") : null,
     talent_ids: JSON.stringify([...new Set(b.pics.map((p) => p.talent_id).filter(Boolean))]), created_at: now(),
     take, body_sha256: b.bodySha, send_key: sendKey, approval_code: code, card_hash: code,
+    provider: L.provider, idempotency_key: L.provider === "higgsfield" ? crypto.randomUUID() : null, // Higgsfield returns the first request for the same key: never a second charge
     film_id: input.film_id || null, shot_name: input.shot_name || null, director_id: input.director_id || null,
     music: input.film_id ? musicLine(one("SELECT activation_id FROM films WHERE id=?", input.film_id)?.activation_id) : null, // the card's line on sound
   };
@@ -381,11 +435,11 @@ on("POST", "/api/clips/cards", ({ body }) => {
 });
 
 /** A picture for a request: hash-checked, and a talent's picture only if consent covers OpenRouter. */
-function pictureFor(imageId) {
+function pictureFor(imageId, provider = "openrouter") {
   const img = one("SELECT * FROM images WHERE id=?", imageId);
   if (!img) throw httpError(404, "No such picture.");
   const t = img.talent_id ? loadTalent(img.talent_id) : null;
-  if (t) assertPictureAllowed(t, "openrouter");
+  if (t) assertPictureAllowed(t, provider);
   const { buf } = readVerified(img);
   return { img, t, buf };
 }
@@ -402,7 +456,7 @@ export async function approveClip(id, code) {
   // The exact body is rebuilt from the stored pictures; if anything about it changed, the code no longer fits.
   const req = JSON.parse(c.request);
   const m = (await models()).find((x) => x.id === c.model);
-  if (!m) throw httpError(409, `${c.model} is no longer in OpenRouter's list. Nothing was sent.`);
+  if (!m) throw httpError(409, `${c.model} is no longer offered. Nothing was sent.`);
   if (req.audios?.length) throw httpError(409, "This card carries a voice file; no voice files go with film requests any more. Make a new card. Nothing was sent.");
   const fp = faceProblems(c.model, req.pictures);
   if (fp.length) throw httpError(409, `Not sent: ${fp.join("; ")}. Make a new card.`);
@@ -417,7 +471,8 @@ export async function approveClip(id, code) {
     const nowLine = musicLine(one("SELECT activation_id FROM films WHERE id=?", c.film_id)?.activation_id);
     if (nowLine !== c.music) throw httpError(409, `The music choice changed since this card was made (card: “${c.music}”, now: “${nowLine}”). Make a new card. Nothing was sent.`);
   }
-  if (c.mode === "real" && !process.env.OPENROUTER_API_KEY) throw httpError(400, "OPENROUTER_API_KEY isn't set in .env, so nothing can be bought. Nothing was sent.");
+  const keyName = providerOf(c.model) === "higgsfield" ? "HIGGSFIELD_API_KEY" : "OPENROUTER_API_KEY";
+  if (c.mode === "real" && !process.env[keyName]) throw httpError(400, `${keyName} isn't set in .env, so nothing can be bought. Nothing was sent.`);
   db.exec("BEGIN IMMEDIATE");
   try {
     c = live(c.id);
@@ -428,8 +483,8 @@ export async function approveClip(id, code) {
       const cap = capLine(c.max_usd);
       if (cap.over) throw httpError(409, `${cap.text} Nothing was sent.`);
       const id = newId("cost");
-      insert("costs", { id, at: now(), provider: "openrouter", model: c.model, purpose: `video clip ${c.id} (held at the card's maximum until the real price is known)`, usd: c.max_usd });
-      update("clips", c.id, { ledger_id: id, cost_note: "held at the card's maximum until the real price is known" });
+      insert("costs", { id, at: now(), provider: c.provider || "openrouter", model: c.model, purpose: `video clip ${c.id} (held at the card's maximum until the real price is known)`, usd: c.max_usd });
+      update("clips", c.id, { ledger_id: id, cost_note: c.provider === "higgsfield" ? HF_HELD : "held at the card's maximum until the real price is known" });
     }
     run("UPDATE clips SET status='approved', approved_at=? WHERE id=? AND status='card'", now(), c.id);
     db.exec("COMMIT");
@@ -503,13 +558,33 @@ const fake = { // never leaves this machine; its job state comes from the clip's
     return { status: 200, text: JSON.stringify({ data: { id: c.or_id, total_cost: t, provider_name: "test" } }) };
   },
 };
+// Higgsfield, in the same shape as OpenRouter's answers (id, status, unsigned_urls), so one send-and-collect path serves both.
+const HF_STATE = { queued: "pending", in_progress: "in_progress", completed: "completed", failed: "failed", nsfw: "failed", canceled: "cancelled" };
+const hfReal = {
+  async submit(text, c) {
+    const r = await hf.submit(hf.SEEDANCE_25.endpoint, text, c.idempotency_key);
+    let j = null; try { j = JSON.parse(r.text); } catch {}
+    if (r.status >= 200 && r.status < 300 && j?.request_id) return { status: r.status, text: JSON.stringify({ id: j.request_id, status: j.status }) };
+    return { status: r.status, text: r.text };
+  },
+  async poll(c) {
+    const s = await hf.status(c.or_id);
+    if (s.status !== 200) return { status: s.status, text: s.text };
+    const err = s.state === "nsfw" ? "Higgsfield flagged the film as nsfw" : s.error ? (typeof s.error === "string" ? s.error : JSON.stringify(s.error)) : null;
+    return { status: 200, text: JSON.stringify({ id: c.or_id, status: HF_STATE[s.state] || s.state, provider_status: s.state, ...(err ? { error: err } : {}), unsigned_urls: s.videoUrl ? [s.videoUrl] : [] }) };
+  },
+  async content(c) { const d = await hf.download(c.content_url); return { status: 200, mime: d.mime, buf: d.buf, text: "" }; },
+  async record() { return { status: 404, text: "" }; }, // Higgsfield has no price record in its API
+};
 const FAKE_ALL = !!process.env.NODD_FAKE_OPENROUTER && !!process.env.NODD_VIDEO_MODELS; // the smoke test only: real cards go to the fake transport too
-const transport = (c) => (c.mode === "test" || FAKE_ALL ? fake : real);
+const transport = (c) => (c.mode === "test" || FAKE_ALL ? fake : c.provider === "higgsfield" ? hfReal : real);
+const isHf = (c) => c.provider === "higgsfield";
+const HF_HELD = "held at the card's maximum: Higgsfield gives no price through its API; settle it from Higgsfield's console";
 const FACE = /real person|\bfaces?\b|likeness|celebrit/i;
 const errText = (t) => { try { const j = JSON.parse(t); return j.error?.message || j.error || t; } catch { return t; } };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const UNKNOWN_NOTE = "outcome unknown: held at the card's maximum until OpenRouter's record or you settle it";
+const UNKNOWN_NOTE = "outcome unknown: held at the card's maximum until the provider's record or you settle it";
 
 // ---------- send at most once ----------
 registerHandler("clip_submit", async (P, job) => { try { return await submitClip(P, job); } finally { closePublished(); } });
@@ -530,6 +605,21 @@ async function submitClip({ clipId }, job) {
     if (!m) throw new Error(`${c.model} is no longer in OpenRouter's list`);
     built = await buildBody(m, { ...req, pictures: req.pictures.map((p) => ({ image_id: p.image_id, name: p.name })) });
     if (built.bodySha !== c.body_sha256) throw new Error("the request isn't byte for byte the one on the card");
+    if (isHf(c) && c.mode === "real" && !FAKE_ALL) { // upload each picture (free), then put its URL where its hash stood
+      const urls = {};
+      for (const p of built.pics) {
+        if (urls[p.jpeg_sha256]) continue;
+        const j = await jpegFor(p.image_id, "higgsfield");
+        if (j.jpeg.sha256 !== p.jpeg_sha256) throw new Error(`picture ${p.name} changed`);
+        setLive(job.id, `uploading ${p.name} to Higgsfield`);
+        const u = await hf.uploadFile(j.buf, "image/jpeg");
+        if (u.sha256 !== p.jpeg_sha256) throw new Error(`upload of ${p.name} doesn't match its hash`);
+        urls[p.jpeg_sha256] = u.url;
+      }
+      built.text = JSON.stringify({ ...built.body, image_urls: built.body.image_urls.map((x) => urls[x.slice(HF_PIC.length)]) });
+      update("clips", c.id, { uploads: JSON.stringify(built.pics.map((p) => ({ name: p.name, jpeg_sha256: p.jpeg_sha256, url: urls[p.jpeg_sha256] }))) });
+      log(c, `${Object.keys(urls).length} picture(s) uploaded to Higgsfield (free)`);
+    }
   } catch (e) {
     update("clips", c.id, { status: "not_sent", error: `Not sent: ${e.message}`, finished_at: now() });
     settle(c, 0, "not sent");
@@ -537,12 +627,12 @@ async function submitClip({ clipId }, job) {
   }
   // Keep what is sent, with each picture replaced by its name, size and sha256, next to the clip (write-once).
   const sentFile = path.join(CLIP_DIRS[c.mode], `${c.id}.request.json`);
-  const sent = JSON.stringify({ address: ADDRESS, body_sha256: built.bodySha, body: built.record }, null, 2);
+  const sent = JSON.stringify({ address: addressOf(c.model), body_sha256: built.bodySha, body: built.record }, null, 2);
   if (!fs.existsSync(sentFile)) fs.writeFileSync(sentFile, sent, { flag: "wx", mode: 0o444 });
   update("clips", c.id, { status: "submitting", submitted_at: now(), sent }); // recorded before anything leaves
   c = live(c.id);
   setLive(job.id, "sending (once)");
-  log(c, c.mode === "real" ? "sending to OpenRouter (once)" : "sending to the test transport");
+  log(c, c.mode === "real" ? `sending to ${isHf(c) ? "Higgsfield" : "OpenRouter"} (once)` : "sending to the test transport");
   let res;
   try { res = await transport(c).submit(built.text, c); }
   catch (e) {
@@ -552,12 +642,12 @@ async function submitClip({ clipId }, job) {
   }
   let json = null; try { json = JSON.parse(res.text); } catch {}
   if (res.status >= 200 && res.status < 300 && json?.id) {
-    update("clips", c.id, { status: "running", or_id: json.id, polling_url: json.polling_url || `${ORIGIN}/api/v1/videos/${json.id}` });
+    update("clips", c.id, { status: "running", or_id: json.id, polling_url: isHf(c) ? null : json.polling_url || `${ORIGIN}/api/v1/videos/${json.id}` });
     log(c, `accepted as ${json.id}`);
     enqueue("clip_poll", null, { clipId: c.id });
     return { status: "running", id: json.id };
   }
-  if (res.status >= 400 && res.status < 500) { // refused before a job was created: not billed (OpenRouter's docs)
+  if (res.status >= 400 && res.status < 500) { // refused before a job was created: not billed
     const msg = errText(res.text);
     const face = FACE.test(msg);
     update("clips", c.id, { status: face ? "refused_face" : "refused", error: face ? `The provider refused a face: ${msg}. Stopped; nothing was worked around.` : `Refused (${res.status}): ${msg}`, finished_at: now() });
@@ -612,6 +702,12 @@ async function pollClip({ clipId }, job) {
         const msg = j.error || j.status;
         const face = FACE.test(msg);
         update("clips", c.id, { status: face ? "refused_face" : "failed", error: face ? `The provider refused a face: ${msg}. Stopped; nothing was worked around.` : `${j.status}: ${msg}`, finished_at: now() });
+        if (isHf(c)) { // Higgsfield doesn't charge a failed or nsfw film (the reserved amount is refunded)
+          if (j.status === "failed") settle(live(c.id), 0, `${j.provider_status || "failed"}: Higgsfield doesn't charge a failed or nsfw film`);
+          else held(c, `${j.status}: ${HF_HELD}`);
+          if (c.mode === "real" && !FAKE_ALL) hf.deleteRequest(c.or_id).catch(() => {});
+          return { status: j.status };
+        }
         const cost = Number(j.usage?.cost);
         await priceFromRecord(c, Number.isFinite(cost) && j.usage?.cost != null ? cost : null, j.status);
         return { status: j.status };
@@ -619,8 +715,9 @@ async function pollClip({ clipId }, job) {
       if (j.status !== "completed") { if (Date.now() > deadline) { setLive(job.id, "still running after 3 h; will keep collecting after a restart"); return { status: "running" }; } await pause(c); continue; }
       const url = j.unsigned_urls?.[0];
       if (!url) { await pause(c); continue; }
-      if (c.mode === "real" && !FAKE_ALL) checkUrl(url);
+      if (c.mode === "real" && !FAKE_ALL && !isHf(c)) checkUrl(url);
       update("clips", c.id, { content_url: url });
+      if (isHf(c)) { log(c, "completed"); held(c, `completed: ${HF_HELD}`); continue; }
       const cost = Number(j.usage?.cost);
       log(c, `completed${j.usage?.cost != null ? `, usage.cost $${cost}` : ""}`);
       await priceFromRecord(c, Number.isFinite(cost) && j.usage?.cost != null ? cost : null, "completed");
@@ -635,7 +732,11 @@ async function pollClip({ clipId }, job) {
       if (!fs.existsSync(p)) fs.writeFileSync(p, d.buf, { flag: "wx", mode: 0o444 });
       update("clips", c.id, { status: "completed", file, sha256: sha256(fs.readFileSync(p)), mime: /webm/.test(d.mime) ? "video/webm" : "video/mp4", bytes: d.buf.length, finished_at: now(), error: null,
         probe: JSON.stringify(await probe(p)) });
-      for (const t of JSON.parse(c.talent_ids || "[]")) logEvent(t, c.mode === "real" ? "clip.bought" : "clip.test", { clip: c.id, model: c.model });
+      if (isHf(c) && c.mode === "real" && !FAKE_ALL) { // the person's photos and the film leave Higgsfield now, not in 7 days
+        const del = await hf.deleteRequest(c.or_id).catch((e) => ({ ok: false, status: e.message }));
+        log(c, del.ok ? "deleted from Higgsfield after download" : `couldn't delete it from Higgsfield (${del.status}); it goes by itself after 7 days`);
+      }
+      for (const t of JSON.parse(c.talent_ids || "[]")) logEvent(t, c.mode === "real" ? "clip.bought" : "clip.test", { clip: c.id, model: c.model, provider: c.provider || "openrouter" });
       for (const f of onClipCompleted) { try { f(one("SELECT * FROM clips WHERE id=?", c.id)); } catch (e) { console.error("after the clip arrived:", e.message); } }
       return { status: "completed" };
     }
@@ -669,6 +770,7 @@ on("POST", "/api/clips/:id/collect", ({ params }) => {
 on("POST", "/api/clips/:id/record", async ({ params }) => {
   const c = live(params.id);
   if (c.mode !== "real" && c.mode !== "test") throw httpError(400, "No record.");
+  if (isHf(c)) throw httpError(400, "Higgsfield has no price record in its API: read the price in Higgsfield's console and settle it yourself.");
   if (!c.or_id) throw httpError(400, "OpenRouter never gave this clip an id, so it has no record to read. You can settle it yourself.");
   const v = await readRecord(c);
   if (v == null) return { found: false, clip: clipView(live(c.id)) };
@@ -733,7 +835,7 @@ function clipView(c) { // eslint-disable-line
   const job = one("SELECT * FROM jobs WHERE kind IN ('clip_submit','clip_poll') AND json_extract(payload,'$.clipId')=? ORDER BY created_at DESC LIMIT 1", c.id);
   return { ...c, request: JSON.parse(c.request), probe: c.probe ? JSON.parse(c.probe) : null, talent_ids: JSON.parse(c.talent_ids || "[]"), cap: c.mode === "real" && c.status === "card" ? capLine(c.max_usd) : null,
     record: c.record ? JSON.parse(c.record) : null, chosen_version: c.chosen_version ? JSON.parse(c.chosen_version) : null, held: c.mode === "real" && BOUGHT.includes(c.status) && c.cost_usd == null,
-    code: c.approval_code ? c.approval_code.slice(0, 12) : null, job: job ? jobView(job) : null,
+    code: c.approval_code ? c.approval_code.slice(0, 12) : null, job: job ? jobView(job) : null, address: addressOf(c.model), idempotency_key: undefined, uploads: undefined,
     pub: all("SELECT token, name, status, fetches, closed_at, closed_why FROM pub_files WHERE clip_id=?", c.id).map((p) => ({ ...p, token: undefined, fetches: JSON.parse(p.fetches || "[]") })) };
 }
 export { clipView, models, limits };
@@ -743,8 +845,8 @@ on("GET", "/api/clips", async () => {
   const talents = all("SELECT id, name, origin FROM talents WHERE withdrawn_at IS NULL ORDER BY name").map((t) => ({
     ...t, images: all("SELECT id, kind, created_at FROM images WHERE talent_id=? ORDER BY created_at DESC", t.id) }));
   return {
-    offered, modelError, keySet: !!process.env.OPENROUTER_API_KEY, cap: capOf(), committed: committed(),
-    spent: one("SELECT COALESCE(SUM(usd),0) usd FROM costs WHERE provider='openrouter'").usd,
+    offered, modelError, keySet: !!process.env.HIGGSFIELD_API_KEY, keys: { higgsfield: !!process.env.HIGGSFIELD_API_KEY, openrouter: !!process.env.OPENROUTER_API_KEY }, cap: capOf(), committed: committed(),
+    spent: committed(),
     real: all("SELECT * FROM clips WHERE mode='real' ORDER BY created_at DESC").map(clipView),
     test: all("SELECT * FROM clips WHERE mode='test' ORDER BY created_at DESC LIMIT 40").map(clipView),
     talents,

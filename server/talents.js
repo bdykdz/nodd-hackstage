@@ -14,6 +14,7 @@ export const PROVIDERS = {
   openai: "OpenAI (Codex / ChatGPT image generation)",
   google: "Google (Nano Banana image generation through agy)",
   openrouter: "OpenRouter (video models)",
+  higgsfield: "Higgsfield (Seedance video)",
   elevenlabs: "ElevenLabs (voice)",
 };
 export const CONSENT_LEVELS = {
