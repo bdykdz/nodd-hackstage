@@ -296,7 +296,7 @@ on("POST", "/api/treatments/:id/send", ({ params, body }) => {
   const note = String(body.note ?? "");
   if (!readers.length && !note.trim()) throw httpError(400, "Tick a reader, or write a note.");
   const words = (kind) => { const r = readers.find((x) => x.kind === kind); return r ? messagesOf(r.id).find((m) => m.role === "assistant").text : null; };
-  const seq = addMessage(conv.id, "user", readersMessage({ critic: words("critic"), viewer: words("viewer"), note: note.trim() ? note : null }), { note: "readers" });
+  const seq = addMessage(conv.id, "user", readersMessage({ critic: words("critic"), viewer: words("viewer"), note: note.trim() ? note : null, edited: t.conversation_id ? null : t.text }), { note: "readers" });
   for (const r of readers) update("conversations", r.id, { extra: JSON.stringify({ ...JSON.parse(r.extra), sent_seq: seq, sent_to: conv.id }) });
   touch(conv.id, "running");
   return { job: jobView(enqueue("treatment", null, { conversationId: conv.id, fromSeq: seq, parentId: t.id }, conv.activation_id)) };

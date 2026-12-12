@@ -153,6 +153,8 @@ try {
   check("message back: two readers and a note", P.readersMessage({ critic: "C", viewer: "V", note: "N  n" }) ===
     `Two people read it.\n\nA COLLEAGUE, who has the brief:\nC\n\nA VIEWER, told only what would be seen and heard:\nV\n\nA NOTE FROM ME:\nN  n\n\n${LAST}`);
   check("message back: one reader", P.readersMessage({ viewer: "V" }) === `One person read it.\n\nA VIEWER, told only what would be seen and heard:\nV\n\n${LAST}`);
+  check("message back: a version I edited comes first, in full", P.readersMessage({ critic: "C", edited: "My\n\nedit" }) ===
+    `The version they read (I edited it since you handed it over):\nMy\n\nedit\n\nOne person read it.\n\nA COLLEAGUE, who has the brief:\nC\n\n${LAST}`);
   check("message back: only a note", P.readersMessage({ note: "Just this." }) === `Just this.\n\n${LAST}`);
 
   // readers you run yourself on a version

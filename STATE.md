@@ -10,7 +10,7 @@ _Last updated 2026-12-12 · piece 1: talents · piece 2: avatar craft · piece 3
 ```bash
 npm install          # once; the only dependency is @anthropic-ai/sdk
 npm start            # listens on http://127.0.0.1:4317 (PORT / HOST); public at PUBLIC_URL
-node test/smoke.mjs  # 50 checks on a throwaway data folder; --codex <png> adds a real Codex edit (52)
+node test/smoke.mjs  # 51 checks on a throwaway data folder; --codex <png> adds a real Codex edit (53)
 ```
 
 The public address is `PUBLIC_URL` in `.env` (now `https://nodd.bdycot.com`). Keys live in `.env` (git-ignored): `ANTHROPIC_API_KEY` (set), `OPENROUTER_API_KEY` and `ELEVENLABS_API_KEY` (empty, not used yet).
@@ -79,7 +79,7 @@ They never reach the page or Codex. All data is in `data/` (SQLite `nodd.db` and
 - **Automatic first round:** after the author's first `@@TREATMENT` in a conversation, that version is saved, then the critic and the cold viewer read it once, automatically, and both go back. The author's answer becomes a new version beside it ("answering readers on vN"). Tested on the copy: v10, then both readers, then v11 (≈ $0.29 author + $0.15 readers).
 - **Readers you call yourself (later rounds):** under any treatment version, run the critic, the cold viewer or both. Tick at most one of each, optionally add a note, and "Send to the author".
 - **The message back** is your exact wording (`readersMessage` in `server/prompts.js`, checked by the smoke test): "Two people read it." / "One person read it.", then "A COLLEAGUE, who has the brief:" and/or "A VIEWER, told only what would be seen and heard:", then "A NOTE FROM ME:", then "It's your film. … Then end with @@TREATMENT and the whole treatment as it now stands." With only a note, it is the note and that last paragraph.
-- **What the author doesn't see:** for a version that is your edit, the message goes into the conversation the original came from, and the author is not shown your edited text (your wording has no place for it). Put it in your note if it matters. A version written from scratch has no author conversation, so it can be read but not sent.
+- **Versions you edited:** the message goes into the conversation the original came from. It starts with "The version they read (I edited it since you handed it over):" and your full edited text, then the rest as above. A version written from scratch has no author conversation, so it can be read but not sent.
 - **Restarts:** a version is saved once per author message, so a restart mid-round can't save it twice.
 - **On the page:** each treatment conversation shows its status, cost, what the author was given, every reply with its move, what each reader said (and the viewer's copy), and what the author did next.
 - **Stored:** every message sent and received (`conversations`, `messages`), each with its cost in the ledger. Pictures and PDFs are stored as references and hash- and consent-checked again whenever they're sent. A treatment run interrupted by a restart carries on from its stored messages (tested).

@@ -116,7 +116,12 @@ export const READERS_PREFIX = "It's your film. Take what's right, leave what isn
  * Only a note: just the note and the last paragraph.
  */
 export const READERS_BACK_LAST = "It's your film. Take what's right, leave what isn't and say why, or solve it another way; keeping it as it is, is fine. Then end with @@TREATMENT and the whole treatment as it now stands.";
-export function readersMessage({ critic = null, viewer = null, note = null } = {}) {
+export function readersMessage({ critic = null, viewer = null, note = null, edited = null } = {}) {
+  const rest = readersRest({ critic, viewer, note });
+  // When the readers read a version the user edited, the author first sees that version in full.
+  return edited != null ? `The version they read (I edited it since you handed it over):\n${edited}\n\n${rest}` : rest;
+}
+function readersRest({ critic, viewer, note }) {
   const n = (critic != null ? 1 : 0) + (viewer != null ? 1 : 0);
   const hasNote = note != null && String(note).trim() !== "";
   if (!n) return hasNote ? `${note}\n\n${READERS_BACK_LAST}` : READERS_BACK_LAST;
