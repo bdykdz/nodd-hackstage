@@ -711,6 +711,24 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
   check("the preparer's opening: treatment, required words, the talent with the first sheet, the client's pictures, the video model, the note titles", r.status === 200 && /THE TREATMENT:/.test(r.body.text) && /REQUIRED, exactly/.test(r.body.text) && /THE TALENT/.test(r.body.text) && /first sheet, the picture “[^”]+-sheet”:\n\n\[picture img_/.test(r.body.text) && /THE CLIENT'S OWN PICTURES/.test(r.body.text) && /THE VIDEO MODEL: bytedance\/seedance-2\.5\./.test(r.body.text) && /- First decide, then draw/.test(r.body.text) && /takes at most 30 pictures/.test(r.body.system) && /make 16 pictures in all/.test(r.body.system), r.body.error || r.body.text?.slice(0, 300));
   r = await call("GET", `/api/activations/${actId}/pictures/preview?treatment_id=${mine.id}&allowance=99`);
   check("the allowance is checked", r.status === 400);
+  const sm = PX.parseMake(PX.parseMoves("@@MAKE guest\ntool: seedream\nshape: 2:3\n\nA woman of sixty, laughing.")[0]);
+  check("@@MAKE can ask for Seedream, with a shape", sm.tool === "seedream" && sm.shape === "2:3" && sm.from.length === 0 && sm.prompt === "A woman of sixty, laughing." && PX.parseMake(pm[0]).tool === "codex");
+  check("the preparer is told how to ask for a Seedream picture, and that it is paid", /tool: seedream/.test((await call("GET", `/api/activations/${actId}/pictures/preview?treatment_id=${mine.id}`)).body.text) && /nothing is bought until they approve it/.test(PX.SEEDREAM_FACT));
+  { // a reply of the preparer asking for a Seedream picture: a real card, not approved; it waits; withdrawn, it is told and goes on
+    const cid = "conv_prep_smoke", at = new Date().toISOString();
+    tdb.prepare("INSERT INTO conversations(id,activation_id,kind,extra,system,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)").run(cid, actId, "pictures", JSON.stringify({ treatment_id: mine.id, treatment_version: 1, model: "bytedance/seedance-2.5", limit: 30, allowance: 16 }), "x", "running", at, at);
+    const say = "Deciding.\n@@MAKE guest\ntool: seedream\nshape: 2:3\nA woman of sixty, laughing.\n@@MAKE bad\ntool: seedream\nfrom: tudor-sheet\nX";
+    tdb.prepare("INSERT INTO messages(id,conversation_id,seq,role,content,text,created_at) VALUES(?,?,?,?,?,?,?)").run("msg_prep_s0", cid, 0, "user", JSON.stringify([{ type: "text", text: "go" }]), "go", at);
+    tdb.prepare("INSERT INTO messages(id,conversation_id,seq,role,content,text,created_at) VALUES(?,?,?,?,?,?,?)").run("msg_prep_s1", cid, 1, "assistant", JSON.stringify([{ type: "text", text: say }]), say, at);
+    tdb.prepare("INSERT INTO jobs(id,kind,activation_id,payload,status,created_at) VALUES(?,?,?,?,?,?)").run("job_prep_smoke", "pictures", actId, JSON.stringify({ conversationId: cid }), "queued", at);
+    let pv; for (let i = 0; i < 40; i++) { await new Promise((res) => setTimeout(res, 300)); pv = (await call("GET", `/api/activations/${actId}/pictures`)).body.conversations.find((c) => c.id === cid); if (pv && pv.status !== "running") break; }
+    const card = pv?.cards?.[0];
+    const told = pv?.messages.at(-1)?.text || "";
+    check("a Seedream @@MAKE becomes a real card, not approved, and the preparer waits for the owner", pv?.status === "waiting" && pv.cards.length === 1 && card.mode === "real" && card.status === "card" && card.model === "bytedance-seed/seedream-5-5" && card.body.aspect_ratio === "2:3" && card.body.prompt === "A woman of sixty, laughing." && /went to the owner as a card/.test(told) && /drawn from the prompt alone, with no “from:”/.test(told), pv?.status + " " + told.slice(0, 400));
+    r = await call("POST", `/api/image-cards/${card.id}/withdraw`);
+    for (let i = 0; i < 40; i++) { await new Promise((res) => setTimeout(res, 300)); pv = (await call("GET", `/api/activations/${actId}/pictures`)).body.conversations.find((c) => c.id === cid); if (!["waiting", "running"].includes(pv.status)) break; }
+    check("withdrawn, nothing is bought; the preparer is told and goes on", r.status === 200 && /didn't approve it/.test(pv.messages.find((m) => m.seq === 3)?.text || "") && pv.versions.find((v) => v.name === "guest")?.error && tone("SELECT COUNT(*) n FROM costs WHERE purpose LIKE ?", `%${card.id}%`).n === 0, JSON.stringify(pv.messages.map((m) => [m.seq, m.role, m.text.slice(0, 80)])));
+  }
   r = await call("GET", `/api/activations/${actId}/director/preview?treatment_id=${mine.id}`);
   const op = r.body.text || "";
   const at = (s) => op.indexOf(s);

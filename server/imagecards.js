@@ -68,9 +68,15 @@ function view(c) {
         : `Cap $${cap.toFixed(2)} · $${used.toFixed(2)} already spent or held · this card at most $${c.max_usd.toFixed(2)} → at most $${after.toFixed(2)}.` } : null };
 }
 
+try { db.exec("ALTER TABLE image_cards ADD COLUMN prep TEXT"); } catch {} // JSON {conversation, row}: asked for by the picture preparer's @@MAKE
+/** Told whenever a card is settled (completed, refused, unknown or withdrawn); the picture preparer listens. */
+export const settledHooks = [];
+const notify = (id) => { for (const f of settledHooks) { try { f(live(id)); } catch (e) { console.error(`after card ${id}:`, e.message); } } };
+export const cardView = (c) => view(c);
+
 /** A card: the exact body, its price and maximum. Text only. Nothing is sent. */
-on("POST", "/api/talents/:id/image-cards", async ({ params, body }) => {
-  const t = loadTalent(params.id);
+on("POST", "/api/talents/:id/image-cards", async ({ params, body }) => makeImageCard(loadTalent(params.id), body));
+export async function makeImageCard(t, body, { prep = null } = {}) {
   const mode = body.mode === "test" ? "test" : "real";
   const model = String(body.model || "");
   const prompt = String(body.prompt ?? "").trim();
@@ -108,16 +114,17 @@ on("POST", "/api/talents/:id/image-cards", async ({ params, body }) => {
   const bodySha = sha256(Buffer.from(text));
   const max = cents(est * MARGIN);
   const c = insert("image_cards", { id: newId("imc"), mode, status: "card", talent_id: t.id, model, body: draft.body, refs: draft.refs, count, body_sha256: bodySha, approval_code: codeOf(model, bodySha, max, count),
-    estimate_usd: est, max_usd: max, price_basis: basis, created_at: now() });
-  log(c, "card made (nothing sent)");
+    estimate_usd: est, max_usd: max, price_basis: basis, created_at: now(), prep: prep ? JSON.stringify(prep) : null });
+  log(c, prep ? "card made for the picture preparer (nothing sent)" : "card made (nothing sent)");
   return view(live(c.id));
-});
+}
 on("GET", "/api/image-cards", () => ({ cards: all("SELECT * FROM image_cards ORDER BY created_at DESC LIMIT 40").map(view) }));
 on("GET", "/api/image-cards/:id", ({ params }) => view(live(params.id)));
 on("POST", "/api/image-cards/:id/withdraw", ({ params }) => {
   const c = live(params.id);
   if (!run("UPDATE image_cards SET status='withdrawn', finished_at=? WHERE id=? AND status='card'", now(), c.id).changes) throw httpError(409, "Only an unsent card can be withdrawn.");
   log(c, "withdrawn (never sent)");
+  notify(c.id);
   return { ok: true };
 });
 
@@ -159,7 +166,10 @@ async function send(c) {
   const r = await fetch(`${ORIGIN}/api/v1/images`, { method: "POST", headers: { Authorization: `Bearer ${key()}`, "Content-Type": "application/json" }, body: text, signal: AbortSignal.timeout(300000) });
   return { status: r.status, text: await r.text() };
 }
-registerHandler("image_send", async ({ cardId }, job) => {
+registerHandler("image_send", async (payload, job) => {
+  try { return await sendCard(payload, job); } finally { notify(payload.cardId); }
+});
+async function sendCard({ cardId }, job) {
   let c = live(cardId);
   const n = countOf(c);
   const done = () => (c.image_ids ? JSON.parse(c.image_ids) : []);
@@ -211,4 +221,4 @@ registerHandler("image_send", async ({ cardId }, job) => {
   if (costs.length && costs.every((x) => typeof x === "number")) settle(c, Math.round(costs.reduce((a, b) => a + b, 0) * 1e6) / 1e6, costs.length > 1 ? `OpenRouter's prices in the answers (${costs.map((x) => `$${x}`).join(" + ")})` : "OpenRouter's price in the answer");
   else if (c.mode === "real") update("image_cards", c.id, { cost_note: "a price missing from an answer: held at the card's maximum until settled" });
   return { status: "completed", images: done() };
-});
+}

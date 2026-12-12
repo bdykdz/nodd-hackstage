@@ -183,7 +183,9 @@ addColumn("clips", "chosen_version", "TEXT"); // JSON: a version made from the f
 db.exec(`CREATE TABLE IF NOT EXISTS prep_pictures(
   id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, seq INTEGER NOT NULL, idx INTEGER NOT NULL, name TEXT NOT NULL,
   from_names TEXT, from_ids TEXT, prompt TEXT NOT NULL, job_id TEXT, image_id TEXT, version INTEGER, label TEXT, error TEXT, created_at TEXT NOT NULL)`);
-addColumn("film_pictures", "prep_id", "TEXT"); // the preparer conversation a chosen picture came from
+addColumn("film_pictures", "prep_id", "TEXT");
+addColumn("prep_pictures", "card_id", "TEXT"); // a paid Seedream picture asked for by @@MAKE (tool: seedream): the card waiting for the owner's click
+addColumn("prep_pictures", "shown", "INTEGER"); // a card's result has been shown to the preparer // the preparer conversation a chosen picture came from
 for (const [c, t] of [["music", "TEXT"], ["clean_file", "TEXT"], ["clean_sha256", "TEXT"], ["clean_bytes", "INTEGER"], ["clean_note", "TEXT"]]) addColumn("exports", c, t);
 addColumn("rights_register", "music", "TEXT");
 // Audio references for a video request (Seedance takes audio only from a public https URL). Each file is kept once

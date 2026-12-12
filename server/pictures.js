@@ -17,10 +17,15 @@ import { assertCanCreate, briefView, latestBrief, talentsOf } from "./activation
 import { addMessage, apiMessages, convView, messagesOf, newConversation, touch } from "./craft.js";
 import { addFilmPicture, filmOf, talentForDirector } from "./director.js";
 import { REF_LIMIT, models } from "./clips.js";
+import { cardView, makeImageCard, settledHooks } from "./imagecards.js";
 
 const NOTES_DIR = "docs/craft/picture-notes";
 const AVATAR_NOTES = "docs/craft/avatars.md";
 const MAX_REPLIES = 24;
+const SEEDREAM = "bytedance-seed/seedream-5-5";
+const PENDING = ["card", "approved", "sending"];
+/** How it asks for a paid, text-only Seedream picture (your decision: any other person with a face). */
+export const SEEDREAM_FACT = `A SEEDREAM PICTURE, FOR ANY OTHER PERSON WITH A FACE: @@MAKE draws with Codex. For a person with a face other than the talent, put the line "tool: seedream" right after the @@MAKE line, with no "from:" (Seedream draws here from the prompt alone), and if you like a line "shape: 2:3" (the shape it is drawn in). A Seedream picture costs money, so it goes to the owner as a card with its price, and nothing is bought until they approve it. You'll be shown it under its name when it is made, or told if it isn't.`;
 export const DEFAULT_ALLOWANCE = 16;
 const live = (table, id) => { const r = one(`SELECT * FROM ${table} WHERE id=?`, id); if (!r) throw httpError(404, "Not found."); return r; };
 const titleOf = (text) => (String(text).split("\n").find((l) => l.trim()) || "").replace(/^[\s#*_]+|[\s#*_]+$/g, "");
@@ -115,6 +120,7 @@ async function openingMessage(a, t, model) {
   blocks.push({ type: "text", text: client.length ? "THE CLIENT'S OWN PICTURES:" : "THE CLIENT'S OWN PICTURES: none." });
   for (const g of client) blocks.push({ type: "text", text: `Picture “${g.name}”: ${g.what}.` }, givenBlock(g));
   blocks.push({ type: "text", text: `THE VIDEO MODEL: ${model}.` });
+  blocks.push({ type: "text", text: SEEDREAM_FACT });
   blocks.push({ type: "text", text: `The craft notes you can open with @@READ:\n${pictureNotes().map((n) => `- ${n.title}`).join("\n")}` });
   return blocks;
 }
@@ -130,14 +136,21 @@ export function parseMoves(text) {
   }
   return moves;
 }
-/** @@MAKE name / from: a, b / the prompt. */
+/** @@MAKE name / from: a, b / tool: seedream / shape: 2:3 (any of them, in any order) / the prompt. */
 export function parseMake(mv) {
   const lines = [...mv.body];
-  while (lines.length && !lines[0].trim()) lines.shift();
-  let from = [];
-  const f = lines[0]?.match(/^[ \t*`-]*from[ \t*`]*:[ \t]*(.*)$/i);
-  if (f) { from = f[1].split(",").map(cleanName).filter((x) => x && !/^(none|nothing|-)$/i.test(x)); lines.shift(); }
-  return { name: cleanName(mv.head.split(/\s/)[0] || ""), from, prompt: lines.join("\n").trim() };
+  let from = [], tool = "codex", shape = null;
+  for (;;) {
+    while (lines.length && !lines[0].trim()) lines.shift();
+    const f = lines[0]?.match(/^[ \t*`-]*(from|tool|shape)[ \t*`]*:[ \t]*(.*?)[ \t*`]*$/i);
+    if (!f) break;
+    const k = f[1].toLowerCase();
+    if (k === "from") from = f[2].split(",").map(cleanName).filter((x) => x && !/^(none|nothing|-)$/i.test(x));
+    else if (k === "tool") tool = cleanName(f[2]).toLowerCase();
+    else shape = cleanName(f[2]) || null;
+    lines.shift();
+  }
+  return { name: cleanName(mv.head.split(/\s/)[0] || ""), from, tool, shape, prompt: lines.join("\n").trim() };
 }
 export function parsePackage(mv) {
   const raw = [mv.head, ...mv.body].join("\n");
@@ -180,26 +193,41 @@ async function prepare({ conversationId }, job) {
     let pkg = null, pkgError = null;
     // 1. Every @@MAKE goes to Codex first, so the pictures are drawn while the rest is answered.
     const makes = [];
-    moves.forEach((mv, idx) => {
-      if (mv.kind !== "MAKE") return;
+    for (const [idx, mv] of moves.entries()) {
+      if (mv.kind !== "MAKE") continue;
       const m = parseMake(mv);
       const done = one("SELECT * FROM prep_pictures WHERE conversation_id=? AND seq=? AND idx=? LIMIT 1", conv.id, last.seq, idx);
-      if (done) { makes.push({ ...m, idx, job_id: done.job_id, error: done.error }); return; } // after a restart: not drawn twice
-      if (!m.name || /[,]/.test(m.name)) { makes.push({ ...m, idx, error: "A @@MAKE needs a short name on its line (no commas)." }); return; }
-      if (/-\d+$/.test(m.name)) { makes.push({ ...m, idx, error: `“${m.name}” ends like a version number; versions are numbered for you (${m.name}-1, …). Give it a name without a number at the end.` }); return; }
-      if (givenPictures(conv.activation_id).some((g) => same(g.name, m.name))) { makes.push({ ...m, idx, error: `“${m.name}” is already the name of a picture you were given; choose another.` }); return; }
-      if (!m.prompt) { makes.push({ ...m, idx, error: `@@MAKE ${m.name} has no prompt.` }); return; }
-      const used = one("SELECT COUNT(*) n FROM prep_pictures WHERE conversation_id=? AND error IS NULL", conv.id).n;
-      if (used >= ex0.allowance) { makes.push({ ...m, idx, error: `@@MAKE ${m.name} wasn't drawn: you have made ${used} pictures, the whole allowance of ${ex0.allowance}.` }); return; }
+      if (done) { makes.push({ ...m, idx, job_id: done.job_id, error: done.card_id || done.job_id ? null : done.error || "not made" }); continue; } // after a restart: not drawn twice
+      const err = (() => {
+        if (!m.name || /[,]/.test(m.name)) return "A @@MAKE needs a short name on its line (no commas).";
+        if (/-\d+$/.test(m.name)) return `“${m.name}” ends like a version number; versions are numbered for you (${m.name}-1, …). Give it a name without a number at the end.`;
+        if (givenPictures(conv.activation_id).some((g) => same(g.name, m.name))) return `“${m.name}” is already the name of a picture you were given; choose another.`;
+        if (!m.prompt) return `@@MAKE ${m.name} has no prompt.`;
+        if (!["codex", "seedream"].includes(m.tool)) return `@@MAKE ${m.name}: the tool is codex (the default) or seedream, not “${m.tool}”.`;
+        if (m.tool === "seedream" && m.from.length) return `@@MAKE ${m.name} wasn't asked for: a Seedream picture is drawn from the prompt alone, with no “from:”.`;
+        const used = one("SELECT COUNT(*) n FROM prep_pictures WHERE conversation_id=? AND error IS NULL", conv.id).n;
+        if (used >= ex0.allowance) return `@@MAKE ${m.name} wasn't drawn: you have made ${used} pictures, the whole allowance of ${ex0.allowance}.`;
+        return null;
+      })();
+      if (err) { makes.push({ ...m, idx, error: err }); continue; }
+      if (m.tool === "seedream") { // a paid picture: a card for the owner, nothing bought here
+        const row = insert("prep_pictures", { id: newId("prep"), conversation_id: conv.id, seq: last.seq, idx, name: m.name, from_names: "[]", from_ids: "[]", prompt: m.prompt, created_at: now() });
+        try {
+          const card = await makeImageCard(lead(conv.activation_id), { model: SEEDREAM, prompt: m.prompt, ...(m.shape ? { aspect_ratio: m.shape } : {}) }, { prep: { conversation: conv.id, row: row.id } });
+          update("prep_pictures", row.id, { card_id: card.id });
+        } catch (e) { update("prep_pictures", row.id, { error: `the card couldn't be made: ${e.message}` }); }
+        makes.push({ ...m, idx });
+        continue;
+      }
       const refs = [], unknown = [];
       for (const n of m.from) { const f = findPicture(conv, n); if (!f) unknown.push(n); else refs.push({ n, f }); }
-      if (unknown.length) { makes.push({ ...m, idx, error: `@@MAKE ${m.name} wasn't drawn: there's no picture called ${unknown.map((x) => `“${x}”`).join(", ")}. The pictures are: ${[...givenPictures(conv.activation_id).map((g) => g.name), ...versionsOf(conv.id).filter((v) => v.label).map((v) => v.label)].map((x) => `“${x}”`).join(", ")}.` }); return; }
+      if (unknown.length) { makes.push({ ...m, idx, error: `@@MAKE ${m.name} wasn't drawn: there's no picture called ${unknown.map((x) => `“${x}”`).join(", ")}. The pictures are: ${[...givenPictures(conv.activation_id).map((g) => g.name), ...versionsOf(conv.id).filter((v) => v.label).map((v) => v.label)].map((x) => `“${x}”`).join(", ")}.` }); continue; }
       const ids = refs.map((r) => (r.f.given ? givenImageId(conv, r.f.given) : r.f.version.image_id));
       const j = enqueue("draw", lead(conv.activation_id).id, { prompt: m.prompt, refs: ids, tool: "codex", kind: "free", instruction: `The picture preparer's @@MAKE ${m.name} (${conv.id})` }, conv.activation_id);
       insert("prep_pictures", { id: newId("prep"), conversation_id: conv.id, seq: last.seq, idx, name: m.name, from_names: JSON.stringify(refs.map((r) => r.f.label)),
         from_ids: JSON.stringify(ids), prompt: m.prompt, job_id: j.id, created_at: now() });
       makes.push({ ...m, idx, job_id: j.id });
-    });
+    }
     // 2. Wait for the drawings, then number each result as a new version of its name.
     const waiting = makes.filter((m) => m.job_id);
     while (waiting.length) {
@@ -230,6 +258,11 @@ async function prepare({ conversationId }, job) {
         const rows = all("SELECT * FROM prep_pictures WHERE conversation_id=? AND seq=? AND idx=? ORDER BY version", conv.id, last.seq, idx);
         if (m.error || !rows.length) { say(m.error || `@@MAKE ${m.name} wasn't drawn.`); continue; }
         for (const r of rows) {
+          if (r.card_id && !r.image_id && !r.error) {
+            const c = cardView(one("SELECT * FROM image_cards WHERE id=?", r.card_id));
+            say(`@@MAKE ${r.name}: a text-only Seedream picture is paid, so it went to the owner as a card (estimate $${c.estimate_usd.toFixed(3)}, at most $${c.max_usd.toFixed(2)}). It is made only if they approve it; you'll be shown it here under its name when it is, or told if it isn't.`);
+            continue;
+          }
           if (r.error) { say(`@@MAKE ${r.name} failed: ${r.error}`); continue; }
           say(`@@MAKE ${r.name}${JSON.parse(r.from_names || "[]").length ? ` (from ${JSON.parse(r.from_names).join(", ")})` : ""}: this is “${r.label}”, at full size.`);
           out.push(pictureBlock(conv, { version: r }));
@@ -248,6 +281,7 @@ async function prepare({ conversationId }, job) {
         try { pkg = parsePackage(mv); } catch (e) { pkgError = e.message; }
       }
     }
+    out.push(...cardResults(conv.id)); // paid pictures settled since it last heard
     if (moves.some((x) => x.kind === "QUESTIONS")) {
       if (out.length) addMessage(conv.id, "user", out, { note: "nodd" }); // its pictures wait for it with the answer
       touch(conv.id, "questions");
@@ -272,10 +306,52 @@ async function prepare({ conversationId }, job) {
     if (!moves.length) say("End with one or more of the moves (@@MAKE, @@SEE, @@READ, @@QUESTIONS, @@PACKAGE), each starting on a line of its own.");
     if (replies >= MAX_REPLIES) { touch(conv.id, "unfinished"); return { unfinished: true, usd }; }
     if (replies === MAX_REPLIES - 1) say(`That was your ${MAX_REPLIES - 1}rd reply; the next is the last one here. Please hand over with @@PACKAGE.`);
+    if (pendingCards(conv.id).length) { // nothing bought without the owner's click: it waits for them, then goes on
+      say(`Waiting for the owner to decide on the paid ${pendingCards(conv.id).length > 1 ? "pictures" : "picture"} (${pendingCards(conv.id).map((r) => r.name).join(", ")}). You'll hear back when ${pendingCards(conv.id).length > 1 ? "they are" : "it is"} settled.`);
+      addMessage(conv.id, "user", out, { note: "nodd" });
+      touch(conv.id, "waiting");
+      return { waiting: true, usd };
+    }
     if (!out.length) say("Noted.");
     addMessage(conv.id, "user", out, { note: out.some((x) => x.type === "image") || out.some((x) => x._ref) ? "pictures" : moves.some((x) => x.kind === "READ") ? "read" : "nodd" });
   }
 }
+
+// ---------- paid Seedream pictures: cards waiting for the owner's click ----------
+const pendingCards = (convId) => all(`SELECT p.* FROM prep_pictures p JOIN image_cards c ON c.id=p.card_id WHERE p.conversation_id=? AND p.image_id IS NULL AND p.error IS NULL AND c.status IN (${PENDING.map(() => "?").join(",")})`, convId, ...PENDING);
+/** Card results it hasn't been shown yet, as content blocks (each shown once). */
+function cardResults(convId) {
+  const conv = live("conversations", convId);
+  const out = [];
+  for (const r of all("SELECT * FROM prep_pictures WHERE conversation_id=? AND card_id IS NOT NULL AND shown IS NULL AND (image_id IS NOT NULL OR error IS NOT NULL) ORDER BY created_at", convId)) {
+    if (r.error) out.push({ type: "text", text: `@@MAKE ${r.name} (Seedream): ${r.error}` });
+    else { out.push({ type: "text", text: `@@MAKE ${r.name} (Seedream, from text alone, as returned): this is “${r.label}”, at full size.` }); out.push(pictureBlock(conv, { version: r })); }
+    update("prep_pictures", r.id, { shown: 1 });
+  }
+  return out;
+}
+settledHooks.push((c) => {
+  if (!c.prep) return;
+  const { conversation, row } = JSON.parse(c.prep);
+  const r = one("SELECT * FROM prep_pictures WHERE id=?", row);
+  if (!r || r.image_id || r.error || PENDING.includes(c.status)) return;
+  if (c.status === "completed") {
+    const ids = c.image_ids ? JSON.parse(c.image_ids) : [c.image_id];
+    ids.filter(Boolean).forEach((imageId, i) => {
+      const version = (one("SELECT MAX(version) v FROM prep_pictures WHERE conversation_id=? AND name=? COLLATE NOCASE", conversation, r.name).v ?? 0) + 1;
+      const f = { image_id: imageId, version, label: `${r.name}-${version}` };
+      if (i === 0) update("prep_pictures", r.id, f); else insert("prep_pictures", { ...r, id: newId("prep"), created_at: now(), ...f });
+    });
+  } else {
+    update("prep_pictures", r.id, { error: c.status === "withdrawn" ? "the owner didn't approve it (the card was withdrawn); nothing was bought." : c.status === "refused" ? `Seedream refused it: ${c.error || "no reason given"}` : `it isn't known whether it was made: ${c.error || c.status}` });
+  }
+  const conv = one("SELECT * FROM conversations WHERE id=?", conversation);
+  if (conv?.status === "waiting" && !pendingCards(conv.id).length) {
+    addMessage(conv.id, "user", cardResults(conv.id), { note: "pictures" });
+    touch(conv.id, "running");
+    enqueue("pictures", null, { conversationId: conv.id }, conv.activation_id);
+  }
+});
 
 // ---------- routes ----------
 async function videoModel(a) {
@@ -345,6 +421,7 @@ on("GET", "/api/activations/:id/pictures", ({ params }) => {
   const cost = (id) => one("SELECT COALESCE(SUM(usd),0) usd FROM costs WHERE conversation_id=?", id).usd;
   const conversations = all("SELECT * FROM conversations WHERE activation_id=? AND kind='pictures' ORDER BY created_at DESC", a.id).map((c) => ({
     ...convView(c), usd: cost(c.id), versions: versionsOf(c.id),
+    cards: all("SELECT * FROM image_cards WHERE json_extract(prep,'$.conversation')=? ORDER BY created_at", c.id).map(cardView),
     given: givenPictures(a.id).map((g) => ({ name: g.name, what: g.what, image_id: g.image_id || JSON.parse(c.extra || "{}").file_images?.[g.file.id] || null, file_id: g.file?.id || null })) }));
   const jobs = all("SELECT * FROM jobs WHERE activation_id=? AND kind='pictures' ORDER BY created_at DESC LIMIT 20", a.id).map(jobView);
   return { conversations, jobs, allowance: DEFAULT_ALLOWANCE, notes: pictureNotes().map((n) => n.title) };
