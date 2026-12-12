@@ -111,6 +111,13 @@ function modelFacts(m, shape) {
     `- Sound: ${L.sound === "choice" ? "on or off" : L.sound === "always" ? "always on" : "none"}.`,
     `- Price a second${L.sound === "choice" ? ", with sound" : ""}: ${per.join("; ")}.`].join("\n");
 }
+/** The note's text as saved in docs/craft/director-notes (without its title line), refused if it isn't the doc's own. */
+function shapeNote() {
+  const n = craftNoteByTitle("A shape that has worked", NOTES_DIR);
+  const body = n ? n.text.split("\n").slice(1).join("\n").trim() : "";
+  if (!body.startsWith("Write in this shape unless the film clearly needs another")) throw httpError(500, "The note “A shape that has worked” isn't the version in docs/craft/director.md.");
+  return body;
+}
 async function openingMessage(a, t, film, m) {
   const b = briefView(latestBrief(a.id));
   const talents = talentsOf(a.id);
@@ -138,6 +145,8 @@ async function openingMessage(a, t, film, m) {
   blocks.push({ type: "text", text: `WANTED AND DOESN'T EXIST:\n${film.missing.length ? film.missing.map((x) => `- ${x}`).join("\n") : "(nothing listed)"}` });
   // 6. The video model's facts.
   blocks.push({ type: "text", text: modelFacts(m, film.aspect_ratio || DEFAULTS.aspect_ratio) });
+  // The user's addition: the note "A shape that has worked", in full, right after the model's facts (it stays openable too).
+  blocks.push({ type: "text", text: `THE SHAPE TO WRITE IN\n\n${shapeNote()}` });
   // 7. The craft notes it may open.
   blocks.push({ type: "text", text: `The craft notes you can open with @@READ:\n${craftNotes(NOTES_DIR).map((n) => `- ${n.title}`).join("\n")}` });
   // What the owner has fixed, as facts.

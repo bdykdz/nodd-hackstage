@@ -270,6 +270,9 @@ try {
   check("the opening message is in the doc's order", r.status === 200 && at("Today's date is") === 0 && at("THE TREATMENT: my own\n\nmy own") > 0 && at("THE TREATMENT") < at("REQUIRED") && at("REQUIRED") < at("THE TALENT") && at("THE TALENT") < at("Picture “sheet B”: the talent's avatar for this film")
     && at("Picture “sheet B”") < at("WANTED AND DOESN'T EXIST:\n- a product photo") && at("WANTED") < at("THE VIDEO MODEL: bytedance/seedance-2.5") && at("THE VIDEO MODEL") < at("The craft notes you can open with @@READ:\n- ") && op.includes("Exact line.  Two spaces.")
     && op.includes("The owner has fixed the length: 12 seconds.") && op.includes("The owner has fixed the shape: 9:16."), op.slice(0, 3000));
+  const shapeDoc = ddoc.split("### A shape that has worked\n")[1].split("\n### ")[0].trim();
+  check("the opening message has the note “A shape that has worked” in full, after the model facts, under THE SHAPE TO WRITE IN",
+    shapeDoc.startsWith("Write in this shape unless the film clearly needs another") && op.includes(`THE SHAPE TO WRITE IN\n\n${shapeDoc}`) && at("THE VIDEO MODEL") < at("THE SHAPE TO WRITE IN") && at("THE SHAPE TO WRITE IN") < at("The craft notes you can open with @@READ:") && /\n- A shape that has worked\n/.test(op));
 
   // --- optional: one real Codex edit with a reference picture
   if (process.argv.includes("--codex")) {
