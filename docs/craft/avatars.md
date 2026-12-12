@@ -60,6 +60,7 @@ What our voice test taught us (2026-12-12): Seedance refuses realistic faces dra
 So an avatar filmed with Seedance gets its sheet from Seedream (bytedance-seed/seedream-5-5 through OpenRouter's images API), from text only: no reference picture, the sheet prompt above written out in full words. The returned JPEG is kept exactly as it came: no crop, no resize, no re-encoding, and that same file goes to Seedance. Edits by another tool make it a new picture, and a face edited by Codex is a Codex face again.
 A Seedream picture is paid: it comes as a picture card with its price and maximum, and I approve it myself. I judge the face by eye before it goes into a film.
 Pictures with no face (places, objects, the product, a figure from behind) can still come from Codex.
+Tested the same day: Seedream editing its own text-only sheet (same face, new clothes) was refused by Seedance too ("may contain real person"). So the talent keeps their text-only Seedream sheet as it is, clothes included, and a film's own clothes are asked for in the prompt.
 
 ## Codex as the image tool
 Run from an empty folder, with no OpenAI API key in the environment:

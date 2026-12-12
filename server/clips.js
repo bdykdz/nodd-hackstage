@@ -299,11 +299,13 @@ export function faceProblems(modelId, pictures, avatarIds = []) {
   if (!/seedance/i.test(String(modelId || ""))) return [];
   const out = [];
   for (const p of pictures || []) {
-    const img = one("SELECT id, kind, tool, source, mime FROM images WHERE id=?", p.image_id);
+    const img = one("SELECT id, kind, tool, source, mime, parent_id, refs FROM images WHERE id=?", p.image_id);
     if (!img) continue;
     const face = FACE_KINDS.includes(img.kind) || avatarIds.includes(img.id);
     if (!face) continue;
-    if (img.tool === "seedream" && img.source === "openrouter" && img.mime === "image/jpeg") continue;
+    const fromText = !img.parent_id && !(img.refs && JSON.parse(img.refs).length); // 2026-12-12: Seedance refused a Seedream edit of a Seedream sheet
+    if (img.tool === "seedream" && img.source === "openrouter" && img.mime === "image/jpeg" && fromText) continue;
+    if (img.tool === "seedream") { out.push(`picture “${p.name || img.id}” (${img.id}) is a Seedream edit of another picture; Seedance refused such an edit of Tudor's sheet. Only a Seedream face made from text alone is accepted`); continue; }
     out.push(`picture “${p.name || img.id}” (${img.id}) shows a face and was made by ${img.tool || img.source}; Seedance refuses faces drawn by Codex. A face filmed with Seedance comes from a Seedream picture made from text only (a picture card), sent as returned`);
   }
   return out;

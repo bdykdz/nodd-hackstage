@@ -332,6 +332,7 @@ try {
     faceProblems("bytedance/seedance-2.5", [{ image_id: "img_smokecodexsheet", name: "Image 1" }]).length === 1 && /Seedance refuses faces drawn by Codex/.test(faceProblems("bytedance/seedance-2.5", [{ image_id: "img_smokecodexsheet" }])[0])
     && !faceProblems("bytedance/seedance-2.5", [{ image_id: imImg.id }, { image_id: "img_smokecodexplace" }]).length && !faceProblems("google/gemini-omni-1.2-flash", [{ image_id: "img_smokecodexsheet" }]).length
     && faceProblems("bytedance/seedance-2.5", [{ image_id: "img_smokecodexplace" }], ["img_smokecodexplace"]).length === 1);
+  check("…and a Seedream edit of a Seedream sheet is refused for Seedance too (it refused one)", /Seedream edit/.test(faceProblems("bytedance/seedance-2.5", [{ image_id: edImg.id }])[0] || ""));
 
 
   // --- editing (docs/craft/editing.md): exact words laid on, words repaired, sound put back, the label; every result a new file

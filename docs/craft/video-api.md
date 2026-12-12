@@ -3,7 +3,7 @@ POST https://openrouter.ai/api/v1/videos with:
 {"model": "bytedance/seedance-2.5", "prompt": "<the director's prompt, byte for byte>", "duration": <seconds>, "resolution": "720p", "aspect_ratio": "9:16", "generate_audio": true,
  "input_references": [{"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,..."}}, ...]}
 - Reference pictures go in input_references, in the order the director listed them. Never frame_images: we don't use first or last frames. OpenRouter documents references as guidance "without locking the video to an exact starting pixel frame", which is what we want.
-- A picture with a face (a face, a sheet, a crop, the film's avatar) is a Seedream picture made from text only, sent as the unmodified JPEG it came as (see avatars.md, "For a film made by Seedance"). A JPEG is never converted again. Pictures with no face can come from Codex.
+- A picture with a face (a face, a sheet, a crop, the film's avatar) is a Seedream picture made from text only (not a Seedream edit), sent as the unmodified JPEG it came as (see avatars.md, "For a film made by Seedance"). A JPEG is never converted again. Pictures with no face can come from Codex.
 - No voice files go with a film request. Seedance fetched our voice file and made its own voice anyway. The director writes the lines; they are repaired afterwards with the talent's own v4 readings, line by line (editing.md, "Laying a reading on a mouth").
 - Send other pictures as JPEG, quality 96, converted from the PNGs. Six PNG sheets are about 19 MB, too close to provider limits; as JPEG they are about 4.6 MB.
 - No seed and one take by default.
@@ -16,7 +16,7 @@ bytedance/seedance-2.5
 - 4 to 30 whole seconds a request. Shapes 16:9, 4:3, 1:1, 3:4, 9:16, 21:9. Resolutions 480p, 720p, 1080p.
 - Sound: on or off. Up to 30 reference pictures; or first/last frames, not both kinds at once (we use references).
 - Price: computed from its token rate. Tokens a second = width × height × 24 / 1024; 0.0000107 $ a token at 720p, 0.0000117 $ at 1080p. At 720p that is about 0.231 $ a second; 15 s at 720p 9:16 costs about 3.47 $. Check the current rate first.
-- Its filter refuses pictures that may show a real person. It refused realistic faces drawn by Codex (a close-up and a whole sheet) and a Seedream picture made from a photo; it accepted a Seedream face made from text alone, sent as returned. If it refuses: stop and tell me. Never work around it.
+- Its filter refuses pictures that may show a real person. It refused realistic faces drawn by Codex (a close-up and a whole sheet) and a Seedream picture made from a photo; it accepted a Seedream face made from text alone, sent as returned, and refused a Seedream edit of that same sheet (new clothes). If it refuses: stop and tell me. Never work around it.
 - It fetches an audio reference but speaks in a voice of its own: don't send one.
 - Romanian speech is not promised; expect some lines to need repair.
 
