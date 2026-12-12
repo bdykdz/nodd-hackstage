@@ -4,6 +4,7 @@ POST https://openrouter.ai/api/v1/videos with:
  "input_references": [{"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,..."}}, ...]}
 - Reference pictures go in input_references, in the order the director listed them. Never frame_images: we don't use first or last frames. OpenRouter documents references as guidance "without locking the video to an exact starting pixel frame", which is what we want.
 - A picture with a face (a face, a sheet, a crop, the film's avatar) is a Seedream picture made from text only (not a Seedream edit), sent as the unmodified JPEG it came as (see avatars.md, "For a film made by Seedance"). A JPEG is never converted again. Pictures with no face can come from Codex.
+- The talent's clothes for a film come as their own pictures with no face (a flat lay, a headless dummy, a crop below the neck), after the neutral sheet, and the prompt says which picture he wears (avatars.md, "A neutral avatar and a wardrobe pack per film"). Seedance accepts pictures without a face from Codex, and dressed the talent from one in the test of 2026-12-12.
 - No voice files go with a film request. Seedance fetched our voice file and made its own voice anyway. The director writes the lines; they are repaired afterwards with the talent's own v4 readings, line by line (editing.md, "Laying a reading on a mouth").
 - Send other pictures as JPEG, quality 96, converted from the PNGs. Six PNG sheets are about 19 MB, too close to provider limits; as JPEG they are about 4.6 MB.
 - No seed and one take by default.

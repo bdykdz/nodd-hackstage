@@ -60,7 +60,12 @@ What our voice test taught us (2026-12-12): Seedance refuses realistic faces dra
 So an avatar filmed with Seedance gets its sheet from Seedream (bytedance-seed/seedream-5-5 through OpenRouter's images API), from text only: no reference picture, the sheet prompt above written out in full words. The returned JPEG is kept exactly as it came: no crop, no resize, no re-encoding, and that same file goes to Seedance. Edits by another tool make it a new picture, and a face edited by Codex is a Codex face again.
 A Seedream picture is paid: it comes as a picture card with its price and maximum, and I approve it myself. I judge the face by eye before it goes into a film.
 Pictures with no face (places, objects, the product, a figure from behind) can still come from Codex.
-Tested the same day: Seedream editing its own text-only sheet (same face, new clothes) was refused by Seedance too ("may contain real person"). So the talent keeps their text-only Seedream sheet as it is, clothes included, and a film's own clothes are asked for in the prompt.
+Tested the same day: Seedream editing its own text-only sheet (same face, new clothes) was refused by Seedance too ("may contain real person"). So the talent keeps their text-only Seedream sheet as it is.
+
+## A neutral avatar and a wardrobe pack per film (for Seedance)
+The avatar sheet is neutral: drawn by Seedream from text only, in plain clothes that are easy to dress over (a plain mid-grey crew-neck t-shirt, plain dark jeans, plain dark shoes; nothing round the neck, no watch, no jewellery, nothing in the hands). Draw three, I choose one; it becomes the talent's face for good, since it can't be drawn again identically. Only then is the DNA confirmed.
+For a film, the clothes are separate pictures with no face in them: a flat lay, a headless dummy, or a crop below the neck, drawn with Codex (free). They go to the video model as extra pictures after the sheet, and the prompt says so: "in this film Tudor wears the clothes in Image 2; the t-shirt, jeans and grey studio of Image 1 are not in the film; the dummy and its stand are not in the film."
+Tested 2026-12-12 (clip_a6c01a55fa90, 4 s, 480p, $0.42): Seedance accepted the neutral sheet with a Codex suit on a headless dummy, and dressed him from the suit picture: charcoal jacket worn open, white shirt open at the collar, black belt; no trace of the grey t-shirt, no dummy, the face his.
 
 ## Codex as the image tool
 Run from an empty folder, with no OpenAI API key in the environment:
