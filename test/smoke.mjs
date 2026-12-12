@@ -274,12 +274,12 @@ try {
     && /Audio 1: “kick\.wav”, 4 s/.test(r.body.text) && /speaks in the voice of Audio 1, with lips matching it exactly; that the voice is unchanged; and that no music plays under the line/.test(r.body.text)
     && /THE SHAPE TO WRITE IN/.test(r.body.text) && /fixed the length: 4 seconds/.test(r.body.text), r.body?.error || r.body.text);
   const { db: ddb } = await import("../server/db.js");
-  const scripted = async (prompt) => {
+  const scripted = async (prompt, extra = "", told = null) => {
     const st = (await call("POST", "/api/clips/director/preview", dcard)).status; // validates the card as the route does
     const cid = `conv_dsmoke${Math.random().toString(36).slice(2, 8)}`, at = new Date().toISOString();
     const card = { ask: dcard.ask, pictures: dcard.pictures.map((p) => ({ ...p, note: null })), audios: [aud.id], fixed: { seconds: 4, resolution: "480p", aspect_ratio: "9:16", sound: true, seed: null }, mode: "test", take: 1, scenario: "ok" };
-    ddb.prepare("INSERT INTO conversations(id,activation_id,kind,extra,system,status,created_at,updated_at) VALUES(?,NULL,'director',?,?,'running',?,?)").run(cid, JSON.stringify({ model: "bytedance/seedance-2.5", card }), "x", at, at);
-    const reply = `@@SHOOT nod\npictures: Image 1\n\n${prompt}\n\n@@FILM\n{}`;
+    ddb.prepare("INSERT INTO conversations(id,activation_id,kind,extra,system,status,created_at,updated_at) VALUES(?,NULL,'director',?,?,'running',?,?)").run(cid, JSON.stringify({ model: "bytedance/seedance-2.5", card, ...(told ? { told } : {}) }), "x", at, at);
+    const reply = `@@SHOOT nod\npictures: Image 1\n${extra}\n${prompt}\n\n@@FILM\n{}`;
     ddb.prepare("INSERT INTO messages(id,conversation_id,seq,role,content,text,created_at) VALUES(?,?,?,?,?,?,?)").run(`msg_${cid}0`, cid, 0, "user", JSON.stringify([{ type: "text", text: "opening" }]), "opening", at);
     ddb.prepare("INSERT INTO messages(id,conversation_id,seq,role,content,text,marker,created_at) VALUES(?,?,?,?,?,?,?,?)").run(`msg_${cid}1`, cid, 1, "assistant", JSON.stringify([{ type: "text", text: reply }]), reply, "SHOOT FILM", at);
     ddb.prepare("INSERT INTO jobs(id,kind,payload,status,created_at) VALUES(?,?,?,?,?)").run(`job_${cid}`, "director", JSON.stringify({ conversationId: cid, fromSeq: 1 }), "queued", at);
@@ -293,6 +293,10 @@ try {
   const acId = done.c.extra.handed?.cards?.[0];
   r = { status: acId ? 200 : 500, body: (await call("GET", "/api/clips")).body.test.find((x) => x.id === acId) || { error: JSON.stringify(done.c.extra.handed || done.c.job) } };
   check("the director's request in the shape becomes a card as it stands (nothing sent), with the owner's settings", r.body.director_id === done.c.id && r.body.request.duration === 4 && r.body.request.resolution === "480p" && r.body.request.prompt === full, JSON.stringify(r.body).slice(0, 400));
+  const off = await scripted(full, "resolution: 720p\n", { seq: 1, issues: [] }); // as if already told once: it hands over
+  const offCard = (await call("GET", "/api/clips")).body.test.find((x) => x.id === off.c.extra.handed?.cards?.[0]);
+  check("a setting the owner fixed stays the owner's on the card (and is among what the director is told)", offCard?.request.resolution === "480p" && (off.c.extra.handed?.issues || []).some((x) => /fixed the resolution at 480p, and this says 720p/.test(x)), JSON.stringify(off.c.extra.handed));
+  await call("POST", `/api/clips/${offCard?.id}/withdraw`);
   const ac = r.body, aref = JSON.parse(ac.display || "{}").input_references?.at(-1);
   const pubUrl = aref?.audio_url?.url || "";
   const pubPath = pubUrl.replace(/^https:\/\/[^/]+/, "");

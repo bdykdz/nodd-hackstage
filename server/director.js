@@ -298,7 +298,7 @@ export async function dryRun(conv, filmJSON) {
     }
     const probs = [];
     if (card) for (const [k, v, mine] of [["shape", shot.settings.shape, card.fixed.aspect_ratio], ["resolution", shot.settings.resolution, card.fixed.resolution], ["sound", shot.settings.sound, card.fixed.sound]])
-      if (v != null && v !== mine) probs.push(`the owner fixed the ${k} at ${typeof mine === "boolean" ? (mine ? "on" : "off") : mine}, and this says ${typeof v === "boolean" ? (v ? "on" : "off") : v}`);
+      if (v != null && v !== mine) issues.push(`In @@SHOOT ${shot.name}: the owner fixed the ${k} at ${typeof mine === "boolean" ? (mine ? "on" : "off") : mine}, and this says ${typeof v === "boolean" ? (v ? "on" : "off") : v}; the card keeps the owner's.`);
     if (unknown.length) probs.push(`no picture is called ${unknown.map((x) => `“${x}”`).join(", ")} (the pictures are ${pics.map((p) => `“${p.name}”`).join(", ") || "none"})`);
     if (typeof shot.settings.seconds === "string") probs.push(`“seconds: ${shot.settings.seconds}” isn't a whole number`);
     if (typeof shot.settings.sound === "string") probs.push(`“sound: ${shot.settings.sound}” should be on or off`);
