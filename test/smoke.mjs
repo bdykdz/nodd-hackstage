@@ -210,6 +210,15 @@ try {
   check("the same request and take can't be bought twice", r.status === 409 && /take 2/.test(r.body.error), r.body?.error);
   r = await call("POST", "/api/clips/cards", { ...omni, mode: "test", scenario: "ok", pictures: pics.slice(0, 1), take: 2 });
   check("a second take needs its own number, and gets its own code", r.status === 200 && r.body.take === 2 && r.body.approval_code !== tc.approval_code);
+  const wd = r.body;
+  r = await call("POST", `/api/clips/${wd.id}/withdraw`);
+  const wdA = await call("POST", `/api/clips/${wd.id}/approve`, { code: wd.approval_code });
+  const wdAgain = await call("POST", `/api/clips/${wd.id}/withdraw`);
+  const wdSent = await call("POST", `/api/clips/${tc.id}/withdraw`);
+  clips = (await call("GET", "/api/clips")).body;
+  check("an unsent card can be withdrawn: it stays listed, can't be approved, and a sent one can't be withdrawn",
+    r.status === 200 && wdA.status === 409 && /withdrawn/.test(wdA.body.error) && wdAgain.status === 409 && wdSent.status === 409
+    && clips.test.find((c) => c.id === wd.id)?.status === "withdrawn", JSON.stringify([r.body, wdA.body, wdSent.body]));
   // real cards: here OpenRouter is replaced by the fake transport (NODD_FAKE_OPENROUTER), so nothing leaves the machine
   let rc = (await call("POST", "/api/clips/cards", omni)).body;
   check("a real card shows the cap and the maximum", rc.mode === "real" && rc.status === "card" && rc.max_usd >= rc.estimate_usd && rc.cap.over === true);

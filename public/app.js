@@ -965,7 +965,7 @@ function conversationView(c, ts) {
 
 // ---------- clips (OpenRouter video) ----------
 const CLIP_STATUS = {
-  card: "card: nothing sent yet", approved: "approved, about to send (once)", submitting: "sending (once)", running: "bought, being made",
+  card: "card: nothing sent yet", withdrawn: "withdrawn: never sent", approved: "approved, about to send (once)", submitting: "sending (once)", running: "bought, being made",
   completed: "done", unknown: "unclear answer: counted as bought", refused: "refused before a job was made: not billed",
   refused_face: "the provider refused a face: stopped", failed: "the job failed", not_sent: "not sent", collect_failed: "bought, but not downloaded yet",
 };
@@ -1080,7 +1080,8 @@ function clipCard(c, { keySet = data.keySet } = {}) {
       c.status === "card" ? h("div", { class: "row" },
         h("button", { class: testCard ? "" : "accent", disabled: blocked, onclick: approve }, testCard ? "Run this test (nothing bought)" : `Approve: buy this exact clip, at most $${c.max_usd.toFixed(2)}`),
         h("span", { class: "muted small" }, !c.approval_code ? "Made before approval codes: make a new card." : blocked ? (!keySet ? "OPENROUTER_API_KEY isn't set in .env." : "Over the cap: raise it or make a cheaper card.")
-          : testCard ? "" : "This click approves only this card. Any change means a new card.")) : null,
+          : testCard ? "" : "This click approves only this card. Any change means a new card."),
+        h("button", { class: "ghost", onclick: () => confirm("Withdraw this card? It stays visible as withdrawn and can never be approved.") && act(() => api("POST", `/api/clips/${c.id}/withdraw`), "Withdrawn") }, "Withdraw")) : null,
       c.status === "collect_failed" ? h("button", { onclick: () => act(() => api("POST", `/api/clips/${c.id}/collect`), "Collecting (reading only, nothing is bought)") }, "Collect again (reads only)") : null,
       c.log ? h("details", {}, h("summary", { class: "small" }, "Log"), h("pre", { class: "clip-json" }, c.log)) : null) : null);
 }

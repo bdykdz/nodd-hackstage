@@ -10,7 +10,7 @@ _Last updated 2026-12-12 · piece 1: talents · piece 2: avatar craft · piece 3
 ```bash
 npm install          # once; the only dependency is @anthropic-ai/sdk
 npm start            # listens on http://127.0.0.1:4317 (PORT / HOST); public at PUBLIC_URL
-node test/smoke.mjs  # 188 checks on a throwaway data folder (no Claude: NODD_NO_CLAUDE makes any call fail; nothing leaves the machine); --codex <png> adds a real Codex edit (165)
+node test/smoke.mjs  # 189 checks on a throwaway data folder (no Claude: NODD_NO_CLAUDE makes any call fail; nothing leaves the machine); --codex <png> adds a real Codex edit (165)
 ```
 
 The public address is `PUBLIC_URL` in `.env` (now `https://nodd.bdycot.com`). Keys live in `.env` (git-ignored): `ANTHROPIC_API_KEY` (set), `OPENROUTER_API_KEY` and `ELEVENLABS_API_KEY` (empty, not used yet).
@@ -102,6 +102,7 @@ They never reach the page or Codex. All data is in `data/` (SQLite `nodd.db` and
 - **Models:** `google/gemini-omni-1.2-flash` (3–15 s, 360p/720p/1080p/4K, 16:9 or 9:16, always with sound, $0.0695/s at 720p, $0.1043/s at 1080p) and `bytedance/seedance-2.5` (4–30 s, 480p/720p/1080p, six shapes, sound on or off, tokens = width × height × seconds × 24 / 1024 at $10.70 per million, $11.70 at 1080p, so 720p 9:16 is $0.2311/s and 15 s cost $3.47). Limits and prices are read live from `GET /api/v1/videos/models` (re-checked 2026-12-12: unchanged since the morning).
 - **Pictures are references only** (`input_references`, in the listed order; never `frame_images`), converted once from PNG to JPEG quality 96 with Pillow (`.cache/py`), stored write-once in `data/media/sent/` with their own hash and refused if changed. Picture limits from video-api.md: Omni 6, Seedance 30. Omni gets no provider option (see "What's shaky").
 - **The card** shows the full prompt, the pictures as thumbnails in order, the settings, the exact JSON body (each picture replaced by its name, size and sha256), the arithmetic, the **maximum** (estimate + 20%, rounded up to the cent), the cap line and the **approval code**: a hash of the address, the model, the exact body (with the real picture bytes), the maximum and the take. The click must bring the code back; before sending, the body is rebuilt and must hash the same.
+- **Withdraw:** an unsent card can be withdrawn ("Withdraw" on the card). It stays listed as "withdrawn: never sent", can't be approved, and its public audio copy is closed.
 - **Takes:** a request is recorded by its body hash and take. The same body and take can't be carded or bought twice; another take needs its own number, card and click.
 - **Under one lock** (`BEGIN IMMEDIATE`): the cap is checked, the card's maximum is written into the ledger as spent, the card becomes approved. Two clicks at once can't both pass the cap (tested).
 - **Sent at most once, never retried.** The exact bytes sent are kept next to the clip as `<clip>.request.json` (pictures replaced by name, size and sha256). A 4xx refusal releases the hold (not billed). A timeout, a 5xx, no id, or a restart while sending: **counted as bought**, held at the maximum, never sent again.

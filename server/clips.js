@@ -347,6 +347,7 @@ function pictureFor(imageId) {
 // ---------- one click, under one lock ----------
 on("POST", "/api/clips/:id/approve", async ({ params, body }) => {
   let c = live(params.id);
+  if (c.status === "withdrawn") throw httpError(409, "This card was withdrawn; it can't be approved. Make a new card.");
   if (c.status !== "card") throw httpError(409, "This card was already approved. To buy again, make a new card.");
   const code = body.code ?? body.card_hash;
   if (!c.approval_code) throw httpError(409, "This card was made before approval codes. Make a new card.");
@@ -370,7 +371,7 @@ on("POST", "/api/clips/:id/approve", async ({ params, body }) => {
   db.exec("BEGIN IMMEDIATE");
   try {
     c = live(c.id);
-    if (c.status !== "card") throw httpError(409, "This card was already approved.");
+    if (c.status !== "card") throw httpError(409, c.status === "withdrawn" ? "This card was withdrawn." : "This card was already approved.");
     const dup = boughtAs(c.mode, c.send_key, c.id);
     if (dup) throw httpError(409, `This exact request, take ${c.take}, was already bought as ${dup.id}. Nothing was sent. A second take needs its own number.`);
     if (c.mode === "real") {
@@ -385,6 +386,16 @@ on("POST", "/api/clips/:id/approve", async ({ params, body }) => {
   } catch (e) { db.exec("ROLLBACK"); throw e; }
   log(c, c.mode === "real" ? `approved by click (code ${c.approval_code.slice(0, 12)}), $${c.max_usd.toFixed(2)} written down as spent until the real price` : "test approved (nothing bought)");
   return { job: jobView(enqueue("clip_submit", null, { clipId: c.id })) };
+});
+
+// ---------- withdrawing an unsent card: it stays visible as withdrawn and can never be approved ----------
+on("POST", "/api/clips/:id/withdraw", ({ params }) => {
+  const c = live(params.id);
+  const n = run("UPDATE clips SET status='withdrawn', finished_at=? WHERE id=? AND status='card'", now(), c.id).changes;
+  if (!n) throw httpError(409, c.status === "withdrawn" ? "Already withdrawn." : "Only an unsent card can be withdrawn.");
+  log(c, "withdrawn (never sent)");
+  closePublished(); // its public audio copy, if any, is deleted
+  return { ok: true };
 });
 
 // ---------- transports: the real OpenRouter, and the fake one for test mode ----------
