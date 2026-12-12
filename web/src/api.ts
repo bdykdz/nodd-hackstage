@@ -34,3 +34,13 @@ export type MatchResult = { brand: string; checked: number; shortlist: Pick[]; l
 export type Match = { campaign: Campaign; picked: { id: string; name: string } | null;
   brief: { summary: string; product: string; goal: string; placement: string; audience: string; rules: string[]; due: string | null } | null;
   job: { id: string; status: "queued" | "running" | "done" | "failed"; steps: Step[]; result: MatchResult | null; error: string | null } | null };
+export type Version = { id: string; n: number; source: "nodd" | "you"; at: string; title: string; line: string; text?: string };
+export type Script = { key: string; conversation: string | null; differs: string; idea: string; status: string; versions: Version[]; latest: (Version & { text: string }) | null; approved: { id: string; n: number } | null };
+export type Brief = { summary: string; product: string; goal: string; placement: string; audience: string; rules: string[]; due: string | null; text?: string };
+export type CampaignPage = {
+  campaign: Campaign; brief: Brief | null; creator: { id: string; name: string; handle: string | null; photo: string | null } | null;
+  check: { status: string; stops?: { talent: string; rule: string; why: string }[]; notices?: { talent: string; rule: string; why: string }[] } | null;
+  scripts: { run: string; status: "running" | "ready" | "failed"; error: string | null; steps: Step[]; live: string | null; scripts: Script[]; answered: number } | null;
+};
+export type ChatItem = { who: "you" | "nodd"; text: string; at: string; on?: number | null; version?: number | null; questions?: string | null };
+export type ScriptEdit = { key: string; status: string; live: string | null; versions: (Version & { text: string })[]; approved: { id: string; n: number } | null; chat: ChatItem[] };

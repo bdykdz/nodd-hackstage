@@ -1,0 +1,136 @@
+// The campaign page (4.01–4.08) and the script editor, read from what the pipeline already keeps:
+// the three scripts run (server/scripts.js), each script's author conversation and its versions (server/craft.js).
+// New here: the agency's answer on each script (script_answers) and the change requests it typed (script_requests).
+import { all, db, insert, newId, now, one } from "./db.js";
+import { httpError } from "./media.js";
+import { latestBrief } from "./activations.js";
+import { conversationOf, messagesOf, parseMove, replyTo, sendToAuthor } from "./craft.js";
+import { startScripts } from "./scripts.js";
+import { jobView } from "./jobs.js";
+
+db.exec(`
+CREATE TABLE IF NOT EXISTS script_answers(   -- every approval; the latest per script counts
+  id TEXT PRIMARY KEY, activation_id TEXT NOT NULL, conversation_id TEXT NOT NULL, treatment_id TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS script_requests(  -- what the agency asked the author to change, as typed
+  id TEXT PRIMARY KEY, activation_id TEXT NOT NULL, conversation_id TEXT NOT NULL, treatment_id TEXT, seq INTEGER NOT NULL, text TEXT NOT NULL, created_at TEXT NOT NULL);
+`);
+
+const first = (n) => String(n || "").split(" ")[0];
+const clean = (l) => l.replace(/\*\*|__|^#+\s*/g, "").replace(/^\*(.*)\*$/, "$1").trim();
+/** A script's title (its first line) and the first lines of prose after it, for lists. */
+function headOf(text) {
+  const ls = String(text || "").split("\n").map((l) => l.trim()).filter(Boolean);
+  const title = clean(ls[0] || "Script");
+  const prose = ls.slice(1).find((l) => !/^\*\*[^*]+\*\*$/.test(l) && !/^-{3,}$/.test(l) && l.length > 40 && !/^\d+\s*(s|sec|secunde|seconds)\b/i.test(l)) || "";
+  return { title, line: clean(prose) };
+}
+
+/** Every version of one script: the author's, and the agency's own edits made from them. Numbered v1, v2… per script. */
+function versionsOf(convId) {
+  const all_ = all("SELECT * FROM treatments WHERE activation_id=(SELECT activation_id FROM conversations WHERE id=?) ORDER BY created_at", convId);
+  const mine = all_.filter((t) => conversationOf(t)?.id === convId);
+  return mine.map((t, i) => ({ id: t.id, n: i + 1, source: t.source === "me" ? "you" : "nodd", at: t.created_at, text: t.text, ...headOf(t.text) }));
+}
+const answerOf = (convId) => one("SELECT * FROM script_answers WHERE conversation_id=? ORDER BY created_at DESC LIMIT 1", convId);
+
+export function scriptsOf(a) {
+  const r = one("SELECT * FROM script_runs WHERE activation_id=? ORDER BY created_at DESC LIMIT 1", a.id);
+  if (!r) return null;
+  const S = JSON.parse(r.state || "{}");
+  const job = one("SELECT * FROM jobs WHERE kind='three_scripts' AND json_extract(payload,'$.runId')=? ORDER BY created_at DESC LIMIT 1", r.id);
+  const talent = one("SELECT t.name FROM activation_talents x JOIN talents t ON t.id=x.talent_id WHERE x.activation_id=? ORDER BY x.position LIMIT 1", a.id);
+  const brand = one("SELECT name FROM brands WHERE id=?", a.brand_id)?.name || "the brand";
+  const who = first(talent?.name) || "the creator";
+  const begun = !!S.picks || !!S.beginnings && (S.beginnings.reused || (S.beginnings.jobs || []).every((id) => one("SELECT status FROM jobs WHERE id=?", id)?.status === "done"));
+  const scripts = (S.picks || []).map((p, i) => {
+    const c = p.conversation ? one("SELECT status FROM conversations WHERE id=?", p.conversation) : null;
+    const vs = p.conversation ? versionsOf(p.conversation) : [];
+    const ans = p.conversation && answerOf(p.conversation);
+    const approved = ans && vs.find((v) => v.id === ans.treatment_id);
+    const latest = vs.at(-1);
+    return { key: "ABC"[i] || String(i + 1), conversation: p.conversation || null, differs: p.differs, idea: headOf(one("SELECT text FROM ideas WHERE id=?", p.idea)?.text).line,
+      status: c?.status || "queued", versions: vs.map(({ text, ...v }) => v), latest: latest || null, approved: approved ? { id: approved.id, n: approved.n } : null };
+  });
+  const written = r.status === "ready";
+  const steps = [
+    { text: `Read the brief and ${brand}'s rules`, state: "done" },
+    { text: `Drafted beginnings in ${who}'s style`, state: begun ? "done" : "now" },
+    { text: "Keeping the 3 most different", state: S.picks ? "done" : begun ? "now" : "todo" },
+    { text: `Writing them in ${who}'s voice`, state: written ? "done" : S.picks ? "now" : "todo" },
+  ];
+  return { run: r.id, status: r.status, error: r.error, steps, live: job ? jobView(job).live : null, scripts,
+    answered: scripts.filter((s) => s.approved).length };
+}
+
+function scriptIn(a, convId) {
+  const c = one("SELECT * FROM conversations WHERE id=? AND activation_id=? AND kind='treatment'", convId, a.id);
+  const r = one("SELECT * FROM script_runs WHERE activation_id=? ORDER BY created_at DESC LIMIT 1", a.id);
+  const picks = JSON.parse(r?.state || "{}").picks || [];
+  if (!c || !picks.some((p) => p.conversation === convId)) throw httpError(404, "That isn't one of this campaign's scripts.");
+  return c;
+}
+
+/** The editor: every version in full, and the changes asked of Nodd with its answers. */
+export function scriptView(a, convId) {
+  const c = scriptIn(a, convId);
+  const all_ = scriptsOf(a);
+  const s = all_.scripts.find((x) => x.conversation === convId);
+  const versions = versionsOf(convId);
+  const msgs = messagesOf(convId);
+  const reqs = all("SELECT * FROM script_requests WHERE conversation_id=? ORDER BY seq", convId);
+  const bySeq = new Map(all("SELECT id, json_extract(used,'$.seq') seq FROM treatments WHERE conversation_id=?", convId).map((t) => [t.seq, t.id]));
+  const chat = [];
+  reqs.forEach((q, i) => {
+    chat.push({ who: "you", text: q.text, at: q.created_at, on: versions.find((v) => v.id === q.treatment_id)?.n ?? null });
+    const end = reqs[i + 1]?.seq ?? Infinity;
+    for (const m of msgs.filter((m) => m.role === "assistant" && m.seq > q.seq && m.seq < end)) {
+      const mv = parseMove(m.text);
+      const lines = String(m.text || "").split("\n");
+      const at = lines.findIndex((l) => /^@@[A-Z]+/.test(l.trim()));
+      const prose = (at >= 0 ? lines.slice(0, at) : lines).join("\n").trim();
+      const tid = mv.kind === "TREATMENT" ? bySeq.get(m.seq) : null;
+      if (mv.kind === "TREATMENT" && !tid) continue;
+      if (!prose && !tid && mv.kind !== "QUESTIONS") continue;
+      chat.push({ who: "nodd", text: prose, at: m.created_at, version: tid ? versions.find((v) => v.id === tid)?.n ?? null : null, questions: mv.kind === "QUESTIONS" ? mv.payload : null });
+    }
+  });
+  const job = one("SELECT * FROM jobs WHERE kind='treatment' AND json_extract(payload,'$.conversationId')=? ORDER BY created_at DESC LIMIT 1", convId);
+  return { key: s.key, status: c.status, live: c.status === "running" && job ? jobView(job).live : null, versions, approved: s.approved, chat };
+}
+
+export function campaignApi(a, M, rest, body) {
+  if (M === "POST" && rest === "/scripts") { if (!one("SELECT 1 FROM activation_talents WHERE activation_id=?", a.id)) throw httpError(409, "Pick a creator first."); return startScripts(a.id); }
+  const m = rest.match(/^\/scripts\/([\w-]+)(?:\/(approve|change|edit))?$/);
+  if (!m) return undefined;
+  const c = scriptIn(a, m[1]);
+  if (M === "GET" && !m[2]) return scriptView(a, c.id);
+  if (M !== "POST") return undefined;
+  const vs = versionsOf(c.id);
+  if (m[2] === "approve") {
+    const v = vs.find((x) => x.id === body?.treatment_id);
+    if (!v) throw httpError(400, "That isn't a version of this script.");
+    insert("script_answers", { id: newId("ans"), activation_id: a.id, conversation_id: c.id, treatment_id: v.id, created_at: now() });
+    return { ok: true, approved: v.n };
+  }
+  if (m[2] === "change") {
+    const text = typeof body?.text === "string" ? body.text.trim() : "";
+    if (!text) throw httpError(400, "Tell Nodd what to change.");
+    if (c.status === "running") throw httpError(409, "Nodd is still working on this script.");
+    const v = vs.find((x) => x.id === body?.treatment_id) || vs.at(-1);
+    const r = c.status === "questions" || c.status === "unfinished" ? replyTo(c, { text }) : sendToAuthor(one("SELECT * FROM treatments WHERE id=?", v.id), { note: text });
+    insert("script_requests", { id: newId("req"), activation_id: a.id, conversation_id: c.id, treatment_id: v?.id || null, seq: r.seq, text, created_at: now() });
+    return { ok: true };
+  }
+  if (m[2] === "edit") { // the agency's own words become a new version beside the one it edited
+    const parent = vs.find((x) => x.id === body?.parent_id);
+    const text = typeof body?.text === "string" ? body.text : "";
+    if (!parent) throw httpError(400, "Edit a version of this script.");
+    if (!text.trim() || text === parent.text) throw httpError(400, "Change the text first.");
+    const p = one("SELECT * FROM treatments WHERE id=?", parent.id);
+    const prev = one("SELECT MAX(version) v FROM treatments WHERE activation_id=?", a.id).v || 0;
+    insert("treatments", { id: newId("trt"), activation_id: a.id, brief_id: latestBrief(a.id)?.id, version: prev + 1, text, source: "me",
+      idea_id: p.idea_id, parent_id: p.id, used: "{}", created_at: now() });
+    return { ok: true };
+  }
+  return undefined;
+}

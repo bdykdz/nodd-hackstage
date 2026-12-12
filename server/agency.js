@@ -6,6 +6,7 @@ import { latestBrief, newBrief, startCheck } from "./activations.js";
 import { enqueue, jobView } from "./jobs.js";
 import { readiness, loadTalent } from "./talents.js";
 import "./match.js";
+import { campaignApi, scriptsOf } from "./agency-campaign.js";
 import { httpError } from "./media.js";
 import { sessionOf } from "./auth.js";
 
@@ -35,7 +36,12 @@ function campaignOf(a) {
   else if (prod?.status === "running") [stage, detail, status] = ["Videos", "Video being made", "making"];
   else if (prod) [stage, detail, status, task] = ["Videos", prod.status === "failed" ? "The video stopped: it needs you" : "The video needs you", "review", "Look at the video"];
   else if (scripts?.status === "running") [stage, detail, status] = ["Scripts", "Scripts being written", "making"];
-  else if (scripts?.status === "ready") [stage, detail, status, task] = ["Scripts", "3 scripts to review", "review", "Review 3 scripts"];
+  else if (scripts?.status === "ready") {
+    const sv = scriptsOf(a), n = sv.scripts.length, done = sv.answered;
+    if (done < n) [stage, detail, status, task] = ["Scripts", done ? `${done} of ${n} answered` : `${n} scripts to review`, "review", done ? `Review ${n - done} more script${n - done === 1 ? "" : "s"}` : `Review ${n} scripts`];
+    else [stage, detail, status] = ["Scripts", `${n} of ${n} answered`, "review"];
+  }
+  else if (scripts?.status === "failed") [stage, detail, status, task] = ["Scripts", "Writing the scripts stopped", "review", "Write the scripts again"];
   else [stage, detail, status, task] = ["Scripts", "No scripts yet", "review", "Write the scripts"];
   return {
     id: a.id, name: a.title ? `${brand?.name} · ${a.title}` : brand?.name || "Untitled", brand: brand?.name || "",
@@ -75,6 +81,14 @@ export async function agencyApi(req, res, url, body, send) {
     if (M === "GET" && mm[2] === "match") { send(res, 200, matchView(a)); return true; }
     if (M === "POST" && mm[2] === "match") { startMatch(a); send(res, 200, matchView(a)); return true; }
     if (M === "POST" && mm[2] === "pick") { send(res, 200, pick(a, body?.talent_id)); return true; }
+  }
+  const cm = p.match(/^\/campaigns\/([\w-]+)(\/.*)?$/);
+  if (cm && cm[1] !== "new") {
+    const a = one("SELECT * FROM activations WHERE id=?", cm[1]);
+    if (!a) throw httpError(404, "No such campaign.");
+    if (M === "GET" && !cm[2]) { send(res, 200, campaignView(a)); return true; }
+    const out = campaignApi(a, M, cm[2] || "", body);
+    if (out !== undefined) { send(res, 200, out); return true; }
   }
   throw httpError(404, "No such route.");
 }
@@ -134,15 +148,29 @@ function startMatch(a) {
   if (m && ["queued", "running"].includes(m.status)) return m;
   return enqueue("match_creators", null, { activationId: a.id }, a.id);
 }
-function matchView(a) {
+function briefFacts(a) {
   const b = latestBrief(a.id), read = b?.read ? JSON.parse(b.read) : {}, aud = a.audience ? JSON.parse(a.audience) : null;
+  return b && { summary: read.summary || "", product: read.product || "", goal: read.goal || "", placement: read.placement || "",
+    audience: aud ? [aud.country, aud.age, aud.gender === "All" ? "all genders" : aud.gender.toLowerCase()].join(" · ") : "",
+    rules: JSON.parse(b.brand_rules || "[]"), due: a.due || null, text: b.text };
+}
+/** 4.01–4.08: the campaign with its creator, the brief and its rule check, and the scripts. */
+function campaignView(a) {
+  const b = latestBrief(a.id);
+  const t = one("SELECT t.id, t.name, t.handle, t.avatar_image_id FROM activation_talents x JOIN talents t ON t.id=x.talent_id WHERE x.activation_id=? ORDER BY x.position LIMIT 1", a.id);
+  const check = b && { status: b.check_status, ...(b.check_result ? JSON.parse(b.check_result) : {}) };
+  return {
+    campaign: campaignOf(a), brief: briefFacts(a), check,
+    creator: t ? { id: t.id, name: t.name, handle: t.handle || null, photo: t.avatar_image_id ? `/media/${t.avatar_image_id}` : null } : null,
+    scripts: scriptsOf(a),
+  };
+}
+function matchView(a) {
   const m = matchJob(a.id), j = m && jobView(m);
   const picked = one("SELECT t.id, t.name FROM activation_talents x JOIN talents t ON t.id=x.talent_id WHERE x.activation_id=? ORDER BY x.position LIMIT 1", a.id);
   return {
     campaign: campaignOf(a), picked: picked || null,
-    brief: b && { summary: read.summary || "", product: read.product || "", goal: read.goal || "", placement: read.placement || "",
-      audience: aud ? [aud.country, aud.age, aud.gender === "All" ? "all genders" : aud.gender.toLowerCase()].join(" · ") : "",
-      rules: JSON.parse(b.brand_rules || "[]"), due: a.due || null },
+    brief: briefFacts(a),
     job: j ? { id: j.id, status: j.status, steps: Array.isArray(j.live) ? j.live : [], result: j.result, error: j.error } : null,
   };
 }

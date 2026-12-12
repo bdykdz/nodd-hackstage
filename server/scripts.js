@@ -23,14 +23,15 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const live = (id) => { const r = one("SELECT * FROM script_runs WHERE id=?", id); if (!r) throw httpError(404, "Not found."); return { ...r, state: JSON.parse(r.state || "{}") }; };
 const save = (run, f = {}) => update("script_runs", run.id, { state: JSON.stringify(run.state), updated_at: now(), ...f });
 
-on("POST", "/api/activations/:id/scripts", ({ params }) => {
-  const a = one("SELECT * FROM activations WHERE id=?", params.id);
+on("POST", "/api/activations/:id/scripts", ({ params }) => startScripts(params.id));
+export function startScripts(activationId) {
+  const a = one("SELECT * FROM activations WHERE id=?", activationId);
   if (!a) throw httpError(404, "No such activation.");
   assertCanCreate(a.id);
   if (one("SELECT 1 FROM script_runs WHERE activation_id=? AND status='running'", a.id)) throw httpError(409, "The scripts are already being written.");
   const run = insert("script_runs", { id: newId("scr"), activation_id: a.id, status: "running", state: "{}", created_at: now(), updated_at: now() });
   return { run: run.id, job: jobView(enqueue("three_scripts", null, { runId: run.id }, a.id)) };
-});
+}
 
 registerHandler("three_scripts", async ({ runId }, job) => {
   const run = live(runId);

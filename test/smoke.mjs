@@ -818,6 +818,31 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
     check("finding creators starts with the campaign and finishes (shortlist, or stopped where Claude is off here); a pick from outside the shortlist is refused",
       mv.job && ((mv.job.status === "done" && Array.isArray(mv.job.result.shortlist) && mv.job.result.checked >= 0) || (mv.job.status === "failed" && /Claude calls are off/.test(mv.job.error)))
       && mv.brief?.due === "2099-01-16" && mv.brief.rules.length === 1 && badPick.status === 400 && !mv.picked, JSON.stringify({ job: mv.job, bad: badPick.status }).slice(0, 400));
+    { // the campaign page and the script editor, on a script written by hand into the test data
+      const { DatabaseSync } = await import("node:sqlite");
+      const tdb = new DatabaseSync(path.join(DATA, "nodd.db")), at = new Date().toISOString();
+      tdb.prepare("INSERT INTO conversations(id,activation_id,kind,status,created_at,updated_at) VALUES(?,?,?,?,?,?)").run("conv_smk", made.id, "treatment", "done", at, at);
+      tdb.prepare("INSERT INTO messages(id,conversation_id,seq,role,content,text,marker,created_at) VALUES(?,?,?,?,?,?,?,?)").run("msg_smk1", "conv_smk", 1, "user", "[]", "write", null, at);
+      tdb.prepare("INSERT INTO messages(id,conversation_id,seq,role,content,text,marker,created_at) VALUES(?,?,?,?,?,?,?,?)").run("msg_smk2", "conv_smk", 2, "assistant", "[]", "Here it is.\n@@TREATMENT\n**LUMO: Price**\nA long enough first line of prose for the list to show here.", "TREATMENT", at);
+      tdb.prepare("INSERT INTO treatments(id,activation_id,version,text,source,used,conversation_id,created_at) VALUES(?,?,?,?,?,?,?,?)").run("trt_smk1", made.id, 1, "**LUMO: Price**\nA long enough first line of prose for the list to show here.", "model", JSON.stringify({ seq: 2 }), "conv_smk", at);
+      tdb.prepare("INSERT INTO script_runs(id,activation_id,status,state,created_at,updated_at) VALUES(?,?,?,?,?,?)").run("scr_smk", made.id, "ready", JSON.stringify({ picks: [{ idea: "none", conversation: "conv_smk", differs: "price first" }] }), at, at);
+      tdb.close();
+      const P = `/agency/campaigns/${made.id}`;
+      const v0 = await (await A("GET", P, null, cookie)).json();
+      const badOk = await A("POST", `${P}/scripts/conv_smk/approve`, { treatment_id: "trt_nope" }, cookie);
+      await A("POST", `${P}/scripts/conv_smk/approve`, { treatment_id: "trt_smk1" }, cookie);
+      const v1 = await (await A("GET", P, null, cookie)).json();
+      const same = await A("POST", `${P}/scripts/conv_smk/edit`, { parent_id: "trt_smk1", text: "**LUMO: Price**\nA long enough first line of prose for the list to show here." }, cookie);
+      await A("POST", `${P}/scripts/conv_smk/edit`, { parent_id: "trt_smk1", text: "**LUMO: Price**\nMy own words, long enough to be the first line of prose." }, cookie);
+      const ch = await A("POST", `${P}/scripts/conv_smk/change`, { text: "Open on the can." }, cookie);
+      const ed = await (await A("GET", `${P}/scripts/conv_smk`, null, cookie)).json();
+      const other = await A("GET", `${P}/scripts/conv_nope`, null, cookie);
+      check("campaign page: the script with its title; approving records the answer; an edit is a new version beside it; a change request goes to the author and shows in the chat; nothing outside this campaign's scripts",
+        v0.scripts?.status === "ready" && v0.scripts.scripts[0].latest?.title === "LUMO: Price" && v0.scripts.answered === 0 && badOk.status === 400
+        && v1.scripts.answered === 1 && same.status === 400 && ch.status === 200
+        && ed.versions.length === 2 && ed.versions[1].source === "you" && ed.approved?.n === 1 && ed.chat[0]?.who === "you" && ed.chat[0].text === "Open on the can." && ed.chat[0].on === 2 && other.status === 404,
+        JSON.stringify({ a0: v0.scripts?.answered, bad: badOk.status, a1: v1.scripts?.answered, det: v1.campaign?.detail, same: same.status, ch: ch.status, chb: ch.status !== 200 ? await ch.text() : "", vs: ed.versions?.map((x) => x.source), ap: ed.approved, chat: ed.chat, other: other.status }));
+    }
     await A("POST", "/auth/sign-out", {}, cookie);
     check("…and signing out ends the session", (await A("GET", "/agency/me", null, cookie)).status === 401);
   }

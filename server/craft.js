@@ -123,16 +123,16 @@ export function startTreatment(a, idea) {
 }
 
 /** The user's answer (to @@QUESTIONS, or to go on after the reply limit) goes back into the same conversation. */
-on("POST", "/api/conversations/:id/reply", ({ params, body }) => {
-  const c = live("conversations", params.id);
+on("POST", "/api/conversations/:id/reply", ({ params, body }) => replyTo(live("conversations", params.id), body));
+export function replyTo(c, body) {
   if (c.kind !== "treatment") throw httpError(400, "Only a treatment conversation takes an answer.");
   if (!["questions", "unfinished"].includes(c.status)) throw httpError(409, c.status === "running" ? "It's still working." : "This conversation has finished.");
   const text = String(body.text ?? "");
   if (!text.trim()) throw httpError(400, "Write an answer first.");
   const seq = addMessage(c.id, "user", text, { note: "user" });
   touch(c.id, "running");
-  return { job: jobView(enqueue("treatment", null, { conversationId: c.id, fromSeq: seq }, c.activation_id)) };
-});
+  return { job: jobView(enqueue("treatment", null, { conversationId: c.id, fromSeq: seq }, c.activation_id)), seq };
+}
 
 const MOVES = ["MORE", "TREATMENT", "QUESTIONS", "VIEWER", "CRITIC", "COLLEAGUE", "READ"];
 /** The one move a reply ends with: a line of its own starting @@, and what follows it. */
@@ -242,7 +242,7 @@ async function reader(kind, payload, b, parent, seq, ctx) {
 
 // ---------- readers you run yourself, on any treatment version ----------
 /** The author's conversation a version belongs to: its own, or the nearest earlier version's (for your edits). */
-function conversationOf(t) {
+export function conversationOf(t) {
   for (let v = t, n = 0; v && n < 100; v = v.parent_id ? one("SELECT * FROM treatments WHERE id=?", v.parent_id) : null, n++)
     if (v.conversation_id) return one("SELECT * FROM conversations WHERE id=?", v.conversation_id);
   return null;
@@ -283,8 +283,9 @@ registerHandler("version_reader", async ({ treatmentId, kind }, job) => {
 });
 
 /** The readers you ticked (at most one critic and one viewer) and your note go back into the author's conversation. */
-on("POST", "/api/treatments/:id/send", ({ params, body }) => {
-  const t = live("treatments", params.id);
+on("POST", "/api/treatments/:id/send", ({ params, body }) => sendToAuthor(live("treatments", params.id), body));
+/** A version back to its author, with readers' words and/or a note; the answer is a new version beside it. */
+export function sendToAuthor(t, body) {
   const conv = conversationOf(t);
   if (!conv) throw httpError(400, "This version was written by you from scratch, so there's no author conversation to send it into.");
   if (conv.status === "running") throw httpError(409, "The author is still working in that conversation.");
@@ -300,8 +301,8 @@ on("POST", "/api/treatments/:id/send", ({ params, body }) => {
   const seq = addMessage(conv.id, "user", readersMessage({ critic: words("critic"), viewer: words("viewer"), note: note.trim() ? note : null, edited: t.conversation_id ? null : t.text }), { note: "readers" });
   for (const r of readers) update("conversations", r.id, { extra: JSON.stringify({ ...JSON.parse(r.extra), sent_seq: seq, sent_to: conv.id }) });
   touch(conv.id, "running");
-  return { job: jobView(enqueue("treatment", null, { conversationId: conv.id, fromSeq: seq, parentId: t.id }, conv.activation_id)) };
-});
+  return { job: jobView(enqueue("treatment", null, { conversationId: conv.id, fromSeq: seq, parentId: t.id }, conv.activation_id)), seq };
+}
 
 // ---------- what the activation page sees ----------
 export function convView(c) {
