@@ -18,8 +18,8 @@ const LANE_SQL = {
 };
 const live = new Map(); // job id -> last log line (in memory only)
 
-export function enqueue(kind, talentId, payload) {
-  const job = insert("jobs", { id: newId("job"), kind, talent_id: talentId, payload: JSON.stringify(payload), status: "queued", created_at: now() });
+export function enqueue(kind, talentId, payload, activationId = null) {
+  const job = insert("jobs", { id: newId("job"), kind, talent_id: talentId, activation_id: activationId, payload: JSON.stringify(payload), status: "queued", created_at: now() });
   setImmediate(pump);
   return job;
 }
@@ -231,5 +231,8 @@ const HANDLERS = {
     return { lines: n, usd };
   },
 };
+
+/** Other modules add their own job kinds (they run in the Claude lane). */
+export function registerHandler(kind, fn) { HANDLERS[kind] = fn; }
 
 export const jobsFor = (talentId) => all("SELECT * FROM jobs WHERE talent_id=? ORDER BY created_at DESC LIMIT 60", talentId).map(jobView);

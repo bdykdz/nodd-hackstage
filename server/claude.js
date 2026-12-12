@@ -47,7 +47,7 @@ function priceOf(model, u) {
  * Ask Claude for JSON matching `schema`. `content` is a user content array (text and images).
  * Every call starts its system prompt with today's date.
  */
-export async function askJSON({ system, content, schema, purpose, talentId, jobId, effort = "high", notes = [] }) {
+export async function askJSON({ system, content, schema, purpose, talentId, jobId, activationId, effort = "high", notes = [] }) {
   const messages = [{ role: "user", content }];
   const tools = notes.length ? [notesTool(notes)] : undefined;
   const opened = [];
@@ -65,7 +65,7 @@ export async function askJSON({ system, content, schema, purpose, talentId, jobI
       ...(tools ? { tools } : {}),
     });
     msg = await stream.finalMessage();
-    total += bill(msg, { purpose, talentId, jobId });
+    total += bill(msg, { purpose, talentId, jobId, activationId });
     if (msg.stop_reason === "refusal") throw new Error(`Claude declined (${msg.stop_details?.category || "no category"}): ${msg.stop_details?.explanation || ""}`);
     if (msg.stop_reason === "max_tokens") throw new Error("Claude ran out of output room; try again with a shorter request.");
     if (msg.stop_reason !== "tool_use") break;
@@ -81,7 +81,7 @@ export async function askJSON({ system, content, schema, purpose, talentId, jobI
 }
 
 /** Writes each model that ran (fallbacks show up in usage.iterations) to the ledger; returns USD. */
-function bill(msg, { purpose, talentId, jobId }) {
+function bill(msg, { purpose, talentId, jobId, activationId }) {
   const its = msg.usage.iterations?.length ? msg.usage.iterations : [msg.usage];
   let usd = 0;
   for (const it of its) {
@@ -89,7 +89,7 @@ function bill(msg, { purpose, talentId, jobId }) {
     const c = priceOf(model, it);
     usd += c;
     insert("costs", {
-      id: newId("cost"), at: now(), provider: "anthropic", model, purpose, talent_id: talentId, job_id: jobId,
+      id: newId("cost"), at: now(), provider: "anthropic", model, purpose, talent_id: talentId, job_id: jobId, activation_id: activationId,
       input_tokens: it.input_tokens, output_tokens: it.output_tokens,
       cache_read: it.cache_read_input_tokens, cache_write: it.cache_creation_input_tokens, usd: c,
     });

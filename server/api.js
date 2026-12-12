@@ -25,7 +25,7 @@ function codexStatus() {
   }));
 }
 const routes = [];
-const on = (method, pattern, fn) => routes.push({ method, re: new RegExp(`^${pattern.replace(/:(\w+)/g, "(?<$1>[^/]+)")}$`), fn });
+export const on = (method, pattern, fn) => routes.push({ method, re: new RegExp(`^${pattern.replace(/:(\w+)/g, "(?<$1>[^/]+)")}$`), fn });
 
 export async function handleApi(req, url, body) {
   for (const r of routes) {

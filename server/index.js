@@ -4,6 +4,7 @@ import path from "node:path";
 import { HOST, PORT, ROOT } from "./env.js";
 import { one } from "./db.js";
 import { handleApi } from "./api.js";
+import "./activations.js";
 import { readVerified } from "./media.js";
 import { startWorker } from "./jobs.js";
 

@@ -56,3 +56,20 @@ export function httpError(status, message) {
   e.status = status;
   return e;
 }
+
+// ---- other files (activation uploads): same rule, stored once with a hash, refused if changed ----
+export function storeFile(buf, name, fields) {
+  const id = newId("file");
+  const ext = (path.extname(name || "").toLowerCase().replace(/[^.a-z0-9]/g, "") || ".bin").slice(0, 8);
+  const file = `${id}${ext}`;
+  fs.mkdirSync(path.join(MEDIA, "..", "files"), { recursive: true });
+  fs.writeFileSync(path.join(MEDIA, "..", "files", file), buf, { flag: "wx", mode: 0o444 });
+  return insert("files", { id, file, name: String(name || file).slice(0, 200), bytes: buf.length, sha256: sha256(buf), created_at: now(), ...fields });
+}
+export function readVerifiedFile(f) {
+  const p = path.join(MEDIA, "..", "files", f.file);
+  if (!fs.existsSync(p)) throw httpError(409, `File ${f.name} is missing.`);
+  const buf = fs.readFileSync(p);
+  if (sha256(buf) !== f.sha256) throw httpError(409, `File ${f.name} has changed since it was stored (hash mismatch) — refused.`);
+  return buf;
+}

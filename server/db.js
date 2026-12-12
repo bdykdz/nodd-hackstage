@@ -52,6 +52,29 @@ CREATE TABLE IF NOT EXISTS costs(
   id TEXT PRIMARY KEY, at TEXT NOT NULL, provider TEXT NOT NULL, model TEXT, purpose TEXT,
   talent_id TEXT, job_id TEXT, input_tokens INTEGER, output_tokens INTEGER,
   cache_read INTEGER, cache_write INTEGER, usd REAL NOT NULL DEFAULT 0, note TEXT);
+CREATE TABLE IF NOT EXISTS brands(
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, category TEXT, products TEXT, restrictions TEXT,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT);
+CREATE TABLE IF NOT EXISTS activations(
+  id TEXT PRIMARY KEY, brand_id TEXT NOT NULL REFERENCES brands(id), created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS activation_talents(
+  activation_id TEXT NOT NULL REFERENCES activations(id), talent_id TEXT NOT NULL REFERENCES talents(id), position INTEGER NOT NULL,
+  PRIMARY KEY(activation_id, talent_id));
+CREATE TABLE IF NOT EXISTS briefs(          -- every save is a new version
+  id TEXT PRIMARY KEY, activation_id TEXT NOT NULL REFERENCES activations(id), version INTEGER NOT NULL,
+  text TEXT NOT NULL, required TEXT NOT NULL, allowed TEXT NOT NULL, not_claimed TEXT NOT NULL,
+  brand_snapshot TEXT NOT NULL, check_status TEXT NOT NULL, check_result TEXT, check_basis TEXT, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS wishes(
+  id TEXT PRIMARY KEY, activation_id TEXT NOT NULL REFERENCES activations(id), text TEXT NOT NULL, created_at TEXT NOT NULL, deleted_at TEXT);
+CREATE TABLE IF NOT EXISTS files(
+  id TEXT PRIMARY KEY, activation_id TEXT NOT NULL REFERENCES activations(id), name TEXT NOT NULL, mime TEXT NOT NULL,
+  file TEXT NOT NULL, sha256 TEXT NOT NULL, bytes INTEGER, created_at TEXT NOT NULL, deleted_at TEXT);
+CREATE TABLE IF NOT EXISTS ideas(
+  id TEXT PRIMARY KEY, activation_id TEXT NOT NULL REFERENCES activations(id), brief_id TEXT NOT NULL, run_id TEXT NOT NULL,
+  job_id TEXT, text TEXT NOT NULL, dna_used TEXT, sort REAL NOT NULL, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS treatments(      -- every save is a new version
+  id TEXT PRIMARY KEY, activation_id TEXT NOT NULL REFERENCES activations(id), brief_id TEXT, version INTEGER NOT NULL,
+  text TEXT NOT NULL, source TEXT NOT NULL, idea_id TEXT, parent_id TEXT, used TEXT, job_id TEXT, created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT, at TEXT);
 CREATE TABLE IF NOT EXISTS events(
   id TEXT PRIMARY KEY, talent_id TEXT, at TEXT NOT NULL, kind TEXT NOT NULL, detail TEXT);
@@ -66,6 +89,8 @@ addColumn("images", "tool", "TEXT");   // codex | agy | upload
 addColumn("image_prompts", "kind", "TEXT");     // face | sheet
 addColumn("image_prompts", "fills", "TEXT");    // the bracket values Claude filled (sheet)
 addColumn("image_prompts", "face_id", "TEXT");  // picked face the sheet is built from
+addColumn("costs", "activation_id", "TEXT");
+addColumn("jobs", "activation_id", "TEXT");
 db.exec("UPDATE images SET tool = CASE source WHEN 'upload' THEN 'upload' ELSE 'codex' END WHERE tool IS NULL");
 db.exec("UPDATE images SET kind = CASE source WHEN 'upload' THEN 'upload' ELSE 'sheet' END WHERE kind IS NULL");
 db.exec("UPDATE image_prompts SET kind = 'free' WHERE kind IS NULL");
