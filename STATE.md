@@ -9,11 +9,11 @@ _Last updated 2026-12-12 · piece 1: talents · piece 2: avatar craft · piece 3
 
 ```bash
 npm install          # once; the only dependency is @anthropic-ai/sdk
-npm start            # http://127.0.0.1:4317  (PORT / HOST to change)
+npm start            # listens on http://127.0.0.1:4317 (PORT / HOST); public at PUBLIC_URL
 node test/smoke.mjs  # 50 checks on a throwaway data folder; --codex <png> adds a real Codex edit (52)
 ```
 
-Keys live in `.env` (git-ignored): `ANTHROPIC_API_KEY` (set), `OPENROUTER_API_KEY` and `ELEVENLABS_API_KEY` (empty, not used yet).
+The public address is `PUBLIC_URL` in `.env` (now `https://nodd.bdycot.com`). Keys live in `.env` (git-ignored): `ANTHROPIC_API_KEY` (set), `OPENROUTER_API_KEY` and `ELEVENLABS_API_KEY` (empty, not used yet).
 They never reach the page or Codex. All data is in `data/` (SQLite `nodd.db` and `media/`) and caches are in `.cache/`. Neither is in git.
 
 ## What works
@@ -116,7 +116,7 @@ They never reach the page or Codex. All data is in `data/` (SQLite `nodd.db` and
 - **A re-queued job runs again from the start.** A Claude job interrupted mid-stream is charged twice. The first, interrupted call is not in the ledger, so the cost shown can be slightly low. A Codex child process can outlive a killed server; its picture is then ignored.
 - **DNA readiness rule.** "Ready" means at least one confirmed line in each of the four lists. That is my reading of your request; tell me if you want it different.
 - **Concurrency limits** (2 Codex jobs at a time) are guesses; ChatGPT plan rate limits aren't known yet.
-- **No login or users.** Local, single-user, bound to 127.0.0.1.
+- **No login or users in the app.** It listens only on 127.0.0.1:4317. It is public at `PUBLIC_URL` (https://nodd.bdycot.com) through a Cloudflare Tunnel, and Cloudflare Access is the only gate. X-Forwarded-Proto/Host are trusted only from loopback. Browser requests that change things are refused unless they come from `PUBLIC_URL` or the local address.
 - **The browser preview inside T3 is blocked** on this host (AppArmor). I checked the pages with headless Chromium from `.cache/tools/` instead.
 
 ## Demo talent

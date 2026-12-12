@@ -1,7 +1,7 @@
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
-import { HOST, PORT, ROOT } from "./env.js";
+import { ALLOWED_ORIGINS, HOST, LOCAL_URL, PORT, PUBLIC_URL, ROOT } from "./env.js";
 import { one } from "./db.js";
 import { handleApi } from "./api.js";
 import "./activations.js";
@@ -29,10 +29,27 @@ async function readBody(req) {
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
 
+/**
+ * Trust proxy: cloudflared reaches us from 127.0.0.1 and says the browser used https (X-Forwarded-Proto)
+ * and which host it asked for. Those headers are believed only from a loopback address.
+ */
+const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
+function requestOrigin(req) {
+  const fromProxy = LOOPBACK.has(req.socket.remoteAddress);
+  const proto = (fromProxy && String(req.headers["x-forwarded-proto"] || "").split(",")[0].trim()) || "http";
+  const host = (fromProxy && String(req.headers["x-forwarded-host"] || "").split(",")[0].trim()) || req.headers.host || `${HOST}:${PORT}`;
+  return { proto, host, secure: proto === "https", origin: `${proto}://${host}` };
+}
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://local");
+  Object.assign(req, requestOrigin(req));
   try {
     if (url.pathname.startsWith("/api/")) {
+      // Trusted origins: a browser may change things only from the public address or the local one.
+      // (Requests with no Origin header, like curl or the smoke test, aren't from a browser page.)
+      const origin = req.headers.origin;
+      if (req.method !== "GET" && origin && !ALLOWED_ORIGINS.has(origin)) return send(res, 403, { error: `Requests from ${origin} aren't allowed.` });
       const body = ["POST", "PATCH", "PUT"].includes(req.method) ? await readBody(req) : {};
       return send(res, 200, await handleApi(req, url, body));
     }
@@ -52,6 +69,6 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`Nodd running at http://${HOST}:${PORT}  (talents: ${one("SELECT COUNT(*) n FROM talents").n})`);
+  console.log(`Nodd running at ${PUBLIC_URL}${PUBLIC_URL !== LOCAL_URL ? `  (local: ${LOCAL_URL})` : ""}  (talents: ${one("SELECT COUNT(*) n FROM talents").n})`);
   startWorker();
 });

@@ -18,3 +18,8 @@ if (fs.existsSync(envFile)) {
 }
 export const PORT = Number(process.env.PORT || 4317);
 export const HOST = process.env.HOST || "127.0.0.1";
+export const LOCAL_URL = `http://${HOST}:${PORT}`;
+/** The one place the public address lives (.env PUBLIC_URL); anything that needs an absolute URL uses this. */
+export const PUBLIC_URL = (process.env.PUBLIC_URL || LOCAL_URL).replace(/\/+$/, "");
+/** Origins a browser may send changes from: the public address and the local one. */
+export const ALLOWED_ORIGINS = new Set([new URL(PUBLIC_URL).origin, LOCAL_URL, `http://localhost:${PORT}`]);
