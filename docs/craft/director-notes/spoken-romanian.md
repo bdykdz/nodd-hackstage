@@ -1,0 +1,2 @@
+### Spoken Romanian
+No model promises Romanian. Lines go in quotes, in Romanian spelling with ă â î ș ț, and the language is named ("All speech is native Romanian and can be understood at once."). Spell a stretched sound as it should sound ("BRAAAVO!": the vowel held long, the last syllable landing hard) and say how: "a word first of all, every syllable plain". Lines get mangled sometimes; they're replaced later, keeping their timing, so plan on repair, not perfection. A short line, from a beard, off screen or far away, is easiest to repair.

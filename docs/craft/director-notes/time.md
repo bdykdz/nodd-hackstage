@@ -1,0 +1,2 @@
+### Time
+Models spend seconds unevenly: the first event gets its time, the last is cut short, a pause is the first thing lost (a two-second silence can come out as 0.7). Read the script aloud with a watch: Romanian runs about 2.4 words a second. If it doesn't fit, choose what goes before the model does. A silence survives better when something happens in it: "Nothing, for a moment. Behind them, an animal chews." Length comes from the film; nobody prefers 15 seconds.

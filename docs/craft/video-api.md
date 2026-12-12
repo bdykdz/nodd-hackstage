@@ -1,0 +1,32 @@
+## The request
+POST https://openrouter.ai/api/v1/videos with:
+{"model": "bytedance/seedance-2.5", "prompt": "<the director's prompt, byte for byte>", "duration": <seconds>, "resolution": "720p", "aspect_ratio": "9:16", "generate_audio": true,
+ "input_references": [{"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,..."}}, ...]}
+- Reference pictures go in input_references, in the order the director listed them. Never frame_images: we don't use first or last frames. OpenRouter documents references as guidance "without locking the video to an exact starting pixel frame", which is what we want.
+- Send pictures as JPEG, quality 96, converted from the PNGs. Six PNG sheets are about 19 MB, too close to provider limits; as JPEG they are about 4.6 MB.
+- No seed and one take by default.
+- 720p, 9:16 and sound on are defaults, not requirements: I can change resolution, shape, sound or seed on any card, within the model's limits.
+- Then poll GET /videos/{id} with a growing interval (start at 15 s, at most a minute), and fetch /content when it is done. A 15-second Seedance film takes several minutes.
+- Keep the exact bytes that were sent (with the pictures replaced by their name, size and sha256) next to the clip.
+
+## Models, as facts to show the director (not advice)
+bytedance/seedance-2.5
+- 4 to 30 whole seconds a request. Shapes 16:9, 4:3, 1:1, 3:4, 9:16, 21:9. Resolutions 480p, 720p, 1080p.
+- Sound: on or off. Up to 30 reference pictures; or first/last frames, not both kinds at once (we use references).
+- Price: computed from its token rate. Tokens a second = width × height × 24 / 1024; 0.0000107 $ a token at 720p, 0.0000117 $ at 1080p. At 720p that is about 0.231 $ a second; 15 s at 720p 9:16 costs about 3.47 $. Check the current rate first.
+- Its filter refuses pictures that may show a real person. Invented photographic faces have passed. If it refuses: stop and tell me. Never work around it.
+- Romanian speech is not promised; expect some lines to need repair.
+
+google/gemini-omni-1.2-flash (only as a cheap test)
+- 3 to 15 seconds. Shapes 16:9, 9:16. 360p, 720p, 1080p, 4K. Sound always on.
+- Up to 6 reference pictures. With references, add "provider": {"options": {"google-ai-studio": {"task": "reference_to_video"}}}, so that no picture can be taken as a start frame.
+- About 0.0695 $ a second at 720p, 0.104 $ at 1080p.
+- Google talks of at most two characters (three pictures each).
+
+## Approval, so nothing is bought twice
+- The approval code is a hash of: the address, the model, the full request body, the maximum price in dollars, and the take number. Change any of them and the code no longer fits.
+- Show me a card: the prompt in full, the pictures as thumbnails in order, the settings, the estimate, the maximum, the code. My click approves exactly that.
+- Under one lock: check the total cap, write the maximum price down as SPENT, then send. Two clicks at once can't both pass the cap.
+- Records are kept by what is sent (a hash of the body and the take), not by name, so the same request under another name isn't bought twice. A second take needs its own number and its own click.
+- A failure without a price stays counted at its full estimate until the provider's price, or I, settle it. Never repeat it by yourself.
+- The real price comes from the provider's generation record. Reading it, and the key's usage, is free (GET /api/v1/key, GET /api/v1/credits): show both.

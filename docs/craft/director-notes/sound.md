@@ -1,0 +1,2 @@
+### Sound
+Models that make sound make all of it: say nothing about music and some will add it. Name each sound at its moment, including what isn't there. Say which sound is the loudest in the film and what makes a whisper feel near. An echo can be written: "His scream comes back clean and small, fading: '...'". A voice can come from a place: "the hall gives him back his own words as a colossal roar; it comes from the walls, every mouth is shut".
