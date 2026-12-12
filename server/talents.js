@@ -1,0 +1,129 @@
+// Talent domain: readiness, consent gates, and the dated context every model call receives.
+import { all, one } from "./db.js";
+import { checkImage, httpError } from "./media.js";
+import { isPast, today, untilText } from "./dates.js";
+
+export const SECTIONS = {
+  think: "How they think (themes, formats, humour)",
+  look: "How they look (palette, shots, places)",
+  sound: "How they sound (phrases, rhythm, things to avoid)",
+  move: "How they move (gestures)",
+};
+export const PROVIDERS = {
+  anthropic: "Anthropic (Claude: reads pictures, writes text)",
+  openai: "OpenAI (Codex / ChatGPT image generation)",
+  openrouter: "OpenRouter (video models)",
+  elevenlabs: "ElevenLabs (voice)",
+};
+export const CONSENT_LEVELS = {
+  1: "Ideas and scripts only — no generated picture or voice",
+  2: "Clips, each one approved by the talent",
+  3: "Formats approved once may go out without asking each time",
+};
+
+export function loadTalent(id) {
+  const t = one("SELECT * FROM talents WHERE id=?", id);
+  if (!t) throw httpError(404, "No such talent.");
+  return t;
+}
+
+export function consentsOf(id) {
+  return all("SELECT * FROM consents WHERE talent_id=? ORDER BY created_at", id).map((c) => ({
+    ...c,
+    providers: JSON.parse(c.providers || "[]"),
+    active: !c.revoked_at && !isPast(c.until),
+    ended: isPast(c.until),
+  }));
+}
+
+/** Why this talent is blocked before anything else (real talent without rights/consent). null = not blocked. */
+export function gate(t) {
+  if (t.origin === "real") {
+    if (!t.rights_held) return "Real talent: tick “I hold the image rights” first.";
+    const cs = consentsOf(t.id);
+    if (!cs.length) return "Real talent: add a written consent record first.";
+    if (!cs.some((c) => c.active)) {
+      const last = cs[cs.length - 1];
+      return last.revoked_at ? "Real talent: consent was revoked." : `Real talent: consent ENDED on ${last.until}.`;
+    }
+  }
+  return null;
+}
+
+export function assertUnlocked(t) {
+  const g = gate(t);
+  if (g) throw httpError(403, g);
+}
+export function assertOrigin(t) {
+  if (!t.origin) throw httpError(403, "Say first (in Who) whether this talent is real or synthetic.");
+}
+
+/** May a picture of this talent be shown to this provider? Checked before every model call that carries a picture. */
+export function assertPictureAllowed(t, provider) {
+  assertOrigin(t);
+  if (t.origin === "synthetic") return;
+  assertUnlocked(t);
+  const ok = consentsOf(t.id).some((c) => c.active && c.providers.includes(provider));
+  if (!ok) throw httpError(403, `No active consent covers sending ${t.name || "this talent"}'s picture to ${PROVIDERS[provider] || provider}.`);
+}
+
+export function readiness(t) {
+  const blocked = [];
+  if (t.withdrawn_at) blocked.push(`Withdrawn${t.withdrawn_reason ? `: ${t.withdrawn_reason}` : ""}.`);
+  if (!t.origin) blocked.push("Not yet marked real or synthetic.");
+  const g = gate(t);
+  if (g) blocked.push(g);
+
+  // Avatar: a chosen picture whose hash still matches. Voice can come later.
+  let avatar = { ok: false, why: "No picture chosen yet." };
+  if (t.avatar_image_id) {
+    const img = one("SELECT * FROM images WHERE id=?", t.avatar_image_id);
+    const c = img ? checkImage(img) : { ok: false, reason: "chosen picture is missing" };
+    avatar = c.ok ? { ok: true, why: "Picture chosen · voice later" } : { ok: false, why: `Chosen ${c.reason}.` };
+  }
+
+  // DNA: at least one confirmed line in each of the four lists.
+  const lines = all("SELECT section, status FROM dna WHERE talent_id=? AND deleted_at IS NULL", t.id);
+  const missing = Object.keys(SECTIONS).filter((s) => !lines.some((l) => l.section === s && l.status === "confirmed"));
+  const pending = lines.filter((l) => l.status === "proposed").length;
+  const dna = missing.length
+    ? { ok: false, why: `No confirmed line yet for: ${missing.map((s) => SECTIONS[s].split(" (")[0].toLowerCase()).join(", ")}.${pending ? ` ${pending} proposed line(s) wait for you.` : ""}` }
+    : { ok: true, why: pending ? `${pending} proposed line(s) still wait for you.` : "Four lists confirmed." };
+
+  // Rules: a consent level and a named approver.
+  const rm = [];
+  if (!t.consent_level) rm.push("consent level");
+  if (!t.approver) rm.push(t.origin === "synthetic" ? "approver on our team" : "who approves clips");
+  const rules = rm.length ? { ok: false, why: `Missing ${rm.join(" and ")}.` } : { ok: true, why: `Level ${t.consent_level} · approved by ${t.approver}` };
+
+  const usable = !blocked.length && avatar.ok && dna.ok && rules.ok;
+  return { usable, blocked, avatar, dna, rules };
+}
+
+/** Plain-text context about a talent, with today's date and every past date marked as ENDED. */
+export function talentContext(t, { withDna = true } = {}) {
+  const L = [];
+  L.push(`Today's date: ${today()}.`);
+  L.push(`Talent: ${t.name || "(unnamed)"}${t.handle ? ` (${t.handle})` : ""} — ${t.kind || "kind not set"}${t.category ? `, ${t.category}` : ""}.`);
+  if (t.origin === "synthetic") L.push(`Synthetic: an invented person, not a real human being. ${t.invented_note || ""}`.trim());
+  if (t.origin === "real") L.push("Real person, used with written consent.");
+  if (t.life) L.push(`\nTheir life, as written:\n${t.life}`);
+  if (withDna) {
+    const lines = all("SELECT * FROM dna WHERE talent_id=? AND deleted_at IS NULL AND status='confirmed' ORDER BY created_at", t.id);
+    if (lines.length) {
+      L.push("\nConfirmed DNA:");
+      for (const [k, label] of Object.entries(SECTIONS)) {
+        const ls = lines.filter((l) => l.section === k);
+        if (ls.length) L.push(`${label}:\n${ls.map((l) => `- ${l.text}`).join("\n")}`);
+      }
+    }
+  }
+  const banned = all("SELECT * FROM banned WHERE talent_id=? AND deleted_at IS NULL", t.id);
+  if (banned.length) L.push(`\nBanned: ${banned.map((b) => `${b.kind} “${b.text}”`).join("; ")}.`);
+  const ex = all("SELECT * FROM exclusivities WHERE talent_id=? AND deleted_at IS NULL", t.id);
+  if (ex.length) L.push(`Exclusivities:\n${ex.map((e) => `- ${[e.brand, e.category].filter(Boolean).join(" / ")}: ${untilText(e.until)}`).join("\n")}`);
+  if (t.origin === "real") {
+    L.push(`Consent records:\n${consentsOf(t.id).map((c) => `- ${c.granted_by}, for ${c.purpose}, providers ${c.providers.join(", ")}: ${c.revoked_at ? "REVOKED" : untilText(c.until)}`).join("\n")}`);
+  }
+  return L.join("\n");
+}

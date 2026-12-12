@@ -1,0 +1,22 @@
+{
+  "name": "nodd",
+  "version": "1.0.0",
+  "description": "Nodd — avatar content engine",
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bdykdz/nodd-hackstage.git"
+  },
+  "type": "module",
+  "bugs": {
+    "url": "https://github.com/bdykdz/nodd-hackstage/issues"
+  },
+  "homepage": "https://github.com/bdykdz/nodd-hackstage#readme",
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.20.0"
+  },
+  "private": true
+}

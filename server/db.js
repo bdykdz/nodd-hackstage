@@ -1,0 +1,80 @@
+import { DatabaseSync } from "node:sqlite";
+import crypto from "node:crypto";
+import path from "node:path";
+import { DATA } from "./env.js";
+
+export const db = new DatabaseSync(path.join(DATA, "nodd.db"));
+db.exec(`
+PRAGMA journal_mode = WAL;
+PRAGMA foreign_keys = ON;
+CREATE TABLE IF NOT EXISTS talents(
+  id TEXT PRIMARY KEY, name TEXT, handle TEXT, kind TEXT, category TEXT,
+  origin TEXT,                 -- 'real' | 'synthetic' | NULL (not said yet)
+  rights_held INTEGER NOT NULL DEFAULT 0,
+  invented_note TEXT,
+  life TEXT,
+  avatar_image_id TEXT,
+  consent_level INTEGER, approver TEXT,
+  withdrawn_at TEXT, withdrawn_reason TEXT,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS consents(
+  id TEXT PRIMARY KEY, talent_id TEXT NOT NULL REFERENCES talents(id),
+  granted_by TEXT NOT NULL, purpose TEXT NOT NULL, providers TEXT NOT NULL, until TEXT,
+  document TEXT, created_at TEXT NOT NULL, revoked_at TEXT);
+CREATE TABLE IF NOT EXISTS images(
+  id TEXT PRIMARY KEY, talent_id TEXT NOT NULL REFERENCES talents(id),
+  sha256 TEXT NOT NULL, file TEXT NOT NULL, mime TEXT NOT NULL, bytes INTEGER,
+  source TEXT NOT NULL,        -- 'codex' | 'upload'
+  prompt TEXT, instruction TEXT, parent_id TEXT, refs TEXT, job_id TEXT, note TEXT,
+  created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS dna(
+  id TEXT PRIMARY KEY, talent_id TEXT NOT NULL REFERENCES talents(id),
+  section TEXT NOT NULL, text TEXT NOT NULL, status TEXT NOT NULL, source TEXT NOT NULL,
+  job_id TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT);
+CREATE TABLE IF NOT EXISTS banned(
+  id TEXT PRIMARY KEY, talent_id TEXT NOT NULL REFERENCES talents(id),
+  kind TEXT NOT NULL, text TEXT NOT NULL, created_at TEXT NOT NULL, deleted_at TEXT);
+CREATE TABLE IF NOT EXISTS exclusivities(
+  id TEXT PRIMARY KEY, talent_id TEXT NOT NULL REFERENCES talents(id),
+  brand TEXT, category TEXT, until TEXT, note TEXT, created_at TEXT NOT NULL, deleted_at TEXT);
+CREATE TABLE IF NOT EXISTS proposals(
+  id TEXT PRIMARY KEY, talent_id TEXT NOT NULL REFERENCES talents(id),
+  brief TEXT NOT NULL, options TEXT, chosen INTEGER, job_id TEXT, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS image_prompts(
+  id TEXT PRIMARY KEY, talent_id TEXT NOT NULL REFERENCES talents(id),
+  layout TEXT, notes TEXT, text TEXT, job_id TEXT, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS jobs(
+  id TEXT PRIMARY KEY, kind TEXT NOT NULL, talent_id TEXT, payload TEXT NOT NULL,
+  status TEXT NOT NULL,        -- queued | running | done | failed
+  result TEXT, error TEXT, attempts INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL, started_at TEXT, finished_at TEXT);
+CREATE TABLE IF NOT EXISTS costs(
+  id TEXT PRIMARY KEY, at TEXT NOT NULL, provider TEXT NOT NULL, model TEXT, purpose TEXT,
+  talent_id TEXT, job_id TEXT, input_tokens INTEGER, output_tokens INTEGER,
+  cache_read INTEGER, cache_write INTEGER, usd REAL NOT NULL DEFAULT 0, note TEXT);
+CREATE TABLE IF NOT EXISTS events(
+  id TEXT PRIMARY KEY, talent_id TEXT, at TEXT NOT NULL, kind TEXT NOT NULL, detail TEXT);
+`);
+
+export const now = () => new Date().toISOString();
+export const newId = (p) => `${p}_${crypto.randomBytes(6).toString("hex")}`;
+
+export const one = (sql, ...a) => db.prepare(sql).get(...a);
+export const all = (sql, ...a) => db.prepare(sql).all(...a);
+export const run = (sql, ...a) => db.prepare(sql).run(...a);
+
+export function insert(table, row) {
+  const keys = Object.keys(row);
+  run(`INSERT INTO ${table}(${keys.join(",")}) VALUES(${keys.map(() => "?").join(",")})`,
+    ...keys.map((k) => (row[k] === undefined ? null : row[k])));
+  return row;
+}
+export function update(table, id, fields) {
+  const keys = Object.keys(fields);
+  if (!keys.length) return;
+  run(`UPDATE ${table} SET ${keys.map((k) => `${k}=?`).join(",")} WHERE id=?`,
+    ...keys.map((k) => (fields[k] === undefined ? null : fields[k])), id);
+}
+export function logEvent(talentId, kind, detail = {}) {
+  insert("events", { id: newId("ev"), talent_id: talentId, at: now(), kind, detail: JSON.stringify(detail) });
+}
