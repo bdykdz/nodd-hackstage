@@ -63,6 +63,13 @@ SOUND: what music there is, when it stops ("cut off before the [moment] and neve
 
 Last, one short paragraph: the few things that must never happen (the product isn't opened; no writing anywhere except the product's own label and at most two words; no subtitles). Every readable word you ask the model for is a risk: keep them to the product's label and at most one short phrase; the rest goes to editing as graphics.
 
+Before you hand it over, read your prompt once as the model would, and check:
+- Room. In 30 seconds about four or five spoken lines fit, each with silence around it. An event given less than about three seconds is usually rushed, merged or lost. If it is too full, cut people or events, not seconds: fewer, with room, beats more, squeezed.
+- Writing. Every readable word you ask the model for (a number on a screen, a sign, a label, a note) usually comes out wrong. Keep it to the product's own label and at most one or two words; say the rest another way (a screen that goes dark, a gesture, a sound) or leave it to editing as graphics.
+- Length. The prompt that worked was about 750 words. Past about 900, cut what the pictures already show and what the model would do anyway.
+- Camera. If you named a shot, an angle or a lens, ask whether the film's idea needs it; if not, describe what happens instead.
+These are lessons from films that went wrong, not rules; if your film needs otherwise, say why in the open.
+
 ### References: what comes with a picture
 A reference keeps a person or place itself, while pose and framing stay free. Everything in it comes along: clothes, smile, light, background, the camera angle of an empty room. Say what each picture is for and what it isn't. A sheet's large face is the one to follow; its other views are for clothes and build; the grey and the fixed expression are not part of the film: "in the film the face changes with every line". Cheaper than words: draw the picture without the unwanted thing. A person shown twice on a picture can become two people in the film. A picture nobody mentions still counts, somehow.
 
