@@ -216,3 +216,20 @@ export function logEvent(talentId, kind, detail = {}) {
 
 export const getSetting = (key) => { const r = one("SELECT value FROM settings WHERE key=?", key); return r ? JSON.parse(r.value) : null; };
 export const setSetting = (key, value) => run("INSERT INTO settings(key,value,at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, at=excluded.at", key, JSON.stringify(value), now());
+// Voices (ElevenLabs). A talent's voice: every change is a new version; the latest is the voice. A voice made from a
+// recording of a real person carries that person's written consent; "allowed in advertising" is your tick, with who confirmed it.
+db.exec(`CREATE TABLE IF NOT EXISTS talent_voices(
+  id TEXT PRIMARY KEY, talent_id TEXT NOT NULL, version INTEGER NOT NULL,
+  how TEXT NOT NULL,           -- account (a voice already in the ElevenLabs account) | made (from a recording, here) | none
+  voice_id TEXT, voice_name TEXT, category TEXT,
+  owner TEXT,                  -- whose voice it is (a person, or where a synthetic voice came from)
+  real_person INTEGER, consent_by TEXT, consent_document TEXT, consent_until TEXT,
+  terms TEXT, ads_allowed INTEGER, confirmed_by TEXT, recording TEXT, card_id TEXT, note TEXT,
+  created_at TEXT NOT NULL, UNIQUE(talent_id, version))`);
+// A voice card: the exact ElevenLabs requests (several readings of one line, or isolate + make a voice), sent once after
+// your click. Characters (ElevenLabs credits) are held at the card's maximum until measured on the account.
+db.exec(`CREATE TABLE IF NOT EXISTS voice_cards(
+  id TEXT PRIMARY KEY, kind TEXT NOT NULL, mode TEXT NOT NULL, status TEXT NOT NULL,
+  activation_id TEXT, talent_id TEXT, display TEXT NOT NULL, request TEXT NOT NULL, approval_code TEXT NOT NULL,
+  credits_est INTEGER NOT NULL, credits_max INTEGER NOT NULL, credits_used INTEGER, used_note TEXT,
+  results TEXT, error TEXT, log TEXT, created_at TEXT NOT NULL, approved_at TEXT, sent_at TEXT, finished_at TEXT)`);

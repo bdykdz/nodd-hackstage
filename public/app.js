@@ -82,8 +82,12 @@ async function refresh() {
     else if (view.route === "clips") { data = await api("GET", "/api/clips"); api("GET", "/api/clips/account").then((a) => { account = a; render(); }).catch(() => {}); }
     else if (view.route === "activations") data = { activations: await api("GET", "/api/activations") };
     else if (view.route === "newActivation") data = { brands: await api("GET", "/api/brands"), talents: await api("GET", "/api/talents") };
-    else if (view.route === "activation") { const [a, f, e] = await Promise.all([api("GET", `/api/activations/${view.id}`), api("GET", `/api/activations/${view.id}/film`), api("GET", `/api/activations/${view.id}/edits`)]); data = { ...a, filmData: f, editData: e }; }
-    else data = await api("GET", `/api/talents/${view.id}`);
+    else if (view.route === "activation") {
+      const [a, f, e, v] = await Promise.all([api("GET", `/api/activations/${view.id}`), api("GET", `/api/activations/${view.id}/film`), api("GET", `/api/activations/${view.id}/edits`), api("GET", `/api/activations/${view.id}/voice`)]);
+      data = { ...a, filmData: f, editData: e, voiceData: v };
+      if (!voiceAccount) loadVoiceAccount();
+    }
+    else { const [t, v] = await Promise.all([api("GET", `/api/talents/${view.id}`), api("GET", `/api/talents/${view.id}/voice`)]); data = { ...t, voiceData: v }; if (view.tab === "rules" && !voiceAccount) loadVoiceAccount(); }
   } catch (e) { data = { error: e.message }; }
   render();
   refreshCost();
@@ -96,13 +100,16 @@ async function refreshCost() {
   } catch { /* ignore */ }
 }
 let account = null; // OpenRouter key usage and credits, read when the Clips page opens
+let voiceAccount = null; // ElevenLabs models, voices and the account's count (free reads), read once when a page needs them
+function loadVoiceAccount(fresh = false) { voiceAccount ||= { loading: true }; api("GET", `/api/voice/account${fresh ? "?fresh=1" : ""}`).then((a) => { voiceAccount = a; render(); }).catch((e) => { voiceAccount = { error: e.message }; render(); }); }
 function schedulePoll() {
   clearTimeout(pollTimer);
   const busy = data?.jobs?.some((j) => j.status === "queued" || j.status === "running")
     || data?.briefs?.[0]?.check_status === "running"
     || [...(data?.real || []), ...(data?.test || []), ...(data?.filmData?.films || []).flatMap((f) => f.cards)].some((c) => ["approved", "submitting", "running"].includes(c.status))
     || data?.filmData?.jobs?.some((j) => j.status === "queued" || j.status === "running")
-    || data?.editData?.jobs?.some((j) => j.status === "queued" || j.status === "running");
+    || data?.editData?.jobs?.some((j) => j.status === "queued" || j.status === "running")
+    || [...(data?.voiceData?.cards || [])].some((c) => ["approved", "sending"].includes(c.status));
   if (busy) pollTimer = setTimeout(refresh, 2000);
 }
 
@@ -493,7 +500,8 @@ function dnaLine(l) {
 }
 
 // ----- Rules -----
-function tabRules(t) {
+function tabRules(t) { return h("div", {}, tabRulesMain(t), talentVoicePanel(t)); }
+function tabRulesMain(t) {
   const locked = !!data.gate;
   const ak = `approver:${t.id}`;
   const bannedList = (kind, label, ph) => {
@@ -1197,7 +1205,7 @@ const allSources = (E) => [...E.clips, ...E.videos, ...E.sounds];
 function srcOf(E, it) { return allSources(E).find((s) => s.source === it.source && s.id === it.id) || { label: `${it.source} ${it.id}`, probe: null, url: null }; }
 function shapeOff(p, size) { const [W, H] = size.split("x").map(Number); return p?.width && Math.abs(p.width / p.height - W / H) / (W / H) > 0.01; }
 const pieceLen = (it, fps) => (Math.round((Number(it.out) - Number(it.in)) * (it.slow || 1) * fps) + Math.round((it.hold || 0) * fps)) / fps;
-const ORIGIN = { repair: "words repaired", sound: "sound put back", upload: "uploaded" };
+const ORIGIN = { repair: "words repaired", sound: "sound put back", upload: "uploaded", line: "line replaced", voice: "ElevenLabs reading" };
 async function uploadVideos(A, files) {
   for (const f of files) {
     ui.uploading = `Uploading ${f.name}…`; render();
@@ -1240,7 +1248,7 @@ function editPanel() {
   const E = data.editData;
   if (!E) return null;
   const A = data.activation;
-  const failWhat = { export_render: "An export", dna_used: "Reading the DNA used", relabel: "A word repair", sound_swap: "Putting sound back", auto_edit: "The automatic edit" };
+  const failWhat = { export_render: "An export", dna_used: "Reading the DNA used", relabel: "A word repair", sound_swap: "Putting sound back", auto_edit: "The automatic edit", line_fix: "Replacing a line", voice_send: "Sending a voice card" };
   return h("section", { class: "panel", style: "margin-top:16px" },
     h("div", { class: "panel-head" }, h("h2", {}, "Editing"), h("span", { class: "muted small" }, `Built to docs/craft/editing.md: lay the exact words on, repair words the model wrote wrong, put sound back under the untouched picture, and “${E.aiLabel}” on every export from the first frame. Every result is a new file; the model's clip is never changed. Nothing is published from the app.`)),
     h("div", { class: "row" },
@@ -1248,10 +1256,12 @@ function editPanel() {
       h("label", { class: "inline" }, "Upload clips or sound", h("input", { type: "file", accept: "video/*,audio/*,.mp4,.mov,.m4v,.webm,.mkv,.wav,.mp3,.m4a,.aac,.flac,.ogg", multiple: true, onchange: (e) => uploadVideos(A, [...e.target.files]) })),
       ui.uploading ? h("span", { class: "muted small" }, ui.uploading) : null),
     E.jobs.filter((j) => j.status === "failed" && !ui[`dismiss:${j.id}`]).map((j) => h("div", { class: "conflict stop" }, `${failWhat[j.kind] || j.kind} failed: ${j.error}`, h("button", { class: "ghost", onclick: () => { ui[`dismiss:${j.id}`] = 1; render(); } }, "Dismiss"))),
-    E.jobs.filter((j) => ["relabel", "sound_swap", "auto_edit"].includes(j.kind) && ["queued", "running"].includes(j.status)).map((j) => h("div", { class: "conflict info" }, `${{ relabel: "Repairing words", sound_swap: "Putting sound back", auto_edit: "Making the edit from the director's hand-over" }[j.kind]}… ${j.live || ""}`)),
+    E.jobs.filter((j) => ["relabel", "sound_swap", "auto_edit", "line_fix", "voice_send"].includes(j.kind) && ["queued", "running"].includes(j.status)).map((j) => h("div", { class: "conflict info" }, `${{ relabel: "Repairing words", sound_swap: "Putting sound back", auto_edit: "Making the edit from the director's hand-over", line_fix: "Replacing a line", voice_send: "ElevenLabs" }[j.kind]}… ${j.live || ""}`)),
     E.edits.map((e) => editView(e, E)),
     repairPanel(E, A),
     soundPanel(E, A),
+    voicePanel(A),
+    lineFixPanel(E, A),
     E.exports.length ? h("h3", { style: "margin-top:18px" }, `Exports (${E.exports.length})`) : null,
     E.exports.map((x) => exportView(x, E)),
     h("h3", { style: "margin-top:18px" }, "Rights register"),
@@ -1355,7 +1365,8 @@ function editView(e, E) {
         h("video", { src: s.url, preload: "metadata", muted: true, controls: true }),
         h("div", { class: "small" }, s.label, s.source === "clip" && !s.here ? h("span", { class: "muted" }, " · other activation") : null),
         h("div", { class: "muted small" }, s.probe ? `${s.probe.width}×${s.probe.height} · ${secs(s.probe.seconds)}${s.probe.sound ? "" : " · no sound"}` : "", s.origin && s.origin !== "upload" ? ` · ${ORIGIN[s.origin]}` : ""),
-        s.check ? h("a", { class: "small", href: s.check, target: "_blank" }, "frames around the words") : null,
+        s.check ? h("a", { class: "small", href: s.check, target: "_blank" }, s.origin === "line" ? "before / after (sound)" : "frames around the words") : null,
+        s.origin === "line" && s.report ? h("div", { class: "muted small" }, lineReport(s.report)) : null,
         h("div", { class: "row" },
           h("button", { onclick: () => { w.items.push({ source: s.source, id: s.id, in: 0, out: s.probe?.seconds ?? 0, fit: null }); render(); } }, "+ add"),
           s.source === "video" ? h("button", { class: "ghost", onclick: () => act(() => api("DELETE", `/api/videos/${s.id}`), "Hidden") }, "Hide") : null)))) : h("p", { class: "muted small" }, "No finished clips or uploads yet.")),
@@ -1497,6 +1508,230 @@ function exportView(x, E) {
             h("button", { class: "ghost", onclick: () => navigator.clipboard.writeText(ap.link).then(() => toast("Link copied")) }, "Copy link")) : null,
           ap.words ? h("div", { class: "msg-text" }, `“${ap.words}”`) : null,
           ap.dna_used ? h("details", {}, h("summary", { class: "small" }, `DNA used, as the approver sees it (${ap.dna_used.length})`), h("ul", {}, ap.dna_used.map((l) => h("li", {}, l.text, h("span", { class: "muted small" }, ` — ${l.where}`))))) : null)))) : null);
+}
+
+// ---------- voices (ElevenLabs) and replacing a spoken line ----------
+const n0 = (x) => Number(x || 0).toLocaleString("en");
+function accountLine() {
+  const V = voiceAccount;
+  if (!V || V.loading) return h("span", { class: "muted small" }, "Reading the ElevenLabs account…");
+  if (V.error) return h("span", { class: "gate small" }, `ElevenLabs: ${V.error}`);
+  const S = V.subscription;
+  return h("span", { class: "muted small" }, S ? `ElevenLabs ${S.tier}: ${n0(S.left)} characters left of ${n0(S.limit)} this period${S.resets ? ` (resets ${S.resets})` : ""}` : "", " ",
+    h("button", { class: "ghost", onclick: () => loadVoiceAccount(true) }, "Read again"));
+}
+function allowanceRow() {
+  const V = voiceAccount || {}, k = "voice:allowance";
+  const cur = data.voiceData?.allowance ?? V.allowance;
+  return h("div", { class: "row" },
+    h("span", { class: "small" }, cur == null ? "No character allowance set yet: nothing real can be sent." : `Allowance ${n0(cur)} characters · ${n0(data.voiceData?.committed ?? V.committed)} used or held`),
+    h("input", { class: "num", type: "number", min: 0, step: 100, placeholder: "characters", value: val(k, ""), oninput: (e) => { drafts[k] = e.target.value; } }),
+    h("button", { class: "ghost", onclick: () => act(() => api("PUT", "/api/voice/allowance", { chars: val(k) }).then(() => { clear(k); loadVoiceAccount(); }), "Allowance set") }, "Set allowance"));
+}
+const VSTATUS = { card: "card (not sent)", approved: "approved, waiting to send", sending: "sending (once)", done: "done", partial: "partly done", refused: "refused", unknown: "unclear: counted as used", not_sent: "not sent", failed: "failed" };
+function voiceCard(c, { onUse } = {}) {
+  const D = c.display, R = c.request;
+  const k = `vc:${c.id}`;
+  return h("div", { class: "card voice-card" },
+    h("div", { class: "panel-head" },
+      h("strong", {}, c.kind === "reading" ? `${D.readings} reading${D.readings > 1 ? "s" : ""}: “${D.line}”` : `Make the voice “${D.name}” for ${D.talent}`),
+      h("span", { class: `badge${c.mode === "test" ? "" : " paid"}` }, c.mode === "test" ? "TEST (local voice, nothing leaves the machine)" : "REAL"),
+      h("span", { class: "badge" }, VSTATUS[c.status] || c.status)),
+    c.kind === "reading" ? h("div", { class: "small" },
+      h("div", {}, `Speaker: ${D.speaker} · voice: ${D.voice.whose} · model ${D.model}`),
+      D.voice.library ? h("div", { class: "muted" }, `A voice from the ElevenLabs library${D.voice.library.notice_period_days != null ? ` (its owner gives ${D.voice.library.notice_period_days} days' notice before withdrawing it)` : ""}: ElevenLabs' library terms apply; I can't read them from the API.`) : null,
+      h("div", {}, `${n0(D.chars)} characters × ${D.multiplier} = ${n0(D.each)} a reading × ${D.readings} = at most ${n0(c.credits_max)} characters (≈ $${D.usd.toFixed(3)} at ElevenLabs' published API rate; on your plan it comes out of the plan's characters)`),
+      h("div", { class: "muted" }, D.note))
+      : h("div", { class: "small" },
+        h("div", {}, `Recording “${D.recording.name}” ${secs(D.recording.from)}–${secs(D.recording.to)} (${secs(D.recording.seconds)}), sent as mp3 192 kbps, sha256 ${D.recording.sha256.slice(0, 12)}…`),
+        h("div", {}, `Whose voice: ${D.voice.owner}${D.voice.real_person ? ` · written consent from ${D.voice.consent_by} (${D.voice.consent_document}), until ${D.voice.consent_until}` : " · not a real person"} · advertising allowed: ${D.voice.ads_allowed ? `yes (confirmed by ${D.voice.confirmed_by})` : "no"}`),
+        h("div", {}, D.isolate ? `1. Isolate the voice (ElevenLabs Voice Isolator) → 2. make an instant clone from the isolated voice, named “${D.name}”.` : `Make an instant clone, named “${D.name}” (no isolation).`),
+        h("div", {}, D.credits_note, D.isolate ? ` (≈ $${D.usd.toFixed(3)} at the published $0.12 a minute)` : "")),
+    (D.notices || []).map((n) => h("div", { class: "muted small" }, n)),
+    h("details", {}, h("summary", { class: "small" }, `The exact requests (${R.steps.length})`),
+      R.steps.map((st, i) => h("pre", { class: "small" }, `${i + 1}. POST ${R.address}${st.path}\nxi-api-key: (from .env, never shown)\n${st.json ? `content-type: application/json\n\n${st.body_text}` : `content-type: multipart/form-data\n${Object.entries(st.form).map(([a, b]) => `${a}=${b}`).join("\n")}\n${st.files.map((f) => `${f.field}=@${f.name}${f.from_step != null ? " (the isolated voice from step 1)" : ` (${n0(f.bytes)} bytes, sha256 ${f.sha256})`}`).join("\n")}`}`))),
+    c.allowance ? h("div", { class: c.allowance.over ? "gate small" : "muted small" }, c.allowance.text) : null,
+    c.status === "card" ? h("div", { class: "row" },
+      h("button", { class: c.mode === "real" ? "accent" : "", onclick: () => confirm(c.mode === "real" ? `Send ${R.steps.length} request${R.steps.length > 1 ? "s" : ""} to ElevenLabs, at most ${n0(c.credits_max)} characters?` : "Run this test card on the local voice?") && act(() => api("POST", `/api/voice-cards/${c.id}/approve`, { code: c.approval_code }), "Approved; sending once") },
+        c.mode === "real" ? `Approve and send: at most ${n0(c.credits_max)} characters` : "Run the test"),
+      h("span", { class: "muted small" }, `code ${c.approval_code.slice(0, 12)}`)) : null,
+    c.error ? h("div", { class: c.status === "done" ? "conflict info" : "conflict stop" }, c.error) : null,
+    c.used_note ? h("div", { class: "muted small" }, c.mode === "test" ? `Characters: ${c.used_note}` : `Characters: ${c.credits_used != null ? `${n0(c.credits_used)} used` : "held at the maximum"} · ${c.used_note}`) : null,
+    c.mode === "real" && ["unknown", "partial"].includes(c.status) && c.credits_used == null ? h("div", { class: "row" },
+      h("input", { class: "num", type: "number", min: 0, placeholder: "characters", value: val(`${k}:settle`, ""), oninput: (e) => { drafts[`${k}:settle`] = e.target.value; } }),
+      h("button", { class: "ghost", onclick: () => act(() => api("POST", `/api/voice-cards/${c.id}/settle`, { chars: val(`${k}:settle`) }), "Settled") }, "Settle by hand (from the account's history)")) : null,
+    c.results.filter((r) => r.what === "reading" && r.status === "done").length ? h("div", { class: "readings" }, c.results.filter((r) => r.what === "reading").map((r) => h("div", { class: "row" },
+      h("span", { class: "small" }, `Reading ${r.n}${r.seconds ? ` · ${secs(r.seconds)}` : ""}`),
+      r.status === "done" ? [h("audio", { src: `/videos/${r.video}`, controls: true, preload: "none" }), onUse ? h("button", { class: "ghost", onclick: () => onUse(r.video) }, "Use in “Replace a spoken line”") : null] : h("span", { class: "gate small" }, `${r.status}: ${r.error || ""}`)))) : null,
+    c.results.filter((r) => r.what === "add_voice" && r.status === "done").map((r) => h("div", { class: "ok small" }, `Voice made: ${r.voice_id}${r.requires_verification ? " — ElevenLabs says it needs verification before use" : ""}`)),
+    c.results.filter((r) => r.status !== "done" && r.what !== "reading").map((r) => h("div", { class: "gate small" }, `${r.what}: ${r.status}${r.error ? ` — ${r.error}` : ""}`)));
+}
+function voicePanel(A) {
+  const VD = data.voiceData;
+  if (!VD) return null;
+  const V = voiceAccount || {};
+  const F = ui.vform ||= { text: "", speaker: VD.talents[0]?.id || "", voice: "", model: "", readings: 3, test: false };
+  const sp = VD.talents.find((t) => t.id === F.speaker);
+  const models = V.models || [];
+  const model = F.model || (models.find((m) => m.id === "eleven_v3") || models[0])?.id || "";
+  const roVoices = (V.voices || []).filter((v) => v.language === "ro"), other = (V.voices || []).filter((v) => v.language !== "ro");
+  const make = () => act(async () => {
+    const r = await api("POST", `/api/activations/${A.id}/voice-cards`, { text: F.text, talent_id: F.speaker || null, voice_id: F.voice, model_id: model, readings: F.readings, mode: F.test ? "test" : "real" });
+    r.notices.forEach((n) => toast(n));
+  }, "Card made; nothing sent");
+  return h("details", { class: "film", open: VD.cards.length ? true : undefined }, h("summary", {}, h("strong", {}, "Voices: readings of a line (ElevenLabs, Romanian)")),
+    h("p", { class: "muted small" }, "Several readings of the same line to choose from. The talent's lines are read in the talent's own voice whenever they have one whose terms allow advertising. Each card shows the exact requests and the most characters they can use; nothing is sent until you approve that card. Each request is sent once; an unclear answer counts as used."),
+    h("div", { class: "row" }, accountLine()), allowanceRow(),
+    h("textarea", { rows: 2, placeholder: "The line, in Romanian, e.g. Tudore, îmi dai și mie puțin?", value: F.text, oninput: (e) => { F.text = e.target.value; } }),
+    h("div", { class: "row" },
+      h("label", { class: "inline" }, "spoken by", h("select", { onchange: (e) => { F.speaker = e.target.value; render(); } }, VD.talents.map((t) => h("option", { value: t.id, selected: F.speaker === t.id }, t.name)), h("option", { value: "", selected: !F.speaker }, "someone else"))),
+      sp?.voice ? h("span", { class: sp.problem ? "gate small" : "ok small" }, sp.problem || `read in ${sp.name}'s voice: ${sp.voice.name} (v${sp.voice.version})`)
+        : h("label", { class: "inline" }, sp ? `${sp.name} has no voice yet; read by` : "voice", h("select", { onchange: (e) => { F.voice = e.target.value; } }, h("option", { value: "" }, "choose a voice"),
+          h("optgroup", { label: "Romanian" }, roVoices.map((v) => h("option", { value: v.id, selected: F.voice === v.id }, `${v.name} · ${v.category}${v.gender ? ` · ${v.gender}` : ""}`))),
+          h("optgroup", { label: "Other" }, other.map((v) => h("option", { value: v.id, selected: F.voice === v.id }, `${v.name} · ${v.category}`))))),
+      h("label", { class: "inline" }, "model", h("select", { onchange: (e) => { F.model = e.target.value; render(); } }, models.map((m) => h("option", { value: m.id, selected: model === m.id }, `${m.id} (${m.multiplier} char/char)`)))),
+      h("label", { class: "inline" }, "readings", h("input", { class: "num", type: "number", min: 1, max: 6, value: F.readings, onchange: (e) => { F.readings = Number(e.target.value); render(); } })),
+      h("label", { class: "inline" }, h("input", { type: "checkbox", checked: F.test, onchange: (e) => { F.test = e.target.checked; render(); } }), "test (local voice)"),
+      h("button", { disabled: !F.text.trim(), onclick: make }, "Make the card")),
+    VD.cards.map((c) => voiceCard(c, { onUse: (vid) => { (ui.lf ||= {}).rec = `video:${vid}`; ui.lf.open = true; render(); toast("Chosen as the recording below"); } })));
+}
+function lineReport(r) {
+  const out = [];
+  if (r.recording) out.push(`recording ${r.recording.gain_db >= 0 ? "+" : ""}${r.recording.gain_db} dB (matched to the original speech ${r.original_speech_db} dB${r.recording.adjust_db ? `, yours ${r.recording.adjust_db >= 0 ? "+" : ""}${r.recording.adjust_db}` : ""})${r.recording.room ? `, room ${r.recording.room.wet_db} dB / ${r.recording.room.decay_s} s` : ""}`);
+  if (r.fill) out.push(`background from ${secs(r.fill.from)}–${secs(r.fill.to)}`);
+  if (r.speech_lowered) out.push(`speech band ${r.speech_lowered.lo_hz}–${r.speech_lowered.hi_hz} Hz lowered ${r.speech_lowered.by_db} dB`);
+  out.push(`picture copied (md5 same)`, `outside the stretch: same samples before encoding${r.encoded?.difference_below_sound_db != null ? `; after AAC 256 kbps the difference is ${r.encoded.difference_below_sound_db} dB below the sound` : ""}`);
+  return out.join(" · ");
+}
+function waveSel(url, seconds, sel, onPick, marks = []) {
+  const W = 760, H = 80;
+  const c = h("canvas", { width: W, height: H, class: "waveform" });
+  const pk = ui[`peaks:${url}`];
+  if (!pk) { ui[`peaks:${url}`] = { peaks: [] }; api("GET", url).then((p) => { ui[`peaks:${url}`] = p; render(); }).catch((e) => toast(e.message, true)); }
+  const draw = (a, b) => {
+    const g = c.getContext("2d"); g.clearRect(0, 0, W, H);
+    const sx = (t) => (t / seconds) * W;
+    if (a != null && b != null) { g.fillStyle = "rgba(220,140,60,.25)"; g.fillRect(sx(Math.min(a, b)), 0, Math.abs(sx(b) - sx(a)), H); }
+    g.fillStyle = "#7a8a99";
+    (pk?.peaks || []).forEach((v, i, arr) => { const x = (i / arr.length) * W, y = v * (H / 2 - 2); g.fillRect(x, H / 2 - y, Math.max(1, W / arr.length - 0.3), 2 * y || 1); });
+    for (const m of marks) if (m.from != null) { g.fillStyle = m.color; g.fillRect(sx(m.from), H - 6, Math.max(2, sx(m.to) - sx(m.from)), 6); }
+  };
+  setTimeout(() => draw(sel[0], sel[1]));
+  let from = null;
+  const t = (e) => { const r = c.getBoundingClientRect(); return Math.round(Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * seconds * 100) / 100; };
+  c.addEventListener("mousedown", (e) => { from = t(e); draw(from, from); });
+  c.addEventListener("mousemove", (e) => { if (from != null) draw(from, t(e)); });
+  const done = (e) => { if (from == null) return; const to = t(e); const a = Math.min(from, to), b = Math.max(from, to); from = null; if (b - a >= 0.1) onPick(a, b); else draw(sel[0], sel[1]); };
+  c.addEventListener("mouseup", done); c.addEventListener("mouseleave", done);
+  return c;
+}
+function lineFixPanel(E, A) {
+  const L = ui.lf ||= {};
+  Object.assign(L, { clip: L.clip ?? "", from: L.from ?? "", to: L.to ?? "", mode: L.mode ?? "", fill_at: L.fill_at ?? "", duck_db: L.duck_db ?? -24, rec: L.rec ?? "", rfrom: L.rfrom ?? 0, rto: L.rto ?? "", at: L.at ?? "", adjust: L.adjust ?? 0, room: !!L.room, room_db: L.room_db ?? -18, room_s: L.room_s ?? 0.35 });
+  const pics = [...E.clips, ...E.videos].filter((x) => x.probe?.sound);
+  const s = pics.find((x) => `${x.source}:${x.id}` === L.clip);
+  const recs = E.sounds;
+  const r = recs.find((x) => `${x.source}:${x.id}` === L.rec);
+  const recLen = r ? (L.rto === "" ? r.probe?.seconds || 0 : Number(L.rto)) - Number(L.rfrom || 0) : 0;
+  const at = L.at === "" ? (L.from === "" ? "" : Number(L.from)) : Number(L.at);
+  const inp = (f, attrs = {}) => h("input", { class: "num", type: "number", step: 0.01, value: L[f] ?? "", ...attrs, onchange: (ev) => { L[f] = ev.target.value === "" ? "" : Number(ev.target.value); render(); } });
+  const go = () => act(() => { const [cs, cid] = L.clip.split(":"), [rs, rid] = (L.rec || ":").split(":");
+    return api("POST", `/api/activations/${A.id}/line-fixes`, { clip: { source: cs, id: cid }, from: L.from, to: L.to, mode: L.mode, fill_at: L.fill_at, duck_db: L.duck_db,
+      recording: L.rec ? { source: rs, id: rid, at, from: L.rfrom, to: L.rto, adjust_db: L.adjust, room_db: L.room ? L.room_db : "", room_s: L.room_s } : null }); }, "Replacing the line in the background; the result is a new clip");
+  return h("details", { class: "film", open: L.open || !!L.clip || undefined }, h("summary", {}, h("strong", {}, "Replace a spoken line (keep all the other sound)")),
+    h("p", { class: "muted small" }, "Mark the badly spoken stretch. It is removed and the hole filled with the quiet background from right next to it — or, over music or noise, only the speech frequencies are lowered there. The recording is laid in where you place it (to a tenth of a second), as loud as the original speech, with a little room echo if you want. The picture is copied without re-encoding; nothing outside the stretch changes. The result is a new clip; the original stays."),
+    h("div", { class: "row" }, h("select", { onchange: (ev) => { L.clip = ev.target.value; render(); } }, h("option", { value: "" }, "choose a clip with sound"), pics.map((x) => h("option", { value: `${x.source}:${x.id}`, selected: L.clip === `${x.source}:${x.id}` }, x.label)))),
+    s ? h("div", {},
+      h("div", { class: "row" }, h("video", { src: s.url, controls: true, preload: "metadata", style: "max-height:220px" })),
+      h("div", { class: "small muted" }, "Drag on the waveform to mark the stretch (orange); green is where the recording will sit."),
+      waveSel(`/api/activations/${A.id}/peaks/${s.source}/${s.id}`, s.probe.seconds, [L.from === "" ? null : Number(L.from), L.to === "" ? null : Number(L.to)], (a, b) => { L.from = a; L.to = b; render(); },
+        [{ from: at === "" ? null : at, to: at === "" ? null : at + recLen, color: "#2a7" }, { from: L.mode === "fill" && L.fill_at !== "" ? Number(L.fill_at) : null, to: Number(L.fill_at) + 0.4, color: "#68a" }]),
+      h("div", { class: "row" },
+        h("label", { class: "inline" }, "stretch from", inp("from", { min: 0 }), "s"), h("label", { class: "inline" }, "to", inp("to", { min: 0 }), "s")),
+      h("div", { class: "row" },
+        h("label", { class: "inline" }, h("input", { type: "radio", name: "lfmode", checked: L.mode === "fill", onchange: () => { L.mode = "fill"; render(); } }), "remove it and fill with the quiet background next to it"),
+        L.mode === "fill" ? h("label", { class: "inline", title: "empty: the quietest 0.4 s within 3 s on either side" }, "background from", inp("fill_at", { min: 0, placeholder: "auto" }), "s (0.4 s)") : null),
+      h("div", { class: "row" },
+        h("label", { class: "inline" }, h("input", { type: "radio", name: "lfmode", checked: L.mode === "speech", onchange: () => { L.mode = "speech"; render(); } }), "over music or noise: lower only the speech frequencies (150–4000 Hz)"),
+        L.mode === "speech" ? h("label", { class: "inline" }, "by", inp("duck_db", { step: 1, min: -60, max: -3 }), "dB") : null),
+      h("h4", {}, "The recording"),
+      h("div", { class: "row" },
+        h("select", { onchange: (ev) => { L.rec = ev.target.value; render(); } }, h("option", { value: "" }, "none (just remove the line)"), recs.map((x) => h("option", { value: `${x.source}:${x.id}`, selected: L.rec === `${x.source}:${x.id}` }, `${x.label}${x.probe?.seconds ? ` · ${secs(x.probe.seconds)}` : ""}`))),
+        h("span", { class: "muted small" }, "Upload a recording above (Upload clips or sound), or make readings with ElevenLabs.")),
+      r ? h("div", {},
+        h("audio", { src: r.url, controls: true, preload: "metadata" }),
+        h("div", { class: "row" },
+          h("label", { class: "inline" }, "use from", inp("rfrom", { min: 0 }), "s"), h("label", { class: "inline" }, "to", inp("rto", { min: 0, placeholder: secs(r.probe?.seconds) }), "s"),
+          h("label", { class: "inline" }, "place at", h("input", { class: "num", type: "number", step: 0.1, value: at, onchange: (ev) => { L.at = ev.target.value === "" ? "" : Math.round(Number(ev.target.value) * 10) / 10; render(); } }), "s"),
+          h("span", { class: at !== "" && L.to !== "" && at + recLen > Number(L.to) + 0.01 ? "gate small" : "muted small" }, at !== "" ? `${secs(recLen)} → ends at ${(at + recLen).toFixed(2)} s` : "")),
+        h("div", { class: "row" },
+          h("label", { class: "inline", title: "0 = as loud as the original speech" }, "level", inp("adjust", { step: 0.5, min: -20, max: 20 }), "dB from matched"),
+          h("label", { class: "inline" }, h("input", { type: "checkbox", checked: L.room, onchange: (ev) => { L.room = ev.target.checked; render(); } }), "a little room echo"),
+          L.room ? [h("label", { class: "inline" }, "echo", inp("room_db", { step: 1, min: -40, max: -6 }), "dB under the voice"), h("label", { class: "inline" }, "decay", inp("room_s", { step: 0.05, min: 0.15, max: 1.2 }), "s")] : null)) : null,
+      h("div", { class: "row" }, h("button", { disabled: L.from === "" || L.to === "" || !L.mode, onclick: go }, "Replace (makes a new clip)"))) : null);
+}
+function talentVoicePanel(t) {
+  const VD = data.voiceData;
+  if (!VD) return null;
+  const V = voiceAccount || {};
+  const k = (f) => `tv:${t.id}:${f}`;
+  const F = ui[k("form")] ||= { how: "account", real: true, ads: false, isolate: true, test: false, recording: "" };
+  const cur = VD.voice;
+  const common = () => [
+    h("label", {}, "Whose voice it is"), field(k("owner"), "", { placeholder: "e.g. Andrei Pop (voice actor), or: designed in ElevenLabs" }),
+    h("label", { class: "inline" }, h("input", { type: "checkbox", checked: F.real, onchange: (e) => { F.real = e.target.checked; render(); } }), "a real person's voice (their written consent is needed)"),
+    F.real ? h("div", { class: "row" },
+      h("div", { class: "grow" }, field(k("cby"), "", { placeholder: "consent given by (name)" })),
+      h("div", { class: "grow" }, field(k("cdoc"), "", { placeholder: "where the signed document is" })),
+      h("div", {}, field(k("cuntil"), "", { type: "date" }))) : null,
+    h("label", {}, "What its terms say (optional)"), field(k("terms"), "", { area: true, rows: 2, placeholder: "e.g. contract §3: voice may be used for ads by X until …" }),
+    h("div", { class: "row" },
+      h("label", { class: "inline" }, h("input", { type: "checkbox", checked: F.ads, onchange: (e) => { F.ads = e.target.checked; render(); } }), "its terms allow advertising"),
+      F.ads ? h("div", { class: "grow" }, field(k("confirmed"), "", { placeholder: "confirmed by (name)" })) : null)];
+  const vals = () => ({ owner: val(k("owner")), real_person: F.real, consent_by: val(k("cby")), consent_document: val(k("cdoc")), consent_until: val(k("cuntil")), terms: val(k("terms")), ads_allowed: F.ads, confirmed_by: val(k("confirmed")) });
+  const recs = VD.recordings;
+  const rec = recs.find((a) => a.id === F.recording);
+  const upload = async (f) => {
+    ui[k("up")] = `Uploading ${f.name}…`; render();
+    try { const r = await fetch(`/api/clips/audio?name=${encodeURIComponent(f.name)}`, { method: "POST", body: f }); const j = await r.json(); if (!r.ok) throw new Error(j.error); F.recording = j.id; toast("Recording uploaded"); }
+    catch (e) { toast(e.message, true); }
+    ui[k("up")] = null; refresh();
+  };
+  const isoMin = rec ? ((F.to === "" || F.to == null ? rec.probe.seconds : Number(F.to)) - Number(F.from || 0)) / 60 : 0;
+  return h("section", { class: "panel", style: "margin-top:16px" },
+    h("div", { class: "panel-head" }, h("h2", {}, "Voice"), accountLine()),
+    cur ? h("div", {},
+      h("div", {}, h("strong", {}, cur.voice_name), ` · v${cur.version} · ${cur.how === "made" ? "made here from a recording" : "from the ElevenLabs account"} · ${cur.voice_id}`),
+      h("div", { class: "small" }, `Whose: ${cur.owner}${cur.real_person ? ` · consent from ${cur.consent_by} (${cur.consent_document}) until ${cur.consent_until}` : ""} · advertising: ${cur.ads_allowed ? `allowed (confirmed by ${cur.confirmed_by})` : "not allowed"}`),
+      cur.terms ? h("div", { class: "muted small" }, `Terms: ${cur.terms}`) : null,
+      h("div", { class: VD.problem ? "gate small" : "ok small" }, VD.problem || `${t.name}'s lines are read in this voice.`),
+      h("button", { class: "ghost", onclick: () => confirm("Remove this voice from the talent? (It stays in ElevenLabs.)") && act(() => api("DELETE", `/api/talents/${t.id}/voice`), "Removed") }, "Remove"))
+      : h("p", { class: "muted small" }, `${t.name || "This talent"} has no voice yet. Their lines can still be read in a voice you choose for each card, marked as not theirs.`),
+    h("div", { class: "row", style: "margin-top:10px" },
+      h("label", { class: "inline" }, h("input", { type: "radio", name: `tvhow${t.id}`, checked: F.how === "account", onchange: () => { F.how = "account"; render(); } }), "a voice already in the ElevenLabs account"),
+      h("label", { class: "inline" }, h("input", { type: "radio", name: `tvhow${t.id}`, checked: F.how === "made", onchange: () => { F.how = "made"; render(); } }), "make one from a recording (isolate → clone → name)")),
+    F.how === "account" ? h("div", { class: "stack" },
+      h("select", { onchange: (e) => { F.voice = e.target.value; } }, h("option", { value: "" }, "choose a voice"), (V.voices || []).map((v) => h("option", { value: v.id, selected: F.voice === v.id }, `${v.name} · ${v.category}${v.language ? ` · ${v.language}` : ""}${v.gender ? ` · ${v.gender}` : ""}${v.library ? " · library" : ""}`))),
+      ...common(),
+      h("button", { class: "primary", onclick: () => act(() => api("PUT", `/api/talents/${t.id}/voice`, { voice_id: F.voice, ...vals() }), "Voice saved as a new version") }, "Save as the talent's voice"))
+      : h("div", { class: "stack" },
+        h("div", { class: "row" },
+          h("select", { onchange: (e) => { F.recording = e.target.value; render(); } }, h("option", { value: "" }, "choose a recording"), recs.map((a) => h("option", { value: a.id, selected: F.recording === a.id }, `${a.name} · ${secs(a.probe.seconds)}`))),
+          h("label", { class: "inline" }, "or upload", h("input", { type: "file", accept: ".mp3,.wav,.m4a,audio/*", onchange: (e) => e.target.files[0] && upload(e.target.files[0]) })), ui[k("up")] ? h("span", { class: "muted small" }, ui[k("up")]) : null),
+        rec ? h("div", {}, h("audio", { src: `/audio/${rec.id}`, controls: true, preload: "metadata" }),
+          h("div", { class: "row" },
+            h("label", { class: "inline" }, "use from", h("input", { class: "num", type: "number", step: 0.5, min: 0, value: F.from ?? 0, onchange: (e) => { F.from = Number(e.target.value); render(); } }), "s"),
+            h("label", { class: "inline" }, "to", h("input", { class: "num", type: "number", step: 0.5, min: 0, value: F.to ?? "", placeholder: secs(rec.probe.seconds), onchange: (e) => { F.to = e.target.value === "" ? "" : Number(e.target.value); render(); } }), "s"),
+            h("span", { class: "muted small" }, `${(isoMin * 60).toFixed(0)} s · ElevenLabs: 1–2 minutes of clean speech is best, at most 3`))) : null,
+        h("label", { class: "inline" }, h("input", { type: "checkbox", checked: F.isolate, onchange: (e) => { F.isolate = e.target.checked; render(); } }), `isolate the voice first (ElevenLabs Voice Isolator, 1,000 characters a minute${rec ? `: about ${n0(Math.ceil(isoMin * 1000))}` : ""})`),
+        h("div", { class: "row" }, h("div", { class: "grow" }, field(k("name"), "", { placeholder: `Name in ElevenLabs, e.g. RO ${t.name || "Talent"} (Nodd)` })),
+          h("select", { onchange: (e) => { F.gender = e.target.value; } }, ["", "male", "female", "neutral"].map((g) => h("option", { value: g, selected: (F.gender || "") === g }, g || "gender label (optional)")))),
+        ...common(),
+        h("label", { class: "inline" }, h("input", { type: "checkbox", checked: F.test, onchange: (e) => { F.test = e.target.checked; render(); } }), "test (nothing leaves the machine)"),
+        h("button", { class: "primary", disabled: !F.recording, onclick: () => act(() => api("POST", `/api/talents/${t.id}/voice-cards`, { recording_id: F.recording, from: F.from ?? 0, to: F.to ?? "", isolate: F.isolate, name: val(k("name")), gender: F.gender, mode: F.test ? "test" : "real", ...vals() })
+          .then((r) => r.notices.forEach((n) => toast(n))), "Card made; nothing sent") }, "Make the card")),
+    VD.cards.map((c) => voiceCard(c)),
+    VD.history.length > 1 ? h("details", {}, h("summary", { class: "small" }, `History (${VD.history.length})`), h("ul", { class: "small" }, VD.history.map((v) => h("li", {}, `v${v.version} · ${fmtTime(v.created_at)} · ${v.how === "none" ? "removed" : `${v.voice_name} (${v.how})`}`)))) : null);
 }
 
 // ---------- boot ----------

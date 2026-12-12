@@ -8,12 +8,13 @@ import { sheetPrompt } from "./prompts.js";
 import { imagePath, readVerified, storeImage } from "./media.js";
 import { SECTIONS, assertPictureAllowed, loadTalent, talentContext } from "./talents.js";
 
-const LANES = { claude: 3, codex: 2, agy: 1, video: 4, render: 1 };
-const active = { claude: 0, codex: 0, agy: 0, video: 0, render: 0 };
+const LANES = { claude: 3, codex: 2, agy: 1, video: 4, render: 1, voice: 1 };
+const active = { claude: 0, codex: 0, agy: 0, video: 0, render: 0, voice: 0 };
 const TOOL = "COALESCE(json_extract(payload,'$.tool'),'codex')";
 const LANE_SQL = {
-  claude: "kind NOT IN ('draw','clip_submit','clip_poll','export_render','relabel','sound_swap')",
-  render: "kind IN ('export_render','relabel','sound_swap')", // ffmpeg, one at a time
+  claude: "kind NOT IN ('draw','clip_submit','clip_poll','export_render','relabel','sound_swap','line_fix','voice_send')",
+  render: "kind IN ('export_render','relabel','sound_swap','line_fix')", // ffmpeg, one at a time
+  voice: "kind = 'voice_send'", // ElevenLabs, one card at a time (each card's requests are sent once, in order)
   video: "kind IN ('clip_submit','clip_poll')", // waiting on OpenRouter, not on Claude
   codex: `kind = 'draw' AND ${TOOL} IN ('codex','free')`,
   agy: `kind = 'draw' AND ${TOOL} = 'agy'`,

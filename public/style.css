@@ -282,3 +282,8 @@ table.register th, table.register td { text-align: left; vertical-align: top; bo
 .music-client { margin-top: 6px; }
 .music-track { padding: 6px 8px; border: 1px solid rgba(127,127,127,.25); border-radius: 6px; }
 .music-track input[type=range] { width: 180px; vertical-align: middle; }
+/* voices and replacing a line */
+.voice-card { border: 1px solid #dde3ea; border-radius: 8px; padding: 10px 12px; margin: 10px 0; background: #fff; }
+.voice-card pre { white-space: pre-wrap; word-break: break-all; background: #f6f8fa; padding: 8px; border-radius: 6px; }
+.badge.paid { background: #fde8d8; color: #8a3b0f; }
+.readings audio { height: 32px; }

@@ -9,7 +9,7 @@ const ROOT = path.resolve(import.meta.dirname, "..");
 const DATA = path.join(ROOT, ".cache", "test-data");
 fs.rmSync(DATA, { recursive: true, force: true });
 const PORT = 4391, B = `http://127.0.0.1:${PORT}`;
-const srv = spawn("node", ["server/index.js"], { cwd: ROOT, env: { ...process.env, PORT, NODD_DATA: DATA, NODD_VIDEO_MODELS: "test/fixtures/video-models.json", OPENROUTER_API_KEY: "dummy-smoke-never-sent", NODD_FAKE_OPENROUTER: "1", NODD_NO_CLAUDE: "1" }, stdio: ["ignore", "pipe", "inherit"] });
+const srv = spawn("node", ["server/index.js"], { cwd: ROOT, env: { ...process.env, PORT, NODD_DATA: DATA, NODD_VIDEO_MODELS: "test/fixtures/video-models.json", OPENROUTER_API_KEY: "dummy-smoke-never-sent", NODD_FAKE_OPENROUTER: "1", NODD_NO_CLAUDE: "1", ELEVENLABS_API_KEY: "dummy-smoke-never-sent", NODD_FAKE_ELEVENLABS: "1" }, stdio: ["ignore", "pipe", "inherit"] });
 await new Promise((r) => srv.stdout.on("data", (d) => String(d).includes("running") && r()));
 
 const call = async (m, p, body) => {
@@ -379,6 +379,71 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
   E = (await call("GET", `/api/activations/${actId}/edits`)).body;
   const swapped = E.videos.find((v) => v.id === rj.result?.video);
   check("sound put back under the untouched picture: same picture md5 before and after, a new file", rj.status === "done" && swapped.origin === "sound" && swapped.report.same && swapped.report.picture_md5_before === swapped.report.picture_md5_after && swapped.probe.sound && swapped.id !== fixed.id, JSON.stringify(rj.error || swapped?.report));
+  // --- voices (ElevenLabs: everything goes to the fake transport here) and replacing a spoken line
+  const LINE = "Tudore, îmi dai şi mie puţin?"; // 29 characters
+  r = await call("GET", "/api/voice/account");
+  check("free reads: Romanian models with their character cost, the account's voices and count", r.body.models?.some((m) => m.id === "eleven_v3" && m.multiplier === 1) && r.body.voices?.some((v) => v.id === "test-voice-ro") && typeof r.body.subscription?.left === "number", JSON.stringify(r.body).slice(0, 300));
+  r = await call("POST", `/api/activations/${actId}/voice-cards`, { text: LINE, talent_id: syn.id, model_id: "eleven_v3", readings: 3, mode: "real" });
+  check("a talent with no voice: a voice must be chosen for their line", r.status === 400 && /no voice yet/.test(r.body.error), r.body.error);
+  r = await call("POST", `/api/activations/${actId}/voice-cards`, { text: LINE, talent_id: syn.id, voice_id: "test-voice-ro", model_id: "eleven_v3", readings: 3, mode: "real" });
+  let vc = r.body.card;
+  check("a readings card: cedillas turned into commas, the exact body, 3 × 29 characters at most, not theirs said plainly", r.status === 200 && /cedilla/.test(r.body.notices[0]) && vc.status === "card" && vc.credits_max === 87
+    && vc.request.steps.length === 3 && vc.request.steps[0].body_text === JSON.stringify({ text: "Tudore, îmi dai și mie puțin?", model_id: "eleven_v3", language_code: "ro" }) && /output_format=mp3_44100_192/.test(vc.request.steps[0].path) && /not .*'s own voice/.test(vc.display.voice.whose), JSON.stringify(vc).slice(0, 400));
+  r = await call("POST", `/api/voice-cards/${vc.id}/approve`, { code: "nope" });
+  check("a voice card needs its own code", r.status === 409 && /code doesn't fit/.test(r.body.error));
+  r = await call("POST", `/api/voice-cards/${vc.id}/approve`, { code: vc.approval_code });
+  check("no character allowance: nothing is sent", r.status === 409 && /No character allowance/.test(r.body.error), r.body.error);
+  await call("PUT", "/api/voice/allowance", { chars: 50 });
+  r = await call("POST", `/api/voice-cards/${vc.id}/approve`, { code: vc.approval_code });
+  check("over the allowance: nothing is sent", r.status === 409 && /over your allowance/.test(r.body.error), r.body.error);
+  await call("PUT", "/api/voice/allowance", { chars: 1000 });
+  r = await call("POST", `/api/voice-cards/${vc.id}/approve`, { code: vc.approval_code });
+  rj = await waitJob(r.body.job.id);
+  let VD = (await call("GET", `/api/activations/${actId}/voice`)).body;
+  vc = VD.cards.find((c) => c.id === vc.id);
+  E = (await call("GET", `/api/activations/${actId}/edits`)).body;
+  const readings = vc.results.map((x) => E.sounds.find((s) => s.id === x.video));
+  check("three readings, each sent once, each a new sound file to choose from; what was used is measured on the account", rj.status === "done" && vc.status === "done" && readings.length === 3 && readings.every((x) => x?.origin === "voice" && x.probe.seconds > 0.5) && vc.credits_used === 87 && /measured/.test(vc.used_note) && VD.committed === 87, JSON.stringify([rj.error, vc.status, vc.used_note, vc.error]));
+  r = await call("POST", `/api/voice-cards/${vc.id}/approve`, { code: vc.approval_code });
+  check("a voice card is sent once", r.status === 409);
+  r = await call("PUT", `/api/talents/${syn.id}/voice`, { voice_id: "test-voice-ro", owner: "Andrei (voice actor)", real_person: true, ads_allowed: true, confirmed_by: "Ana" });
+  check("a real person's voice needs their written consent", r.status === 400 && /written consent/.test(r.body.error), JSON.stringify(r));
+  r = await call("PUT", `/api/talents/${syn.id}/voice`, { voice_id: "test-voice-ro", owner: "designed in ElevenLabs", real_person: false, ads_allowed: false });
+  r = await call("POST", `/api/activations/${actId}/voice-cards`, { text: "Mai e o horă.", talent_id: syn.id, voice_id: "test-voice-ro", model_id: "eleven_v3", readings: 1, mode: "real" });
+  check("a talent's voice whose terms don't allow advertising isn't used, and their line isn't read in another voice by default", r.status === 403 && /don't allow advertising/.test(r.body.error), r.body.error);
+  await call("PUT", `/api/talents/${syn.id}/voice`, { voice_id: "test-voice-ro", owner: "designed in ElevenLabs", real_person: false, ads_allowed: true, confirmed_by: "Ana", terms: "ours" });
+  r = await call("POST", `/api/activations/${actId}/voice-cards`, { text: "Mai e o horă.", talent_id: syn.id, voice_id: "something-else", model_id: "eleven_v3", readings: 1, mode: "real" });
+  check("the talent's lines are read in the talent's voice (v2), whatever else was chosen", r.status === 200 && r.body.card.request.voice_id === "test-voice-ro" && /'s voice \(v2/.test(r.body.card.display.voice.whose), JSON.stringify(r.body).slice(0, 300));
+  const recWav = path.join(DATA, "rec.mp3");
+  execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "sine=frequency=160:duration=14", "-b:a", "128k", recWav]);
+  const recRef = await (await fetch(`${B}/api/clips/audio?name=rec.mp3`, { method: "POST", body: fs.readFileSync(recWav) })).json();
+  r = await call("POST", `/api/talents/${syn.id}/voice-cards`, { recording_id: recRef.id, isolate: true, name: "RO Test (Nodd)", owner: "Andrei", ads_allowed: true, confirmed_by: "Ana", mode: "test" });
+  check("a voice from a recording: refused without the person's written consent", r.status === 400 && /written consent/.test(r.body.error), r.body.error);
+  r = await call("POST", `/api/talents/${syn.id}/voice-cards`, { recording_id: recRef.id, isolate: true, name: "RO Test (Nodd)", owner: "Andrei", consent_by: "Andrei", consent_document: "contract 1/2026", consent_until: "2099-12-31", ads_allowed: true, confirmed_by: "Ana", mode: "test" });
+  vc = r.body.card;
+  check("…with it: isolate (1,000 characters a minute, whole minutes at most) then clone, the exact file by size and hash", r.status === 200 && vc.request.steps.map((x) => x.what).join() === "isolate,add_voice" && vc.credits_max === 1000 && vc.credits_est === 234 && vc.request.steps[0].files[0].sha256?.length === 64 && vc.request.steps[1].files[0].from_step === 0, JSON.stringify(vc).slice(0, 400));
+  r = await call("POST", `/api/voice-cards/${vc.id}/approve`, { code: vc.approval_code });
+  for (let i = 0; i < 120; i++) { rj = (await call("GET", `/api/talents/${syn.id}`)).body.jobs.find((x) => x.id === r.body.job.id); if (rj && ["done", "failed"].includes(rj.status)) break; await new Promise((res) => setTimeout(res, 500)); }
+  let TV = (await call("GET", `/api/talents/${syn.id}/voice`)).body;
+  check("the voice is made, named, and becomes the talent's voice (a new version) with the consent it was made under", rj.status === "done" && TV.voice?.how === "made" && TV.voice.voice_name === "RO Test (Nodd)" && TV.voice.consent_by === "Andrei" && !TV.problem && TV.history.length === 3, JSON.stringify([rj.error, TV.voice, TV.problem]));
+  r = await call("POST", `/api/activations/${actId}/voice-cards`, { text: "Mai e o horă.", talent_id: syn.id, model_id: "eleven_v3", readings: 1, mode: "real" });
+  check("a voice made by a test card is never used for a real one", r.status === 400 && /test card/.test(r.body.error), r.body.error);
+  // replacing the line: the repaired clip has sound; the stretch 0.5–2.9 s gets the first reading
+  const rd = readings[0];
+  r = await call("POST", `/api/activations/${actId}/line-fixes`, { clip: { source: "video", id: fixed.id }, from: 0.5, to: 1.2, mode: "fill", recording: { source: "video", id: rd.id, at: 0.5 } });
+  check("a recording that runs past the stretch is refused", r.status === 400 && /must lie inside the stretch/.test(r.body.error), r.body.error);
+  r = await call("POST", `/api/activations/${actId}/line-fixes`, { clip: { source: "video", id: fixed.id }, from: 0.4, to: Math.min(2.95, 0.6 + rd.probe.seconds + 0.2), mode: "fill", recording: { source: "video", id: rd.id, at: 0.6, room_db: -20 } });
+  rj = await waitJob(r.body.job.id);
+  E = (await call("GET", `/api/activations/${actId}/edits`)).body;
+  const lf = E.videos.find((v) => v.id === rj.result?.video);
+  check("the line replaced: a new clip, picture copied (same md5), every sample outside the stretch unchanged before encoding, the encoder's loss measured, a before/after picture, the original untouched",
+    rj.status === "done" && lf?.origin === "line" && lf.report.picture_unchanged && lf.report.outside_unchanged_before_encoding && lf.report.outside_same_16bit && lf.report.encoded.difference_below_sound_db > 30
+    && Math.abs(lf.report.recording.level_after_db - lf.report.original_speech_db) < 3 && (await fetch(B + lf.check)).status === 200 && execFileSync("sha256sum", [path.join(DATA, "videos", fixed.file)]).toString().startsWith(fixed.sha256), JSON.stringify(rj.error || lf?.report));
+  r = await call("POST", `/api/activations/${actId}/line-fixes`, { clip: { source: "video", id: fixed.id }, from: 0.4, to: 2.9, mode: "speech", duck_db: -30 });
+  rj = await waitJob(r.body.job.id);
+  E = (await call("GET", `/api/activations/${actId}/edits`)).body;
+  const lf2 = E.videos.find((v) => v.id === rj.result?.video);
+  check("over music or noise: only the speech band is lowered (no recording)", rj.status === "done" && lf2.report.speech_lowered.by_db === -30 && lf2.report.picture_unchanged && !lf2.report.recording, JSON.stringify(rj.error || lf2?.report));
   // --- the talent's approval
   r = await call("POST", `/api/exports/${x1.id}/approvals`);
   check("sending for approval makes one link per talent, for the approver named in their rules", r.status === 200 && r.body.approvals.length === 1);

@@ -10,7 +10,7 @@ _Last updated 2026-12-12 · piece 1: talents · piece 2: avatar craft · piece 3
 ```bash
 npm install          # once; the only dependency is @anthropic-ai/sdk
 npm start            # listens on http://127.0.0.1:4317 (PORT / HOST); public at PUBLIC_URL
-node test/smoke.mjs  # 170 checks on a throwaway data folder (no Claude: NODD_NO_CLAUDE makes any call fail; nothing leaves the machine); --codex <png> adds a real Codex edit (165)
+node test/smoke.mjs  # 188 checks on a throwaway data folder (no Claude: NODD_NO_CLAUDE makes any call fail; nothing leaves the machine); --codex <png> adds a real Codex edit (165)
 ```
 
 The public address is `PUBLIC_URL` in `.env` (now `https://nodd.bdycot.com`). Keys live in `.env` (git-ignored): `ANTHROPIC_API_KEY` (set), `OPENROUTER_API_KEY` and `ELEVENLABS_API_KEY` (empty, not used yet).
@@ -115,6 +115,14 @@ They never reach the page or Codex. All data is in `data/` (SQLite `nodd.db` and
 - **Local voice for free:** Piper TTS (`.cache/tts`, voice `.cache/tts-voices/ro_RO-mihai-medium.onnx`): `echo "text" | PYTHONPATH=.cache/tts python3 -m piper -m .cache/tts-voices/ro_RO-mihai-medium.onnx -f out.wav`. One male Romanian voice, a little flat.
 - **Comparing sound:** `python3 -I test/compare-audio.py .cache/py <ours.mp3> <clip.mp4> <out.png>` prints both ffprobes, the best-aligned correlation and offset, the beats of each, and draws both waveforms.
 - **Bought so far:** one real clip, by your click: Omni 360p 3 s 9:16, $0.069516 (generation record), cap $1.
+
+## Voices (ElevenLabs) and replacing a spoken line
+
+- **Free reads** (no card): the Romanian models with their character cost, the account's voices, and the account's count (Creator: 160,100 a period). Key in `.env` as `ELEVENLABS_API_KEY`.
+- **Money rule, as for video:** a voice card shows the exact requests (`xi-api-key` never shown) and the most characters they can use; your click approves that card only; each request is sent once, in order, never retried; an unclear answer counts as used (held at the card's maximum, "settle by hand" from the account's history). Everything comes out of a **character allowance you set** (Editing → Voices). The account's count is read before and after, so the card shows what was really used. Test cards use the local Piper voice; nothing leaves the machine.
+- **Readings of a line:** several readings (1–6) of the same text, no seed, mp3 44.1 kHz 192 kbps, `language_code: "ro"` (not sent to multilingual v2, which refuses it). Default model eleven_v3. Each reading becomes a sound file in the activation.
+- **A talent's voice** (talent → Rules → Voice), every change a new version: a voice already in the account, or **made here from a recording**: trimmed and encoded here (mp3 192 kbps, hashed), optionally isolated by ElevenLabs (1,000 characters a minute; the card holds whole minutes), then an instant clone (`/v1/voices/add`, named; ElevenLabs documents no charge, one voice slot). A real person's voice needs their written consent (who, the document, until when), checked at the card, the click and sending; a real talent also needs a consent record naming ElevenLabs. "Its terms allow advertising" is your tick with who confirmed it. The talent's lines are always read in their voice when it may be used; if it may not, the card is refused (no silent swap). A voice made by a test card is never used for a real one.
+- **Replace a spoken line** (Editing): mark the stretch on the waveform; either remove it and fill with the quietest 0.4 s of background within 3 s (played forward and back), or (over music or noise) lower only 150–4000 Hz by N dB. The recording is placed to 0.1 s, matched to the original's speech level (speech band, loudest moments) plus your dB, optional room echo (decaying noise, dB under the voice, decay). 10 ms edges inside the stretch. Every sample outside the stretch is checked equal before encoding; the picture is copied (md5 checked); after AAC 256 kbps the difference outside is measured (about −45 dB under the sound in tests). New clip with a before/after picture; the original stays. `server/line.py`, `server/linefix.js`, `server/voice.js`.
 
 ## The director (docs/craft/director.md)
 
@@ -226,6 +234,7 @@ They never reach the page or Codex. All data is in `data/` (SQLite `nodd.db` and
 - **Word files (.docx) can't be uploaded yet**; text, PDF and pictures can.
 - **Category comparison is literal** ("telecom" = "Telecom"). Different words for the same market rely on Claude's reading, which shows them as "possible" or "conflict".
 
+- **ElevenLabs:** the response headers and the history's per-request count are undocumented, so use is measured as the account's count before/after (another use of the account at the same moment would be counted too). Whether `eleven_v4` works on text-to-speech (the docs say via Text to Dialogue) is untested; a refusal costs nothing. An instant clone from a non-Romanian recording speaking Romanian is undocumented.
 - **Seedance with an audio reference is undocumented** beyond the request shape: no limits, no price change listed, nothing on whether our audio is kept or made again, or whether it follows a beat. Two test cards wait (not approved, not sent).
 - **Nano Banana is built but has never drawn a picture** (agy is not signed in here).
 

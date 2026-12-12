@@ -28,7 +28,7 @@ import { latestBrief, talentsOf } from "./activations.js";
 import { today } from "./dates.js";
 import { musicOf, musicRecord } from "./music.js";
 
-const VIDEO_DIR = path.join(DATA, "videos");
+export const VIDEO_DIR = path.join(DATA, "videos");
 const EXPORT_DIR = path.join(DATA, "exports");
 const EDIT_DIR = path.join(DATA, "edits");
 const STILL_TMP = path.join(CACHE, "stills");
@@ -68,7 +68,7 @@ const live = (table, id, what) => { const r = one(`SELECT * FROM ${table} WHERE 
 
 // ---------- files: hashed once, refused if changed ----------
 const verified = new Map();
-function hashFile(p) { return crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex"); }
+export function hashFile(p) { return crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex"); }
 function checked(p, sha, what) {
   let st;
   try { st = fs.statSync(p); } catch { throw httpError(409, `${what}: the file is missing.`); }
@@ -78,7 +78,7 @@ function checked(p, sha, what) {
   verified.set(p, { m: st.mtimeMs, s: st.size });
   return p;
 }
-function storeOnce(tmp, final) { // never overwrite: link fails if the name exists
+export function storeOnce(tmp, final) { // never overwrite: link fails if the name exists
   fs.linkSync(tmp, final);
   fs.unlinkSync(tmp);
   fs.chmodSync(final, 0o444);
@@ -676,7 +676,7 @@ export async function repairWords(P, key, liveJob) {
 }
 
 // ---------- putting sound back under the untouched picture ----------
-const md5Picture = async (p) => (await runFile("ffmpeg", ["-v", "error", "-i", p, "-map", "0:v", "-c", "copy", "-f", "md5", "-"])).out.trim();
+export const md5Picture = async (p) => (await runFile("ffmpeg", ["-v", "error", "-i", p, "-map", "0:v", "-c", "copy", "-f", "md5", "-"])).out.trim();
 on("POST", "/api/activations/:id/sound-swaps", ({ params, body }) => {
   const a = live("activations", params.id, "activation");
   const pic = sourceRow(body.picture || {}, a.id);
@@ -883,7 +883,7 @@ on("GET", "/api/activations/:id/edits", ({ params }) => {
     sizes: SIZES, defaultSize: DEFAULT_SIZE, frameRates: FRAME_RATES, fonts: Object.fromEntries(Object.entries(FONTS).map(([k, f]) => [k, f.label])), textFont: TEXT_FONT,
     safeAreas: { vertical: safeFor("720x1280"), other: safeFor("1280x720") }, aiLabel: AI_LABEL, edits, exports, ...sourcesOf(a.id),
     register: all("SELECT * FROM rights_register WHERE activation_id=? ORDER BY at DESC", a.id).map((r) => ({ ...r, providers: JSON.parse(r.providers), music: JSON.parse(r.music || "null") })),
-    jobs: all("SELECT * FROM jobs WHERE activation_id=? AND kind IN ('export_render','dna_used','relabel','sound_swap','auto_edit') ORDER BY created_at DESC LIMIT 30", a.id).map(jobView),
+    jobs: all("SELECT * FROM jobs WHERE activation_id=? AND kind IN ('export_render','dna_used','relabel','sound_swap','auto_edit','line_fix','voice_send') ORDER BY created_at DESC LIMIT 30", a.id).map(jobView),
   };
 });
 on("GET", "/api/register", () => all("SELECT * FROM rights_register ORDER BY at DESC").map((r) => ({ ...r, providers: JSON.parse(r.providers), music: JSON.parse(r.music || "null") })));
