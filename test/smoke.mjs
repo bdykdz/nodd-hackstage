@@ -82,13 +82,25 @@ try {
   r = await call("POST", `/api/talents/${syn.id}/avatar`, { image_id: img.id });
   check("tampered picture can't be chosen", r.status === 409);
 
+  // --- the user's exact prompt texts (docs/craft/avatars.md) survive filling
+  const P = await import(path.join(ROOT, "server/prompts.js"));
+  const sheet = P.sheetPrompt({ noun: "woman", his: "her", him: "her", footwear: "boots", fromFace: true, faceFeatures: "FEATURES", hairPaintMarks: "HAIR", who: "WHO" });
+  check("sheet prompt keeps the exact opening", sheet.startsWith("Horizontal 3:2 character reference sheet on one plain, even, mid-grey background with no dividing lines, soft flat overcast light. Three views of the SAME woman, left to right: (1) a large head-and-shoulders view, head turned about thirty degrees, both eyes visible; (2) her whole figure from the front, boots included, head bowed so that the hair falls forward and hides the face; (3) her whole figure from behind. The face is readable only in view 1. Both whole figures are complete inside the picture, with space around them. The woman in the reference picture: keep her face, FEATURES, and exactly HAIR."));
+  check("sheet prompt keeps the exact ending", sheet.endsWith("\n\nWHO\n\nA real photograph from a feature-film costume fitting: natural skin, natural cloth, clean smooth tones, no oversharpening. Do not beautify her or make her more symmetrical or younger. No text, no logo."));
+  check("edit prompt has the exact shape", P.editPrompt({ sheet: true, keep: P.DEFAULT_KEEP, changes: ["the coat is green in every view"], nowhere: "No bones anywhere." })
+    === "Edit this character sheet. Keep everything exactly as it is: faces, clothes, hair, background, layout, everything else visible. Change only one thing: the coat is green in every view. No bones anywhere.");
+  check("close-up edit uses the exact sentence", P.editPrompt({ sheet: true, keep: "x", changes: ["eyes a little wider"], closeUp: true }).includes("Change only the large head-and-shoulders view on the left: eyes a little wider."));
+  const fresh = (await call("POST", `/api/talents/${syn.id}/images`, { dataUrl })).body; // the first one was tampered above
+  r = await call("POST", `/api/images/${fresh.image}/edit`, { changes: ["a", "b", "c", "d"] });
+  check("more than three changes refused", r.status === 400 && /new picture/.test(r.body.error));
+
   // --- optional: one real Codex edit with a reference picture
   if (process.argv.includes("--codex")) {
     const src = process.argv[process.argv.indexOf("--codex") + 1];
     const t3 = (await call("POST", "/api/talents")).body;
     await call("PATCH", `/api/talents/${t3.id}`, { origin: "synthetic", name: "Edit Test" });
     const u = (await call("POST", `/api/talents/${t3.id}/images`, { dataUrl: `data:image/png;base64,${fs.readFileSync(src).toString("base64")}` })).body;
-    const j = (await call("POST", `/api/images/${u.image}/edit`, { change: "make the background plain dark green" })).body.job;
+    const j = (await call("POST", `/api/images/${u.image}/edit`, { changes: ["the background is plain dark green"] })).body.job;
     let job;
     for (let i = 0; i < 120; i++) {
       await new Promise((res) => setTimeout(res, 5000));

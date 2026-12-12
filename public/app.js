@@ -371,9 +371,11 @@ function galleryPanel(t, locked) {
       data.images.map((img) => imageTile(t, img, refs, byId, locked))));
 }
 function compareView(ids) {
+  const byId = Object.fromEntries(data.images.map((i, n) => [i.id, data.images.length - n]));
+  const cap = (id) => { const i = data.images.find((x) => x.id === id) || {}; return `v${byId[id]} · ${KIND_LABEL[i.kind] || ""}${i.instruction ? ` · changed only: ${i.instruction}` : ""}`; };
   const lb = h("div", { class: "lightbox compare", onclick: (e) => { if (e.target === lb) lb.remove(); } },
     h("div", { class: "compare-row" }, ids.map((id) => h("figure", {}, h("img", { src: `/media/${id}` }),
-      h("figcaption", {}, (data.images.find((i) => i.id === id) || {}).instruction || id)))),
+      h("figcaption", {}, cap(id))))),
     h("button", { class: "close", onclick: () => lb.remove() }, "Close"));
   document.body.append(lb);
 }
