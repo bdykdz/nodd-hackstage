@@ -52,9 +52,23 @@ CREATE TABLE IF NOT EXISTS costs(
   id TEXT PRIMARY KEY, at TEXT NOT NULL, provider TEXT NOT NULL, model TEXT, purpose TEXT,
   talent_id TEXT, job_id TEXT, input_tokens INTEGER, output_tokens INTEGER,
   cache_read INTEGER, cache_write INTEGER, usd REAL NOT NULL DEFAULT 0, note TEXT);
+CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT, at TEXT);
 CREATE TABLE IF NOT EXISTS events(
   id TEXT PRIMARY KEY, talent_id TEXT, at TEXT NOT NULL, kind TEXT NOT NULL, detail TEXT);
 `);
+
+// Columns added after piece 1.
+function addColumn(table, col, def) {
+  if (!db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
+}
+addColumn("images", "kind", "TEXT");   // face | sheet | free | upload (edits keep their parent's kind)
+addColumn("images", "tool", "TEXT");   // codex | agy | upload
+addColumn("image_prompts", "kind", "TEXT");     // face | sheet
+addColumn("image_prompts", "fills", "TEXT");    // the bracket values Claude filled (sheet)
+addColumn("image_prompts", "face_id", "TEXT");  // picked face the sheet is built from
+db.exec("UPDATE images SET tool = CASE source WHEN 'upload' THEN 'upload' ELSE 'codex' END WHERE tool IS NULL");
+db.exec("UPDATE images SET kind = CASE source WHEN 'upload' THEN 'upload' ELSE 'sheet' END WHERE kind IS NULL");
+db.exec("UPDATE image_prompts SET kind = 'free' WHERE kind IS NULL");
 
 export const now = () => new Date().toISOString();
 export const newId = (p) => `${p}_${crypto.randomBytes(6).toString("hex")}`;
@@ -78,3 +92,6 @@ export function update(table, id, fields) {
 export function logEvent(talentId, kind, detail = {}) {
   insert("events", { id: newId("ev"), talent_id: talentId, at: now(), kind, detail: JSON.stringify(detail) });
 }
+
+export const getSetting = (key) => { const r = one("SELECT value FROM settings WHERE key=?", key); return r ? JSON.parse(r.value) : null; };
+export const setSetting = (key, value) => run("INSERT INTO settings(key,value,at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, at=excluded.at", key, JSON.stringify(value), now());

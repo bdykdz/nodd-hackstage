@@ -3,6 +3,9 @@ import { all, insert, logEvent, newId, now, one, run, update } from "./db.js";
 import { enqueue, jobView, jobsFor } from "./jobs.js";
 import { checkImage, httpError, storeImage } from "./media.js";
 import { isPast, today } from "./dates.js";
+import { DEFAULT_KEEP, editPrompt } from "./prompts.js";
+import { agyStatus } from "./agy.js";
+import { execFile } from "node:child_process";
 import {
   CONSENT_LEVELS, PROVIDERS, SECTIONS, assertOrigin, assertPictureAllowed, assertUnlocked,
   consentsOf, gate, loadTalent, readiness,
@@ -10,9 +13,17 @@ import {
 
 export const ANTI_PRETTIFY =
   "Do not make the person more beautiful, more symmetrical or younger than described: keep their real proportions, skin texture, asymmetries, marks and age.";
-export const DEFAULT_LAYOUT =
-  "Character sheet: one landscape picture on a plain mid-grey background. Left: a large portrait of the face, turned slightly — the only readable face in the picture. Centre: the whole figure from the front, with the face hidden. Right: the whole figure from behind. Same person, same clothes, same light in all three.";
-
+const TOOLS = ["codex", "agy", "free"];
+let codexCache = null;
+function codexStatus() {
+  if (codexCache && Date.now() - codexCache.at < 60000) return Promise.resolve(codexCache.v);
+  return new Promise((res) => execFile("codex", ["login", "status"], { timeout: 20000 }, (err, out, errOut) => {
+    const text = `${out}${errOut}`.trim();
+    const v = /ChatGPT/i.test(text) ? { available: true, reason: text } : { available: false, reason: text || String(err?.message || "codex not found") };
+    codexCache = { at: Date.now(), v };
+    res(v);
+  }));
+}
 const routes = [];
 const on = (method, pattern, fn) => routes.push({ method, re: new RegExp(`^${pattern.replace(/:(\w+)/g, "(?<$1>[^/]+)")}$`), fn });
 
@@ -42,8 +53,12 @@ function card(t) {
 // ---- meta ----
 on("GET", "/api/meta", () => ({
   today: today(), sections: SECTIONS, providers: PROVIDERS, consentLevels: CONSENT_LEVELS,
-  antiPrettify: ANTI_PRETTIFY, defaultLayout: DEFAULT_LAYOUT,
+  antiPrettify: ANTI_PRETTIFY, defaultKeep: DEFAULT_KEEP,
   claudeReady: !!process.env.ANTHROPIC_API_KEY,
+}));
+on("GET", "/api/tools", async ({ query }) => ({
+  codex: await codexStatus(),
+  agy: await agyStatus({ fresh: query.fresh === "1" }),
 }));
 on("GET", "/api/costs", () => {
   const tot = (where, ...a) => one(`SELECT COALESCE(SUM(usd),0) usd, COUNT(*) calls FROM costs WHERE provider='anthropic' ${where}`, ...a);
@@ -152,7 +167,7 @@ on("POST", "/api/talents/:id/proposals", ({ params, body }) => {
   if (t.origin === "real") throw httpError(400, "Proposals invent people; this talent is real.");
   const brief = str(body.brief, 4000);
   if (!brief) throw httpError(400, "Write a brief: a kind of brand or audience.");
-  const count = Math.min(Math.max(Number(body.count) || 3, 1), 8);
+  const count = Math.min(Math.max(Number(body.count) || 3, 2), 3); // the craft note: two or three
   const p = insert("proposals", { id: newId("prop"), talent_id: t.id, brief, created_at: now() });
   const job = enqueue("propose_talents", t.id, { proposalId: p.id, brief, count });
   update("proposals", p.id, { job_id: job.id });
@@ -172,23 +187,42 @@ on("POST", "/api/proposals/:id/choose", ({ params, body }) => {
   logEvent(t.id, "proposal.chosen", { name: o.name, proposalId: p.id, index: Number(body.index), previousName: t.name || null });
   return { ok: true };
 });
-on("POST", "/api/talents/:id/image-prompt", ({ params, body }) => {
+on("POST", "/api/talents/:id/face-prompt", ({ params, body }) => {
   const t = loadTalent(params.id);
   assertOrigin(t); assertUnlocked(t);
-  if (!t.life) throw httpError(400, "Write (or pick) their life first; the prompt is drawn from it.");
+  if (!t.life) throw httpError(400, "Write (or pick) their life first; the face is drawn from it.");
   const refs = (body.refs || []).filter(Boolean);
-  const row = insert("image_prompts", { id: newId("ipr"), talent_id: t.id, layout: str(body.layout, 4000) || DEFAULT_LAYOUT, notes: str(body.notes, 4000), created_at: now() });
   if (refs.length) assertPictureAllowed(t, "anthropic");
-  const job = enqueue("image_prompt", t.id, { promptId: row.id, layout: row.layout, notes: row.notes, refs });
+  const row = insert("image_prompts", { id: newId("ipr"), talent_id: t.id, kind: "face", notes: str(body.notes, 4000), created_at: now() });
+  const job = enqueue("face_prompt", t.id, { promptId: row.id, notes: row.notes, refs });
   update("image_prompts", row.id, { job_id: job.id });
   return { job: jobView(job) };
 });
-function checkDrawAllowed(t, refs) {
+on("POST", "/api/talents/:id/sheet-prompt", ({ params, body }) => {
+  const t = loadTalent(params.id);
+  assertOrigin(t); assertUnlocked(t);
+  const faceId = str(body.face_id, 40);
+  if (faceId) {
+    const img = live("images", faceId);
+    if (img.talent_id !== t.id) throw httpError(400, "That picture belongs to another talent.");
+    assertPictureAllowed(t, "anthropic");
+  } else if (!t.life) throw httpError(400, "Pick a face, or write their life first.");
+  const row = insert("image_prompts", { id: newId("ipr"), talent_id: t.id, kind: "sheet", face_id: faceId, notes: str(body.notes, 4000), created_at: now() });
+  const job = enqueue("sheet_fill", t.id, { promptId: row.id, notes: row.notes });
+  update("image_prompts", row.id, { job_id: job.id });
+  return { job: jobView(job) };
+});
+async function checkDrawAllowed(t, refs, tool) {
   assertOrigin(t); assertUnlocked(t);
   if (t.withdrawn_at) throw httpError(403, "This talent is withdrawn.");
+  if (!TOOLS.includes(tool)) throw httpError(400, "Tool is codex, agy or free.");
+  if (tool === "agy") {
+    const st = await agyStatus();
+    if (!st.available) throw httpError(409, `Nano Banana is unavailable: ${st.reason} Codex is available instead.`);
+  }
   if (t.origin === "real") {
     if (t.consent_level === 1) throw httpError(403, "Consent level 1: no generated pictures for this talent.");
-    assertPictureAllowed(t, "openai");
+    assertPictureAllowed(t, tool === "agy" ? "google" : "openai");
   }
   for (const id of refs) {
     const img = live("images", id);
@@ -197,28 +231,36 @@ function checkDrawAllowed(t, refs) {
     if (!c.ok) throw httpError(409, `Reference ${id}: ${c.reason}`);
   }
 }
-on("POST", "/api/talents/:id/draw", ({ params, body }) => {
+on("POST", "/api/talents/:id/draw", async ({ params, body }) => {
   const t = loadTalent(params.id);
   const refs = (body.refs || []).filter(Boolean);
-  checkDrawAllowed(t, refs);
+  const tool = body.tool || "codex";
+  await checkDrawAllowed(t, refs, tool);
+  const kind = ["face", "sheet", "free"].includes(body.kind) ? body.kind : "free";
   const base = str(body.prompt, 12000);
   if (!base) throw httpError(400, "The prompt is empty.");
-  const prompt = body.prettify === true ? base : `${base}\n\n${ANTI_PRETTIFY}`;
+  // The sheet prompt carries its own "Do not beautify" sentence; elsewhere the line is added unless switched off.
+  const prompt = body.prettify === true || kind === "sheet" ? base : `${base}\n\n${ANTI_PRETTIFY}`;
   const count = Math.min(Math.max(Number(body.count) || 1, 1), 6);
   const jobs = [];
-  for (let i = 0; i < count; i++) jobs.push(jobView(enqueue("draw", t.id, { prompt, refs })));
-  logEvent(t.id, "draw.requested", { count, refs });
+  for (let i = 0; i < count; i++) jobs.push(jobView(enqueue("draw", t.id, { prompt, refs, tool, kind })));
+  logEvent(t.id, "draw.requested", { count, refs, tool, kind });
   return { jobs };
 });
-on("POST", "/api/images/:id/edit", ({ params, body }) => {
+on("POST", "/api/images/:id/edit", async ({ params, body }) => {
   const img = live("images", params.id);
   const t = loadTalent(img.talent_id);
-  checkDrawAllowed(t, [img.id]);
-  const change = str(body.change, 2000);
-  if (!change) throw httpError(400, "Say the one thing to change.");
-  let prompt = `Keep everything exactly as it is in the reference picture; change only this: ${change}`;
+  const tool = body.tool || "codex";
+  await checkDrawAllowed(t, [img.id], tool);
+  const changes = (body.changes || []).map((c) => str(c, 2000)).filter(Boolean);
+  if (!changes.length) throw httpError(400, "Say the one thing to change.");
+  if (changes.length > 3) throw httpError(400, "Up to three changes; beyond three it is a new picture.");
+  const sheet = img.kind === "sheet";
+  const closeUp = !!body.closeUp && sheet;
+  let prompt = editPrompt({ sheet, keep: str(body.keep, 2000) || DEFAULT_KEEP, changes, closeUp, nowhere: str(body.nowhere, 500) });
   if (body.prettify !== true) prompt += `\n\n${ANTI_PRETTIFY}`;
-  const job = enqueue("draw", t.id, { prompt, refs: [img.id], parentId: img.id, instruction: change });
+  const instruction = closeUp ? `close-up only: ${changes.join("; ")}` : changes.join("; ");
+  const job = enqueue("draw", t.id, { prompt, refs: [img.id], parentId: img.id, instruction, tool, kind: img.kind || "free" });
   return { job: jobView(job) };
 });
 on("POST", "/api/talents/:id/images", ({ params, body }) => {
@@ -317,9 +359,15 @@ on("DELETE", "/api/exclusivities/:id", ({ params }) => {
 });
 
 // ---- jobs ----
-on("POST", "/api/jobs/:id/retry", ({ params }) => {
+on("POST", "/api/jobs/:id/retry", async ({ params, body }) => {
   const j = live("jobs", params.id);
   if (j.status !== "failed") throw httpError(400, "Only a failed job can be retried.");
-  update("jobs", j.id, { status: "queued", error: null, finished_at: null });
+  const payload = JSON.parse(j.payload);
+  if (j.kind === "draw" && body.tool) {
+    if (!TOOLS.includes(body.tool)) throw httpError(400, "Tool is codex, agy or free.");
+    await checkDrawAllowed(loadTalent(j.talent_id), payload.refs || [], body.tool);
+    payload.tool = body.tool;
+  }
+  update("jobs", j.id, { status: "queued", error: null, finished_at: null, payload: JSON.stringify(payload) });
   return { ok: true };
 });

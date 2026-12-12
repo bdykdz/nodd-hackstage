@@ -255,10 +255,10 @@ function lifePanel(t, locked) {
     h("section", { class: "panel" },
       h("div", { class: "panel-head" }, h("h2", {}, "Or ask for proposals")),
       t.origin === "real" ? h("p", { class: "muted" }, "This talent is a real person; proposals invent people.") : h("div", {},
-        h("p", { class: "muted small" }, "Describe a kind of brand or audience. Claude proposes a few invented talents; you pick one (it fills Who and their life)."),
+        h("p", { class: "muted small" }, "Describe a kind of brand or audience. Claude proposes two or three invented talents, each as a short life; you pick one (it fills Who and their life)."),
         field(bk, "", { area: true, rows: 5, placeholder: "e.g. A Romanian discount supermarket wants someone 35–55-year-olds in small towns trust about food…" }),
         h("div", { class: "row", style: "margin-top:10px" },
-          h("label", { class: "inline" }, "How many", h("select", { "data-key": ck, onchange: (e) => { drafts[ck] = e.target.value; } }, [2, 3, 4, 5, 6].map((n) => h("option", { value: n, selected: String(n) === val(ck, "3") }, n)))),
+          h("label", { class: "inline" }, "How many", h("select", { "data-key": ck, onchange: (e) => { drafts[ck] = e.target.value; } }, [2, 3].map((n) => h("option", { value: n, selected: String(n) === val(ck, "3") }, n)))),
           h("button", { class: "accent", disabled: locked, onclick: () => act(() => api("POST", `/api/talents/${t.id}/proposals`, { brief: val(bk), count: Number(val(ck, "3")) }), "Asked Claude") }, "Propose talents")),
         jobLines(["propose_talents"])),
       latest?.options ? proposalsView(t, latest) : null,
@@ -277,42 +277,85 @@ function proposalsView(t, p) {
         act(() => api("POST", `/api/proposals/${p.id}/choose`, { index: i }).then(() => clear(`life:${t.id}`)), `Picked ${o.name}`);
       } }, p.chosen === i ? "Picked" : "Pick this one")))));
 }
-function picturePanel(t, locked) {
-  const lk = `layout:${t.id}`, nk = `notes:${t.id}`, pk = `prompt:${t.id}`, nn = `count:${t.id}`;
-  const refs = (ui[`refs:${t.id}`] ||= new Set());
-  const latestPrompt = data.imagePrompts.find((p) => p.text);
-  // When Claude's prompt arrives and the user hasn't typed one, show it.
-  if (latestPrompt && ui[`seenPrompt:${t.id}`] !== latestPrompt.id && !(pk in drafts && drafts[pk])) {
-    drafts[pk] = latestPrompt.text; ui[`seenPrompt:${t.id}`] = latestPrompt.id;
-  }
+let TOOLS = null;
+async function loadTools(fresh = false) {
+  try { TOOLS = await api("GET", `/api/tools${fresh ? "?fresh=1" : ""}`); } catch { TOOLS = null; }
+  render();
+}
+const TOOL_LABEL = { codex: "Codex", agy: "Nano Banana", free: "Whichever is free" };
+function toolPicker(key) {
+  const cur = val(key, "codex");
+  const st = (k) => (k === "free" ? { available: TOOLS?.codex?.available || TOOLS?.agy?.available } : TOOLS?.[k]);
+  return h("div", { class: "row small" }, h("span", { class: "muted" }, "Draw with"),
+    ["codex", "agy", "free"].map((k) => h("label", { class: "inline small", title: k === "free" ? "Codex first; if it is out of quota, Nano Banana (the switch is shown on the picture)" : (st(k)?.reason || "") },
+      h("input", { type: "radio", name: key, checked: cur === k, disabled: k === "agy" && !st(k)?.available, onchange: () => { drafts[key] = k; } }),
+      TOOL_LABEL[k], k !== "free" && TOOLS && !st(k)?.available ? h("span", { class: "muted" }, " (unavailable)") : null)));
+}
+function toolNotice() {
+  if (!TOOLS) return null;
+  const msgs = [];
+  if (!TOOLS.codex.available) msgs.push(`Codex unavailable: ${TOOLS.codex.reason}`);
+  if (!TOOLS.agy.available) msgs.push(`Nano Banana: ${TOOLS.agy.reason}`);
+  return msgs.length ? h("div", { class: "muted small", style: "margin-top:6px" }, msgs.join(" · "), " ",
+    h("button", { class: "ghost small", onclick: () => loadTools(true) }, "check again")) : null;
+}
+function promptEditor(t, kind, locked, { refs, countDefault }) {
+  const pk = `prompt:${t.id}:${kind}`, nn = `count:${t.id}:${kind}`, tk = `tool:${t.id}`;
+  const latest = data.imagePrompts.find((p) => p.kind === kind && p.text);
+  if (latest && ui[`seen:${pk}`] !== latest.id && !(pk in drafts && drafts[pk])) { drafts[pk] = latest.text; ui[`seen:${pk}`] = latest.id; }
   const keepAsIs = ui[`keep:${t.id}`] ?? true;
+  return h("div", {},
+    h("label", {}, "Prompt — sent to the image tool verbatim (edit freely)"),
+    field(pk, "", { area: true, rows: kind === "sheet" ? 14 : 8, placeholder: "Claude’s prompt lands here, or write your own." }),
+    kind === "sheet" ? h("p", { class: "muted small" }, "The sheet prompt already says “Do not beautify…”.")
+      : h("label", { class: "inline", style: "margin-top:8px" }, h("input", { type: "checkbox", checked: keepAsIs, onchange: (e) => { ui[`keep:${t.id}`] = e.target.checked; } }),
+        "Add: don’t make them more beautiful, symmetrical or younger"),
+    toolPicker(tk),
+    h("div", { class: "row", style: "margin-top:8px" },
+      h("label", { class: "inline" }, "Versions", h("select", { onchange: (e) => { drafts[nn] = e.target.value; } }, [1, 2, 3, 4].map((n) => h("option", { value: n, selected: String(n) === val(nn, String(countDefault)) }, n)))),
+      h("button", { class: "accent", disabled: locked, onclick: () => act(() => api("POST", `/api/talents/${t.id}/draw`, {
+        prompt: val(pk), count: Number(val(nn, String(countDefault))), refs, kind, tool: val(tk, "codex"), prettify: !(ui[`keep:${t.id}`] ?? true),
+      }), "Drawing — about a minute or two each") }, "Draw")));
+}
+function picturePanel(t, locked) {
+  if (!TOOLS && !ui.toolsLoading) { ui.toolsLoading = 1; loadTools(); }
+  const fk = `facenotes:${t.id}`, sk = `sheetnotes:${t.id}`, face = `face:${t.id}`;
+  const faces = data.images.filter((i) => i.check.ok && (i.kind === "face" || i.kind === "upload"));
+  const byId = Object.fromEntries(data.images.map((i, n) => [i.id, data.images.length - n]));
+  const picked = val(face, faces[0]?.id || "");
   return h("section", { class: "panel", style: "margin-top:16px" },
-    h("div", { class: "panel-head" }, h("h2", {}, "Draw candidate pictures"),
-      h("span", { class: "muted small" }, "Claude writes the prompt from their life and the layout; you edit it; Codex draws (ChatGPT plan, no extra cost).")),
-    h("div", { class: "cols" },
-      h("div", {},
-        h("label", {}, "Layout (change it freely)"), field(lk, META.defaultLayout, { area: true, rows: 5 }),
-        h("label", {}, "Notes for Claude (optional)"), field(nk, "", { area: true, rows: 2, placeholder: "Anything you want in or out" }),
-        refs.size ? h("p", { class: "small muted", style: "margin-top:8px" }, `${refs.size} reference picture(s) selected below — Claude and Codex will see them.`) : null,
-        h("button", { style: "margin-top:10px", disabled: locked || !t.life, title: t.life ? "" : "Write or pick their life first",
-          onclick: () => act(() => api("POST", `/api/talents/${t.id}/image-prompt`, { layout: val(lk, META.defaultLayout), notes: val(nk), refs: [...refs] }), "Claude is writing the prompt") }, "Ask Claude to write the prompt"),
-        jobLines(["image_prompt"])),
-      h("div", {},
-        h("label", {}, "Image prompt — sent to the image model verbatim"),
-        field(pk, "", { area: true, rows: 11, placeholder: "Claude’s prompt lands here, or write your own." }),
-        h("label", { class: "inline", style: "margin-top:8px" }, h("input", { type: "checkbox", checked: keepAsIs, onchange: (e) => { ui[`keep:${t.id}`] = e.target.checked; } }),
-          "Tell it not to make them more beautiful, symmetrical or younger"),
-        h("div", { class: "row", style: "margin-top:8px" },
-          h("label", { class: "inline" }, "Candidates", h("select", { onchange: (e) => { drafts[nn] = e.target.value; } }, [1, 2, 3, 4, 5, 6].map((n) => h("option", { value: n, selected: String(n) === val(nn, "3") }, n)))),
-          h("button", { class: "accent", disabled: locked, onclick: () => act(() => api("POST", `/api/talents/${t.id}/draw`, { prompt: val(pk), count: Number(val(nn, "3")), refs: [...refs], prettify: !(ui[`keep:${t.id}`] ?? true) }), "Drawing — each picture takes a minute or two") }, "Draw")))));
+    h("div", { class: "panel-head" }, h("h2", {}, "Pictures"),
+      h("span", { class: "muted small" }, "Face candidates first, from the life; you pick one by eye; then the character sheet is built from it. Claude can open your avatar notes.")),
+    toolNotice(),
+    h("div", { class: "cols", style: "margin-top:10px" },
+      h("div", { class: "panel", style: "background:#fff" },
+        h("h3", {}, "1 · Face candidates"),
+        h("label", {}, "Notes for Claude (optional)"), field(fk, "", { area: true, rows: 2 }),
+        h("button", { style: "margin-top:8px", disabled: locked || !t.life, title: t.life ? "" : "Write or pick their life first",
+          onclick: () => act(() => api("POST", `/api/talents/${t.id}/face-prompt`, { notes: val(fk) }), "Claude is writing the face prompt") }, "Ask Claude for the face prompt"),
+        jobLines(["face_prompt"]),
+        promptEditor(t, "face", locked, { refs: [], countDefault: 2 })),
+      h("div", { class: "panel", style: "background:#fff" },
+        h("h3", {}, "2 · Character sheet"),
+        h("label", {}, "Built from"),
+        h("select", { onchange: (e) => { drafts[face] = e.target.value; render(); } },
+          faces.map((i) => h("option", { value: i.id, selected: picked === i.id }, `v${byId[i.id]} · ${i.kind === "upload" ? "uploaded" : "face"}${i.instruction ? " (edited)" : ""}`)),
+          h("option", { value: "", selected: picked === "" }, "No face — from the life only")),
+        picked ? h("img", { src: `/media/${picked}`, style: "max-height:120px;margin-top:8px;border-radius:6px;cursor:zoom-in", onclick: () => lightbox(`/media/${picked}`) }) : null,
+        h("label", {}, "Notes for Claude (optional)"), field(sk, "", { area: true, rows: 2 }),
+        h("button", { style: "margin-top:8px", disabled: locked || (!picked && !t.life),
+          onclick: () => act(() => api("POST", `/api/talents/${t.id}/sheet-prompt`, { face_id: picked || null, notes: val(sk) }), "Claude is filling the sheet prompt") }, "Ask Claude to fill your sheet prompt"),
+        jobLines(["sheet_fill"]),
+        promptEditor(t, "sheet", locked, { refs: picked ? [picked] : [], countDefault: 2 }))));
 }
 function galleryPanel(t, locked) {
   const refs = (ui[`refs:${t.id}`] ||= new Set());
   const pending = data.jobs.filter((j) => j.kind === "draw" && (j.status === "queued" || j.status === "running" || (j.status === "failed" && !ui[`dismiss:${j.id}`])));
   const byId = Object.fromEntries(data.images.map((i, n) => [i.id, data.images.length - n]));
   return h("section", { class: "panel", style: "margin-top:16px" },
-    h("div", { class: "panel-head" }, h("h2", {}, "Pictures"),
+    h("div", { class: "panel-head" }, h("h2", {}, "Versions"),
       h("span", { class: "muted small" }, "Every picture is a new version. Nothing is overwritten."), h("div", { class: "spacer" }),
+      (ui.compare?.size || 0) > 0 ? h("button", { onclick: () => compareView([...ui.compare]) }, `Compare ${ui.compare.size} side by side`) : null,
       uploadControl(t, locked)),
     !data.images.length && !pending.length ? h("p", { class: "muted" }, "No pictures yet.") : null,
     h("div", { class: "gallery" },
@@ -320,32 +363,59 @@ function galleryPanel(t, locked) {
         ? h("div", { class: "tile failed" }, h("div", { class: "pic" }, j.error),
           h("div", { class: "info" }, h("div", { class: "row" },
             h("button", { onclick: () => act(() => api("POST", `/api/jobs/${j.id}/retry`)) }, "Retry"),
+            h("button", { onclick: () => act(() => api("POST", `/api/jobs/${j.id}/retry`, { tool: (j.payload.tool === "agy" ? "codex" : "agy") })) }, `Retry with ${j.payload.tool === "agy" ? "Codex" : "Nano Banana"}`),
             h("button", { class: "ghost", onclick: () => { ui[`dismiss:${j.id}`] = 1; render(); } }, "Dismiss"))))
         : h("div", { class: "tile pending" }, h("div", { class: "pic" }, h("div", {}, h("div", { class: "spin", style: "margin:0 auto 8px" }),
-          j.status === "queued" ? "Waiting for a free slot" : `Drawing · ${ago(j.started_at)}`, j.payload.instruction ? h("div", { class: "small" }, `change only: ${j.payload.instruction}`) : null)),
+          j.status === "queued" ? "Waiting for a free slot" : `${TOOL_LABEL[j.payload.tool || "codex"]} · ${j.payload.kind || ""} · ${ago(j.started_at)}`, j.payload.instruction ? h("div", { class: "small" }, `change only: ${j.payload.instruction}`) : null)),
           h("div", { class: "info muted" }, j.payload.parentId ? `Edit of v${byId[j.payload.parentId] || "?"}` : "New candidate"))),
       data.images.map((img) => imageTile(t, img, refs, byId, locked))));
 }
+function compareView(ids) {
+  const lb = h("div", { class: "lightbox compare", onclick: (e) => { if (e.target === lb) lb.remove(); } },
+    h("div", { class: "compare-row" }, ids.map((id) => h("figure", {}, h("img", { src: `/media/${id}` }),
+      h("figcaption", {}, (data.images.find((i) => i.id === id) || {}).instruction || id)))),
+    h("button", { class: "close", onclick: () => lb.remove() }, "Close"));
+  document.body.append(lb);
+}
+const KIND_LABEL = { face: "face", sheet: "sheet", free: "picture", upload: "uploaded" };
 function imageTile(t, img, refs, byId, locked) {
   const isAvatar = t.avatar_image_id === img.id;
-  const ek = `edit:${img.id}`;
+  const k = (f) => `edit:${img.id}:${f}`;
+  const cmp = (ui.compare ||= new Set());
   if (!img.check.ok) return h("div", { class: "tile broken" }, h("div", { class: "pic" }, `v${byId[img.id]} refused: ${img.check.reason}`),
     h("div", { class: "info mono" }, `sha256 ${img.sha256.slice(0, 16)}…`));
+  const editOpen = ui[k("open")];
+  const nChanges = ui[k("n")] || 1;
+  const sheet = img.kind === "sheet";
+  const sendEdit = () => act(() => api("POST", `/api/images/${img.id}/edit`, {
+    keep: val(k("keep"), META.defaultKeep), changes: [1, 2, 3].slice(0, nChanges).map((n) => val(k(`c${n}`))),
+    nowhere: val(k("nowhere")), closeUp: !!ui[k("close")], tool: val(`tool:${t.id}`, "codex"), prettify: !(ui[`keep:${t.id}`] ?? true),
+  }).then(() => { clear(k("c1"), k("c2"), k("c3"), k("nowhere")); ui[k("open")] = false; }), "Drawing the edit");
   return h("div", { class: `tile${isAvatar ? " is-avatar" : ""}` },
     h("div", { class: "pic" }, h("img", { src: `/media/${img.id}`, loading: "lazy", onclick: () => lightbox(`/media/${img.id}`) })),
     h("div", { class: "info" },
       h("div", { class: "row" },
-        h("strong", {}, `v${byId[img.id]}`), isAvatar ? h("span", { class: "badge avatar" }, "Avatar") : null,
-        h("span", { class: "muted" }, img.source === "upload" ? "uploaded" : "drawn", img.parent_id ? ` · edit of v${byId[img.parent_id] || "?"}` : "", ` · ${fmtTime(img.created_at)}`)),
+        h("strong", {}, `v${byId[img.id]}`), h("span", { class: "badge" }, KIND_LABEL[img.kind] || img.kind), isAvatar ? h("span", { class: "badge avatar" }, "Avatar") : null,
+        h("span", { class: "muted" }, img.tool === "upload" ? "" : TOOL_LABEL[img.tool] || img.tool, img.parent_id ? ` · edit of v${byId[img.parent_id] || "?"}` : "", ` · ${fmtTime(img.created_at)}`)),
       img.instruction ? h("div", {}, "Changed only: ", h("em", {}, img.instruction)) : null,
       img.note ? h("div", { class: "muted" }, img.note) : null,
       h("div", { class: "row" },
         isAvatar ? null : h("button", { class: "primary", disabled: locked, onclick: () => act(() => api("POST", `/api/talents/${t.id}/avatar`, { image_id: img.id }), "Avatar chosen") }, "Use as avatar"),
-        h("label", { class: "inline small" }, h("input", { type: "checkbox", checked: refs.has(img.id), onchange: (e) => { e.target.checked ? refs.add(img.id) : refs.delete(img.id); render(); } }), "reference")),
-      h("div", { class: "row" },
-        h("div", { class: "grow" }, field(ek, "", { placeholder: "Keep everything; change only…" })),
-        h("button", { disabled: locked, onclick: () => act(() => api("POST", `/api/images/${img.id}/edit`, { change: val(ek), prettify: !(ui[`keep:${t.id}`] ?? true) }).then(() => clear(ek)), "Drawing the change") }, "Change")),
-      img.prompt ? h("details", {}, h("summary", {}, "Prompt"), h("pre", {}, img.prompt)) : null,
+        h("button", { disabled: locked, onclick: () => { ui[k("open")] = !editOpen; render(); } }, editOpen ? "Close edit" : "Edit"),
+        h("label", { class: "inline small" }, h("input", { type: "checkbox", checked: cmp.has(img.id), onchange: (e) => { e.target.checked ? cmp.add(img.id) : cmp.delete(img.id); render(); } }), "compare")),
+      editOpen ? h("div", { class: "edit-form" },
+        h("label", {}, "Keep everything exactly as it is:"), field(k("keep"), META.defaultKeep, { area: true, rows: 2 }),
+        sheet ? h("label", { class: "inline small" }, h("input", { type: "checkbox", checked: !!ui[k("close")], onchange: (e) => { ui[k("close")] = e.target.checked; render(); } }), "Change only the large head-and-shoulders view on the left") : null,
+        [1, 2, 3].slice(0, nChanges).map((n) => h("div", {}, h("label", {}, nChanges === 1 ? (ui[k("close")] ? "What to change in the close-up:" : "Change only one thing:") : `Change ${n}:`),
+          field(k(`c${n}`), "", { placeholder: n === 1 ? "precisely, in every view where it appears" : "" }))),
+        h("div", { class: "row small" },
+          nChanges < 3 && !ui[k("close")] ? h("button", { class: "ghost", onclick: () => { ui[k("n")] = nChanges + 1; render(); } }, "+ another change") : null,
+          nChanges > 1 ? h("button", { class: "ghost", onclick: () => { ui[k("n")] = nChanges - 1; render(); } }, "− one change") : null,
+          nChanges === 3 ? h("span", { class: "muted" }, "Beyond three it is a new picture.") : null),
+        h("label", {}, "Must be nowhere (optional)"), field(k("nowhere"), "", { placeholder: "e.g. No bones anywhere." }),
+        h("button", { class: "accent", style: "margin-top:8px", disabled: locked, onclick: sendEdit }, `Draw the edit with ${TOOL_LABEL[val(`tool:${t.id}`, "codex")]}`)) : null,
+      img.prompt ? h("details", {}, h("summary", {}, "Prompt and references"), h("pre", {}, img.prompt),
+        img.refs?.length ? h("div", { class: "small muted" }, "References: ", img.refs.map((r) => `v${byId[r] || r}`).join(", ")) : null) : null,
       h("div", { class: "mono muted" }, `sha256 ${img.sha256.slice(0, 16)}…`)));
 }
 function uploadControl(t, locked) {
@@ -449,11 +519,13 @@ const EVENT_TEXT = {
   "talent.reinstated": () => "Reinstated",
   "consent.added": (d) => `Consent from ${d.granted_by} until ${d.until} (${d.providers.join(", ")})`,
   "consent.revoked": () => "Consent revoked",
-  "proposals.ready": (d) => `Claude proposed ${d.count} talents (≈ ${usd(d.usd)})`,
+  "proposals.ready": (d) => `Claude proposed ${d.count} talents (≈ ${usd(d.usd)})${d.opened?.length ? ` · opened notes: ${d.opened.join(", ")}` : ""}`,
   "proposal.chosen": (d) => `Picked proposal “${d.name}”${d.previousName ? ` (was “${d.previousName}”)` : ""}`,
   "image_prompt.ready": (d) => `Claude wrote an image prompt (≈ ${usd(d.usd)})`,
-  "draw.requested": (d) => `Asked for ${d.count} picture(s)`,
-  "image.drawn": (d) => `Picture drawn (${d.images.length})`,
+  "face_prompt.ready": (d) => `Claude wrote the face prompt (≈ ${usd(d.usd)})${d.opened?.length ? ` · opened notes: ${d.opened.join(", ")}` : ""}`,
+  "sheet_prompt.ready": (d) => `Claude filled the sheet prompt${d.fromFace ? " from the picked face" : ""} (≈ ${usd(d.usd)})${d.opened?.length ? ` · opened notes: ${d.opened.join(", ")}` : ""}`,
+  "draw.requested": (d) => `Asked for ${d.count} ${d.kind || ""} picture(s)${d.tool ? ` with ${TOOL_LABEL[d.tool]}` : ""}`,
+  "image.drawn": (d) => `${d.kind || "Picture"} drawn${d.tool ? ` with ${TOOL_LABEL[d.tool]}` : ""}${d.note ? ` — ${d.note}` : ""}`,
   "image.edited": (d) => `Picture edited — changed only: ${d.instruction}`,
   "image.uploaded": () => "Picture uploaded",
   "avatar.chosen": () => "Avatar picture chosen",

@@ -1,7 +1,27 @@
 // Claude Opus 5.5 calls: always dated, structured JSON out, cost written to the ledger.
 import Anthropic from "@anthropic-ai/sdk";
 import { insert, newId, now } from "./db.js";
+import fs from "node:fs";
+import path from "node:path";
 import { today } from "./dates.js";
+import { ROOT } from "./env.js";
+
+// Craft notes the user wrote. Models may open them through a tool; they are never pasted into instructions.
+export const NOTES = {
+  avatars: { file: "docs/craft/avatars.md", about: "Building an avatar: lives before looks, face candidates, the character sheet prompt, supporting people, editing instead of redrawing, what to look for, the image tools." },
+};
+function notesTool(names) {
+  return {
+    name: "open_notes",
+    description: `Open one of the user's craft notes. They are notes you may read when they would help, not rules to apply mechanically. Available: ${names.map((n) => `${n} — ${NOTES[n].about}`).join(" | ")}`,
+    input_schema: { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string", enum: names } } },
+  };
+}
+function readNote(name) {
+  const n = NOTES[name];
+  if (!n) return `No note called ${name}.`;
+  return fs.readFileSync(path.join(ROOT, n.file), "utf8");
+}
 
 export const MODEL = "claude-opus-5-5";
 // USD per million tokens (input, output, cache read, cache write 5m). Thinking is billed as output.
@@ -27,19 +47,41 @@ function priceOf(model, u) {
  * Ask Claude for JSON matching `schema`. `content` is a user content array (text and images).
  * Every call starts its system prompt with today's date.
  */
-export async function askJSON({ system, content, schema, purpose, talentId, jobId, effort = "high" }) {
-  const stream = getClient().beta.messages.stream({
-    model: MODEL,
-    max_tokens: 32000,
-    betas: ["server-side-fallback-2026-07-01"],
-    fallbacks: "default",
-    thinking: { type: "adaptive" },
-    output_config: { effort, format: { type: "json_schema", schema } },
-    system: `Today's date is ${today()}. Anything dated before today has ended.\n\n${system}`,
-    messages: [{ role: "user", content }],
-  });
-  const msg = await stream.finalMessage();
-  // Bill each model that actually ran (fallbacks show up in usage.iterations).
+export async function askJSON({ system, content, schema, purpose, talentId, jobId, effort = "high", notes = [] }) {
+  const messages = [{ role: "user", content }];
+  const tools = notes.length ? [notesTool(notes)] : undefined;
+  const opened = [];
+  let total = 0, msg;
+  for (let turn = 0; turn < 6; turn++) {
+    const stream = getClient().beta.messages.stream({
+      model: MODEL,
+      max_tokens: 32000,
+      betas: ["server-side-fallback-2026-07-01"],
+      fallbacks: "default",
+      thinking: { type: "adaptive" },
+      output_config: { effort, format: { type: "json_schema", schema } },
+      system: `Today's date is ${today()}. Anything dated before today has ended.\n\n${system}`,
+      messages,
+      ...(tools ? { tools } : {}),
+    });
+    msg = await stream.finalMessage();
+    total += bill(msg, { purpose, talentId, jobId });
+    if (msg.stop_reason === "refusal") throw new Error(`Claude declined (${msg.stop_details?.category || "no category"}): ${msg.stop_details?.explanation || ""}`);
+    if (msg.stop_reason === "max_tokens") throw new Error("Claude ran out of output room; try again with a shorter request.");
+    if (msg.stop_reason !== "tool_use") break;
+    messages.push({ role: "assistant", content: msg.content });
+    const results = msg.content.filter((b) => b.type === "tool_use").map((b) => {
+      opened.push(b.input?.name);
+      return { type: "tool_result", tool_use_id: b.id, content: b.name === "open_notes" ? readNote(b.input?.name) : `Unknown tool ${b.name}`, is_error: b.name !== "open_notes" };
+    });
+    messages.push({ role: "user", content: results });
+  }
+  const text = msg.content.filter((b) => b.type === "text").map((b) => b.text).join("");
+  return { data: JSON.parse(text), usd: total, model: msg.model, opened };
+}
+
+/** Writes each model that ran (fallbacks show up in usage.iterations) to the ledger; returns USD. */
+function bill(msg, { purpose, talentId, jobId }) {
   const its = msg.usage.iterations?.length ? msg.usage.iterations : [msg.usage];
   let usd = 0;
   for (const it of its) {
@@ -52,10 +94,7 @@ export async function askJSON({ system, content, schema, purpose, talentId, jobI
       cache_read: it.cache_read_input_tokens, cache_write: it.cache_creation_input_tokens, usd: c,
     });
   }
-  if (msg.stop_reason === "refusal") throw new Error(`Claude declined (${msg.stop_details?.category || "no category"}): ${msg.stop_details?.explanation || ""}`);
-  if (msg.stop_reason === "max_tokens") throw new Error("Claude ran out of output room; try again with a shorter request.");
-  const text = msg.content.filter((b) => b.type === "text").map((b) => b.text).join("");
-  return { data: JSON.parse(text), usd, model: msg.model };
+  return usd;
 }
 
 export function imageBlock(buf, mime) {

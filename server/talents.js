@@ -12,6 +12,7 @@ export const SECTIONS = {
 export const PROVIDERS = {
   anthropic: "Anthropic (Claude: reads pictures, writes text)",
   openai: "OpenAI (Codex / ChatGPT image generation)",
+  google: "Google (Nano Banana image generation through agy)",
   openrouter: "OpenRouter (video models)",
   elevenlabs: "ElevenLabs (voice)",
 };

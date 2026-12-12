@@ -3,12 +3,19 @@ import fs from "node:fs";
 import { all, insert, logEvent, newId, now, one, run, update } from "./db.js";
 import { askJSON, imageBlock } from "./claude.js";
 import { codexDraw } from "./codex.js";
+import { agyDraw, agyStatus } from "./agy.js";
+import { sheetPrompt } from "./prompts.js";
 import { imagePath, readVerified, storeImage } from "./media.js";
 import { SECTIONS, assertPictureAllowed, loadTalent, talentContext } from "./talents.js";
 
-const LANES = { claude: 3, codex: 2 };
-const laneOf = (kind) => (kind === "draw" ? "codex" : "claude");
-const active = { claude: 0, codex: 0 };
+const LANES = { claude: 3, codex: 2, agy: 1 };
+const active = { claude: 0, codex: 0, agy: 0 };
+const TOOL = "COALESCE(json_extract(payload,'$.tool'),'codex')";
+const LANE_SQL = {
+  claude: "kind <> 'draw'",
+  codex: `kind = 'draw' AND ${TOOL} IN ('codex','free')`,
+  agy: `kind = 'draw' AND ${TOOL} = 'agy'`,
+};
 const live = new Map(); // job id -> last log line (in memory only)
 
 export function enqueue(kind, talentId, payload) {
@@ -31,8 +38,7 @@ export function startWorker() {
 function pump() {
   for (const lane of Object.keys(LANES)) {
     while (active[lane] < LANES[lane]) {
-      const kinds = lane === "codex" ? ["draw"] : Object.keys(HANDLERS).filter((k) => k !== "draw");
-      const job = one(`SELECT * FROM jobs WHERE status='queued' AND kind IN (${kinds.map(() => "?").join(",")}) ORDER BY created_at LIMIT 1`, ...kinds);
+      const job = one(`SELECT * FROM jobs WHERE status='queued' AND ${LANE_SQL[lane]} ORDER BY created_at LIMIT 1`);
       if (!job) break;
       const claimed = run("UPDATE jobs SET status='running', started_at=?, attempts=attempts+1 WHERE id=? AND status='queued'", now(), job.id).changes;
       if (!claimed) continue;
@@ -78,69 +84,119 @@ const HANDLERS = {
           life: { type: "string" }, pitch: { type: "string" },
         } } } },
     };
-    const { data, usd } = await askJSON({
-      purpose: "propose talents", talentId: p.talent_id, jobId: job.id, schema,
+    const { data, usd, opened } = await askJSON({
+      purpose: "propose talents", talentId: p.talent_id, jobId: job.id, schema, notes: ["avatars"],
       system: [
         "You work with Nodd, a content studio for whoever holds a talent's image rights (a music label, an agency, a creator).",
         "Each talent gets an AI twin who stars in short video ads, mostly for the Romanian market.",
         "You are inventing synthetic talents: fictional people who must not be, resemble or imitate any real person.",
-        "For each one write a life, not a list of features: what they do all day, what they own, what they would never wear, the specific small things that make them someone rather than a type.",
-        "Make the proposals genuinely different from one another. The person choosing between them is the user; give them real alternatives.",
+        "Propose each one as a short life. The user chooses between them.",
+        "The user's craft notes are available through open_notes.",
         "handle is a social account name starting with @. kind is artist (they make music or art) or creator (they make content). category is a short label in the user's language.",
         "pitch is one sentence on why this person fits the brief.",
       ].join("\n"),
       content: [{ type: "text", text: `Brief:\n${brief}\n\nPropose ${count} talents.` }],
     });
     run("UPDATE proposals SET options=? WHERE id=?", JSON.stringify(data.talents), proposalId);
-    logEvent(p.talent_id, "proposals.ready", { proposalId, count: data.talents.length, usd });
+    logEvent(p.talent_id, "proposals.ready", { proposalId, count: data.talents.length, usd, opened });
     return { count: data.talents.length, usd };
   },
 
-  // Life + layout -> an image prompt the user can read and edit before drawing.
-  async image_prompt({ promptId, layout, notes, refs = [] }, job) {
+  // Life -> a prompt for face candidates (the user picks one by eye; the sheet is built from it).
+  async face_prompt({ promptId, notes, refs = [] }, job) {
     const row = one("SELECT * FROM image_prompts WHERE id=?", promptId);
     const t = loadTalent(row.talent_id);
     const pics = talentPictures(t, refs);
-    const { data, usd } = await askJSON({
-      purpose: "image prompt", talentId: t.id, jobId: job.id,
+    const { data, usd, opened } = await askJSON({
+      purpose: "face prompt", talentId: t.id, jobId: job.id, notes: ["avatars"],
       schema: { type: "object", additionalProperties: false, required: ["prompt"], properties: { prompt: { type: "string" } } },
       system: [
-        "You write prompts for an image model that will draw a talent's avatar (their AI twin) for Nodd, a studio making short video ads mostly for the Romanian market.",
-        "Follow the user's layout exactly. Ground every visual choice (face, body, hair, clothes, objects, wear and tear) in the life you are given, so the picture shows this specific person and not a generic model.",
-        "If reference pictures are attached, they show this same person: describe them faithfully and say they are the references.",
-        "Write the prompt in English, ready to paste into the image model. Do not add instructions about beauty or retouching; the user controls that separately.",
+        "You write a prompt for an image model that will draw candidate pictures of a talent's face for Nodd, a studio making short video ads mostly for the Romanian market.",
+        "The user picks one candidate by eye; the character sheet is built from it afterwards. Draw the face from the life you are given.",
+        "If reference pictures are attached, they show this same person.",
+        "Write the prompt in English, ready to paste into the image model. The user adds any line about beautifying separately.",
+        "The user's craft notes are available through open_notes.",
       ].join("\n"),
-      content: [
-        ...pics,
-        { type: "text", text: `${talentContext(t)}\n\nLayout:\n${layout}${notes ? `\n\nNotes from the user:\n${notes}` : ""}` },
-      ],
+      content: [...pics, { type: "text", text: `${talentContext(t)}${notes ? `\n\nNotes from the user:\n${notes}` : ""}` }],
     });
     run("UPDATE image_prompts SET text=? WHERE id=?", data.prompt, promptId);
-    logEvent(t.id, "image_prompt.ready", { promptId, usd });
-    return { usd };
+    logEvent(t.id, "face_prompt.ready", { promptId, usd, opened });
+    return { usd, opened };
   },
 
-  // One picture through Codex. Each picture is a new version; nothing is overwritten.
-  async draw({ prompt, refs = [], parentId, instruction }, job) {
-    const t = loadTalent(job.talent_id);
-    if (t.origin === "real") assertPictureAllowed(t, "openai");
-    const refPaths = [];
-    for (const id of refs) {
-      assertPictureAllowed(t, "openai");
-      const { img } = readVerified(id); // refuses a picture whose hash changed
-      refPaths.push(imagePath(img));
+  // The user's exact sheet prompt; Claude fills only the [brackets], looking at the picked face if there is one.
+  async sheet_fill({ promptId, notes }, job) {
+    const row = one("SELECT * FROM image_prompts WHERE id=?", promptId);
+    const t = loadTalent(row.talent_id);
+    const pics = row.face_id ? talentPictures(t, [row.face_id]) : [];
+    const fromFace = !!row.face_id;
+    const shape = sheetPrompt({ noun: "[man/woman]", his: "[his/her]", him: "[him/her]", footwear: "[shoes/boots]", fromFace,
+      faceFeatures: "[the exact features that make it this face]", hairPaintMarks: "[hair, paint, marks]",
+      who: "[Who they are, in two or three sentences: their life, and why they dress as they do. Then the clothes, each piece with its material, its wear and who made it. Then build, height and silhouette in one image (\"the silhouette of a bear standing up\").]" });
+    const props = {
+      noun: { type: "string", description: "fills [man/woman]" },
+      his: { type: "string", description: "fills [his/her]" },
+      him: { type: "string", description: "fills [him/her]" },
+      footwear: { type: "string", description: "fills [shoes/boots]" },
+      who: { type: "string", description: "fills the paragraph in brackets" },
+    };
+    if (fromFace) {
+      props.face_features = { type: "string", description: "fills [the exact features that make it this face], as seen in the reference picture" };
+      props.hair_paint_marks = { type: "string", description: "fills [hair, paint, marks], as seen in the reference picture" };
     }
-    const { files } = await codexDraw({ prompt, refPaths, jobId: job.id, talentId: t.id, onLog: (l) => live.set(job.id, l) });
+    const { data, usd, opened } = await askJSON({
+      purpose: "sheet prompt", talentId: t.id, jobId: job.id, notes: ["avatars"],
+      schema: { type: "object", additionalProperties: false, required: Object.keys(props), properties: props },
+      system: [
+        "You fill in the bracketed parts of the user's character-sheet prompt for a talent's avatar. Everything outside the brackets is the user's exact wording and stays as it is; you write only the brackets.",
+        fromFace ? "The attached picture is the face the user picked; the sheet is built from it." : "There is no picked face; the sheet is drawn from the life alone.",
+        "The user's craft notes are available through open_notes.",
+        "The prompt, with its brackets:",
+        shape,
+      ].join("\n\n"),
+      content: [...pics, { type: "text", text: `${talentContext(t)}${notes ? `\n\nNotes from the user:\n${notes}` : ""}` }],
+    });
+    const text = sheetPrompt({ noun: data.noun, his: data.his, him: data.him, footwear: data.footwear, fromFace,
+      faceFeatures: data.face_features, hairPaintMarks: data.hair_paint_marks, who: data.who });
+    run("UPDATE image_prompts SET text=?, fills=? WHERE id=?", text, JSON.stringify(data), promptId);
+    logEvent(t.id, "sheet_prompt.ready", { promptId, usd, opened, fromFace });
+    return { usd, opened };
+  },
+
+  // One picture through the chosen tool. Each picture is a new version; nothing is overwritten.
+  async draw({ prompt, refs = [], parentId, instruction, tool = "codex", kind = "free" }, job) {
+    const t = loadTalent(job.talent_id);
+    if (t.origin === "real") assertPictureAllowed(t, tool === "agy" ? "google" : "openai");
+    const refPaths = refs.map((id) => imagePath(readVerified(id).img)); // refuses a picture whose hash changed
+    const onLog = (l) => live.set(job.id, l);
+    let used = tool === "agy" ? "agy" : "codex", note = null, files;
+    try {
+      files = (used === "agy" ? await agyDraw({ prompt, refPaths, jobId: job.id, talentId: t.id, onLog })
+        : await codexDraw({ prompt, refPaths, jobId: job.id, talentId: t.id, onLog })).files;
+    } catch (e) {
+      const other = used === "agy" ? "Codex" : "Nano Banana";
+      if (tool === "free" && e.quota) {
+        const st = await agyStatus({ fresh: true });
+        if (!st.available) throw new Error(`Codex is out of quota, and Nano Banana is unavailable: ${st.reason}`);
+        if (t.origin === "real") assertPictureAllowed(t, "google");
+        used = "agy";
+        note = "Codex was out of quota; drawn with Nano Banana (you chose “whichever is free”).";
+        live.set(job.id, note);
+        files = (await agyDraw({ prompt, refPaths, jobId: job.id, talentId: t.id, onLog })).files;
+      } else if (e.quota || e.unavailable) {
+        throw new Error(`${e.message} — you can retry this picture with ${other}.`);
+      } else throw e;
+    }
     const made = [];
     for (const f of files) {
       const img = storeImage(fs.readFileSync(f), {
-        talent_id: t.id, source: "codex", prompt, instruction: instruction || null,
-        parent_id: parentId || null, refs: JSON.stringify(refs), job_id: job.id,
+        talent_id: t.id, source: "generated", tool: used, kind, prompt, instruction: instruction || null,
+        parent_id: parentId || null, refs: JSON.stringify(refs), job_id: job.id, note,
       });
       made.push(img.id);
     }
-    logEvent(t.id, parentId ? "image.edited" : "image.drawn", { images: made, parentId: parentId || null, instruction: instruction || null });
-    return { images: made };
+    logEvent(t.id, parentId ? "image.edited" : "image.drawn", { images: made, kind, tool: used, parentId: parentId || null, instruction: instruction || null, note });
+    return { images: made, tool: used, note };
   },
 
   // Proposed DNA lines; the user confirms, corrects or deletes each one.
