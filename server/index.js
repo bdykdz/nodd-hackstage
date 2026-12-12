@@ -18,6 +18,7 @@ import "./scripts.js";
 import { approvalFile, exportExtra, exportFile, uploadVideo, videoFile } from "./edits.js";
 import { audioRefFile, chosenVersionFile, clipFile, pubFile, uploadAudioRef } from "./clips.js";
 import { readVerified } from "./media.js";
+import { sessionOf } from "./auth.js";
 import { startWorker } from "./jobs.js";
 import { agencyApi } from "./agency.js";
 import { authHandler } from "./auth.js";
@@ -71,6 +72,8 @@ function requestOrigin(req) {
   return { proto, host, secure: proto === "https", origin: `${proto}://${host}` };
 }
 
+const FILES = /^\/(media|clips|audio|videos|exports)\//;
+const fromTunnel = (req) => !LOOPBACK.has(req.socket.remoteAddress) || !!(req.headers["cf-ray"] || req.headers["cf-connecting-ip"] || req.headers["x-forwarded-for"]);
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://local");
   Object.assign(req, requestOrigin(req));
@@ -88,6 +91,9 @@ const server = http.createServer(async (req, res) => {
       if (await agencyApi(req, res, url, body, send)) return;
       return send(res, 200, await handleApi(req, url, body));
     }
+    // Pictures, clips, audio, uploads and exports: from outside (through the tunnel) only with the agency's session.
+    // Local requests (the server's own jobs, the tests) have no tunnel headers. /pub/ and the approver's /a/ link stay as they are.
+    if (FILES.test(url.pathname) && fromTunnel(req) && !(await sessionOf(req))) return send(res, 401, { error: "Sign in first.", key: "err.signIn", vars: {} });
     const m = url.pathname.match(/^\/media\/(img_[a-f0-9]+)$/);
     if (m) {
       const { img, buf } = readVerified(m[1]); // refuses a picture whose hash changed

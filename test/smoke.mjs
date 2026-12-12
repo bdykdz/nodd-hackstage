@@ -928,6 +928,12 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
         en.subject.includes("123456") && en.html.includes("cid:nodd-logo") && en.html.includes(">123456<") && /Your sign-in code/.test(en.html)
         && /Codul tău de intrare/.test(ro.html) && ro.text.includes("123456") && xx.html.includes("&lt;x&gt;") && /lang="en"/.test(xx.html), en.subject);
     }
+    { // files from outside (tunnel headers) need the agency's session; local requests (jobs, tests) don't
+      const out = await fetch(`${B}/media/img_000000000000`, { headers: { "cf-ray": "smoke" } });
+      const signed = await fetch(`${B}/media/img_000000000000`, { headers: { "cf-ray": "smoke", cookie } });
+      const local = await fetch(`${B}/exports/exp_000000000000`);
+      check("pictures and films from outside need the session; from this machine they don't", out.status === 401 && signed.status === 404 && local.status === 404, `${out.status} ${signed.status} ${local.status}`);
+    }
     await A("POST", "/auth/sign-out", {}, cookie);
     check("…and signing out ends the session", (await A("GET", "/agency/me", null, cookie)).status === 401);
   }
