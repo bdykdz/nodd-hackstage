@@ -47,6 +47,8 @@ on("PUT", "/api/activations/:id/film", async ({ params, body }) => {
   update("activations", a.id, { film: JSON.stringify(next), updated_at: now() });
   return filmOf(live("activations", a.id));
 });
+/** A conversation's pictures: a film's (on its activation), or the ones given with a single card. */
+const picsOf = (conv) => { const ex = JSON.parse(conv.extra || "{}"); return ex.card ? ex.card.pictures : filmPictures(conv.activation_id); };
 const filmPictures = (activationId) => all("SELECT * FROM film_pictures WHERE activation_id=? AND deleted_at IS NULL ORDER BY sort, created_at", activationId);
 function assertPictureName(activationId, name, except) {
   if (!name) throw httpError(400, "A film picture needs a name; the director uses it to list pictures.");
@@ -89,11 +91,13 @@ function talentForDirector(t) {
   if (t.origin === "synthetic") L.push(`An invented person, not a real human being.${t.invented_note ? ` ${t.invented_note}` : ""}`);
   if (t.origin === "real") L.push("A real person, filmed with written consent.");
   if (t.life) L.push(`\n${t.life}`);
-  const lines = all("SELECT * FROM dna WHERE talent_id=? AND deleted_at IS NULL AND status='confirmed' ORDER BY created_at", t.id);
-  if (lines.length) {
-    L.push("\nTheir DNA:");
+  const lines = all("SELECT * FROM dna WHERE talent_id=? AND deleted_at IS NULL AND status IN ('confirmed','proposed') ORDER BY created_at", t.id);
+  for (const [status, head] of [["confirmed", "Their DNA:"], ["proposed", "Their DNA, proposed and not yet confirmed by the owner:"]]) {
+    const st = lines.filter((l) => l.status === status);
+    if (!st.length) continue;
+    L.push(`\n${head}`);
     for (const [k, label] of Object.entries(SECTIONS)) {
-      const ls = lines.filter((l) => l.section === k);
+      const ls = st.filter((l) => l.section === k);
       if (ls.length) L.push(`${label}:\n${ls.map((l) => `- ${l.text}`).join("\n")}`);
     }
   }
@@ -256,13 +260,31 @@ function resolve(shot, film, pics) {
       pictures: names.filter((n) => byName.has(n.toLowerCase())).map((n) => ({ image_id: byName.get(n.toLowerCase()).image_id, name: byName.get(n.toLowerCase()).name })) },
   };
 }
+/** Which parts of the note "A shape that has worked" a Seedance prompt doesn't have (told once, as a note; never required). */
+export function shapeMissing(prompt, { seconds = 0, pictures = 0, audios = 0 } = {}) {
+  const p = String(prompt || "");
+  const paras = p.split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean);
+  const HEADS = /^(THE PICTURES?|WHAT HAPPENS|TIME|SOUND|NEVER)\b/;
+  const head = (re) => new RegExp(`^[ \\t]*${re}\\b`, "m").test(p);
+  const miss = [];
+  if (!paras.length || HEADS.test(paras[0])) miss.push("the opening paragraph (what kind of film, its length, its tone)");
+  if (!/Framing(,| and) movement( and cuts)? are yours/i.test(p)) miss.push("“Framing and movement are yours” (or “Framing, movement and cuts are yours…”)");
+  if (pictures && !head("THE PICTURES?")) miss.push("THE PICTURES");
+  if (!head("WHAT HAPPENS")) miss.push("WHAT HAPPENS");
+  if (seconds > 8 && !head("TIME")) miss.push("TIME (the film is longer than 8 seconds)");
+  if (!head("SOUND")) miss.push("SOUND");
+  if (!head("NEVER") && !/\bnever\b|^no\b/i.test(paras.at(-1) || "")) miss.push("the last paragraph: what must never happen");
+  for (let i = 1; i <= audios; i++) if (!new RegExp(`\\bAudio ${i}\\b`).test(p)) miss.push(`Audio ${i}, by that name`);
+  return miss;
+}
 const squash = (s) => String(s || "").replace(/\s+/g, " ").trim();
 /** Builds every request dry and prices it; returns the prices and anything real the director should know. */
 export async function dryRun(conv, filmJSON) {
-  const a = live("activations", conv.activation_id);
   const ex = JSON.parse(conv.extra || "{}");
-  const film = ex.film || filmOf(a);
-  const pics = filmPictures(a.id);
+  const card = ex.card || null;
+  const a = card ? null : live("activations", conv.activation_id);
+  const film = card ? card.fixed : ex.film || filmOf(a);
+  const pics = picsOf(conv);
   const shots = currentShots(conv.id);
   const order = (Array.isArray(filmJSON?.order) && filmJSON.order.length ? filmJSON.order.map(cleanName) : [...shots.values()].map((s) => s.name));
   const issues = [], priced = [], requests = [];
@@ -270,7 +292,13 @@ export async function dryRun(conv, filmJSON) {
     const shot = shots.get(n.toLowerCase());
     if (!shot) { issues.push(`"order" names “${n}”, but no @@SHOOT has that name.`); continue; }
     const { unknown, spec } = resolve(shot, film, pics);
+    if (card) { // the owner fixed these for the card
+      spec.duration ??= card.fixed.seconds; spec.resolution = card.fixed.resolution; spec.aspect_ratio = card.fixed.aspect_ratio; spec.sound = card.fixed.sound; spec.seed = card.fixed.seed;
+      spec.audios = card.audios;
+    }
     const probs = [];
+    if (card) for (const [k, v, mine] of [["shape", shot.settings.shape, card.fixed.aspect_ratio], ["resolution", shot.settings.resolution, card.fixed.resolution], ["sound", shot.settings.sound, card.fixed.sound]])
+      if (v != null && v !== mine) probs.push(`the owner fixed the ${k} at ${typeof mine === "boolean" ? (mine ? "on" : "off") : mine}, and this says ${typeof v === "boolean" ? (v ? "on" : "off") : v}`);
     if (unknown.length) probs.push(`no picture is called ${unknown.map((x) => `“${x}”`).join(", ")} (the pictures are ${pics.map((p) => `“${p.name}”`).join(", ") || "none"})`);
     if (typeof shot.settings.seconds === "string") probs.push(`“seconds: ${shot.settings.seconds}” isn't a whole number`);
     if (typeof shot.settings.sound === "string") probs.push(`“sound: ${shot.settings.sound}” should be on or off`);
@@ -283,6 +311,16 @@ export async function dryRun(conv, filmJSON) {
     for (const p of probs) issues.push(`In @@SHOOT ${shot.name}: ${p}.`);
     const words = String(spec.prompt || "").split(/\s+/).filter(Boolean).length;
     if (words > 900) issues.push(`The prompt for ${shot.name} is ${words} words; the note says past about 900, cut.`);
+    if (/seedance/i.test(ex.model || "")) {
+      const miss = shapeMissing(spec.prompt, { seconds: spec.duration || 0, pictures: spec.pictures.length, audios: (spec.audios || []).length });
+      if (miss.length) issues.push(`The prompt for ${shot.name} doesn't have these parts of “A shape that has worked”: ${miss.join("; ")}.`);
+    }
+  }
+  if (card) {
+    const total = requests.reduce((s, r) => s + (typeof r.spec.duration === "number" ? r.spec.duration : 0), 0);
+    if (requests.length !== 1) issues.push(`This is one card: one request. There are ${requests.length}.`);
+    else if (total !== card.fixed.seconds) issues.push(`The owner fixed the length at ${card.fixed.seconds} seconds; the request says ${total}.`);
+    return { requests, issues, priced, film };
   }
   const b = briefView(latestBrief(a.id));
   const len = film.seconds ?? b.length_s;
@@ -322,7 +360,8 @@ async function direct({ conversationId, fromSeq = 0 }, job) {
     }
     // The last message is the director's: act on its moves.
     const moves = parseMoves(last.text);
-    const pics = filmPictures(conv.activation_id);
+    const pics = picsOf(conv);
+    const card = JSON.parse(conv.extra || "{}").card || null;
     const answer = [], see = [];
     let film = null, filmError = null;
     for (const mv of moves) {
@@ -333,7 +372,7 @@ async function direct({ conversationId, fromSeq = 0 }, job) {
           newId("shot"), conv.id, last.seq, s.name, JSON.stringify(s.settings), JSON.stringify(s.settings.pictures || []), s.prompt, [`@@SHOOT ${mv.head}`, ...mv.body].join("\n"), now());
         const unknown = (s.settings.pictures || []).filter((n) => !pics.some((p) => p.name.toLowerCase() === n.toLowerCase()));
         if (unknown.length) answer.push(`In @@SHOOT ${s.name}: there's no picture called ${unknown.map((x) => `“${x}”`).join(", ")}. The pictures are: ${pics.map((p) => `“${p.name}”`).join(", ") || "none"}.`);
-        if (s.settings.seconds == null) answer.push(`@@SHOOT ${s.name} has no seconds. How many? They set the price, so I won't choose.`);
+        if (s.settings.seconds == null && !card) answer.push(`@@SHOOT ${s.name} has no seconds. How many? They set the price, so I won't choose.`);
         if (!s.prompt.trim()) answer.push(`@@SHOOT ${s.name} has no prompt after its settings.`);
       } else if (mv.kind === "SEE") {
         const names = [mv.head, ...mv.body].join(",").split(",").map(cleanName).filter(Boolean);
@@ -369,6 +408,7 @@ async function direct({ conversationId, fromSeq = 0 }, job) {
         addMessage(conv.id, "user", msg, { note: "issues" });
         continue;
       }
+      if (card) { const cards = await handOverCard(conv, last, dry); touch(conv.id, "done"); return { cards, usd }; }
       const filmId = await handOver(conv, last, film, dry);
       touch(conv.id, "done");
       return { film: filmId, usd };
@@ -400,6 +440,94 @@ async function handOver(conv, last, film, dry) {
   update("films", f.id, { shots: JSON.stringify(shots) });
   return f.id;
 }
+
+// ---------- the director for one card (a test, a card with a voice file): no activation, no treatment ----------
+/** The hand-over of a single card: the request as written, made into a card (not approved, nothing sent). */
+async function handOverCard(conv, last, dry) {
+  const ex = JSON.parse(one("SELECT extra FROM conversations WHERE id=?", conv.id).extra || "{}");
+  if (ex.handed) return ex.handed.cards;
+  const handed = { seq: last.seq, raw: last.text, requests: dry.requests, issues: dry.issues, cards: [], errors: [] };
+  for (const r of dry.requests) {
+    if (r.problems.length) { handed.errors.push(`${r.name}: ${r.problems.join("; ")}`); continue; }
+    try {
+      const c = await makeCard({ mode: ex.card.mode, model: ex.model, ...r.spec, audios: ex.card.audios, take: ex.card.take, scenario: ex.card.scenario, director_id: conv.id, shot_name: r.name });
+      handed.cards.push(c.id);
+    } catch (e) { handed.errors.push(`${r.name}: ${e.message}`); }
+  }
+  update("conversations", conv.id, { extra: JSON.stringify({ ...ex, handed }) });
+  return handed.cards;
+}
+function voiceText(audios, talents) {
+  const who = talents.length === 1 ? talents[0].name : "the person speaking";
+  return [`THE VOICE FILES: this card carries ${audios.length === 1 ? "a voice file" : `${audios.length} voice files`}, sent after the pictures.`,
+    ...audios.map((a, i) => `- Audio ${i + 1}: “${a.name}”, ${JSON.parse(a.probe || "{}").seconds ?? "?"} s.`),
+    `The video model knows ${audios.length === 1 ? "it as Audio 1" : "them as Audio 1, Audio 2 and so on, in this order"}. Write that ${who} speaks in the voice of Audio 1${audios.length > 1 ? " (and so on)" : ""}, with lips matching it exactly; that the voice is unchanged; and that no music plays under the line.`].join("\n");
+}
+async function cardOpening(card, m) {
+  const blocks = [{ type: "text", text: `Today's date is ${today()}.` }];
+  blocks.push({ type: "text", text: `WHAT THE OWNER WANTS, in their words:\n\n${card.ask}` });
+  blocks.push({ type: "text", text: "This is one card: one request (one @@SHOOT), then @@FILM (its JSON may be {}). Even as a test it is a short film in its own right: write it in the same shape, just shorter." });
+  const talents = [...new Set(card.pictures.map((p) => one("SELECT talent_id FROM images WHERE id=?", p.image_id)?.talent_id).filter(Boolean))].map(loadTalent);
+  talents.forEach((x, i) => blocks.push({ type: "text", text: `${talents.length > 1 ? `THE TALENT, ${i + 1} OF ${talents.length}` : "THE TALENT"}:\n${talentForDirector(x)}` }));
+  blocks.push({ type: "text", text: card.pictures.length ? "THE PICTURES:" : "THE PICTURES: none." });
+  for (const p of card.pictures) {
+    const img = live("images", p.image_id);
+    const owner = img.talent_id ? loadTalent(img.talent_id) : null;
+    if (owner) assertPictureAllowed(owner, "anthropic");
+    const { buf } = readVerified(img);
+    blocks.push({ type: "text", text: `Picture “${p.name}”${owner ? `: ${owner.name}` : ""}.\nWhat the owner says it is for: ${p.note || "(nothing)"}` });
+    blocks.push({ ...imageBlock(buf, img.mime), _ref: { image: img.id, talent: owner?.id } });
+  }
+  const audios = card.audios.map((id) => one("SELECT * FROM audio_refs WHERE id=?", id));
+  if (audios.length) blocks.push({ type: "text", text: voiceText(audios, talents) });
+  blocks.push({ type: "text", text: modelFacts(m, card.fixed.aspect_ratio) });
+  blocks.push({ type: "text", text: `THE SHAPE TO WRITE IN\n\n${shapeNote()}` });
+  blocks.push({ type: "text", text: `The craft notes you can open with @@READ:\n${craftNotes(NOTES_DIR).map((n) => `- ${n.title}`).join("\n")}` });
+  const f = card.fixed;
+  blocks.push({ type: "text", text: [`The owner has fixed the length: ${f.seconds} seconds.`, `The owner has fixed the shape: ${f.aspect_ratio}.`, `For this card the owner has set the resolution: ${f.resolution}.`,
+    `For this card the owner has set the sound: ${f.sound ? "on" : "off"}.`].join("\n") });
+  return blocks;
+}
+/** The owner's card, as given: what they want (their words), pictures with names, voice files, and the fixed settings. */
+async function cardFrom(body) {
+  const m = (await models()).find((x) => x.id === String(body.model || DEFAULT_MODEL));
+  if (!m) throw httpError(400, `Choose one of: ${OFFERED.join(", ")}.`);
+  const L = limits(m);
+  const ask = String(body.ask ?? "").trim();
+  if (!ask) throw httpError(400, "Say what you want; the director writes the request from it.");
+  const pictures = (body.pictures || []).map((p, i) => ({ image_id: String(p.image_id || p), name: String(p.name || `Image ${i + 1}`).trim(), note: p.note ? String(p.note).trim() : null }));
+  if (new Set(pictures.map((p) => p.name.toLowerCase())).size !== pictures.length || pictures.some((p) => !p.name || /[,\n]/.test(p.name))) throw httpError(400, "Each picture needs its own name, without commas.");
+  for (const p of pictures) { const img = live("images", p.image_id); if (img.talent_id) { assertPictureAllowed(loadTalent(img.talent_id), "anthropic"); assertPictureAllowed(loadTalent(img.talent_id), "openrouter"); } readVerified(img); }
+  const audios = (body.audios || []).map((a) => String(a?.audio_id || a));
+  for (const id of audios) if (!one("SELECT 1 FROM audio_refs WHERE id=?", id)) throw httpError(400, `No audio reference ${id}.`);
+  if (audios.length && !L.audio) throw httpError(400, `${m.id} takes no audio reference.`);
+  const seconds = Number(body.seconds ?? body.duration);
+  if (!L.durations.includes(seconds)) throw httpError(400, `Fix the seconds (${L.durations[0]}–${L.durations.at(-1)}); they set the price.`);
+  const fixed = { seconds, resolution: body.resolution || DEFAULTS.resolution, aspect_ratio: body.aspect_ratio || DEFAULTS.aspect_ratio,
+    sound: L.sound === "always" ? true : L.sound === "none" ? false : !(body.sound === false || body.sound === "false"),
+    seed: body.seed === "" || body.seed == null ? null : Number(body.seed) };
+  const d = await dryBuild(m.id, { prompt: "x", duration: seconds, resolution: fixed.resolution, aspect_ratio: fixed.aspect_ratio, sound: fixed.sound, seed: fixed.seed, pictures: [] });
+  if (d.problems.length) throw httpError(400, d.problems.join("; "));
+  return { m, card: { ask, pictures, audios, fixed, mode: body.mode === "test" ? "test" : "real", take: Math.max(1, Math.floor(Number(body.take) || 1)), scenario: body.scenario || null } };
+}
+on("POST", "/api/clips/director", async ({ body }) => {
+  const { m, card } = await cardFrom(body);
+  const content = await cardOpening(card, m);
+  const conv = newConversation({ activation_id: null, kind: "director", system: DIRECTOR_SYSTEM, extra: { model: m.id, card } });
+  addMessage(conv.id, "user", content);
+  return { conversation: conv.id, job: jobView(enqueue("director", null, { conversationId: conv.id, fromSeq: 0 })) };
+});
+on("POST", "/api/clips/director/preview", async ({ body }) => {
+  const { m, card } = await cardFrom(body);
+  return { text: (await cardOpening(card, m)).map((x) => (x.type === "text" ? x.text : `[picture ${x._ref?.image}]`)).join("\n\n") };
+});
+on("GET", "/api/clips/director", () => {
+  const cost = (id) => one("SELECT COALESCE(SUM(usd),0) usd FROM costs WHERE conversation_id=?", id).usd;
+  return all("SELECT * FROM conversations WHERE kind='director' AND activation_id IS NULL ORDER BY created_at DESC LIMIT 20").map((c) => {
+    const job = one("SELECT * FROM jobs WHERE kind='director' AND json_extract(payload,'$.conversationId')=? ORDER BY created_at DESC LIMIT 1", c.id);
+    return { ...convView(c), usd: cost(c.id), job: job ? jobView(job) : null };
+  });
+});
 
 /** A new card for a request, e.g. with the prompt edited by the user, or as another take. Nothing is sent. */
 on("POST", "/api/films/:id/cards", async ({ params, body }) => {

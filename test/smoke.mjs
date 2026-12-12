@@ -257,7 +257,42 @@ try {
   check("an audio reference is kept once with its hash and measured", /^aud_/.test(aud.id) && aud.probe.seconds === 4 && /^[0-9a-f]{64}$/.test(aud.sha256), JSON.stringify(aud));
   r = await call("POST", "/api/clips/cards", { ...omni, mode: "test", audios: [aud.id] });
   check("a model without audio input takes no audio reference", r.status === 400 && /no audio reference/.test(r.body.error), r.body?.error);
-  r = await call("POST", "/api/clips/cards", { model: "bytedance/seedance-2.5", prompt: "He nods on each beat of the reference audio.", resolution: "480p", aspect_ratio: "9:16", duration: 4, sound: true, mode: "test", audios: [aud.id] });
+  // Seedance requests are written by the director: here its reply is scripted (no Claude in the smoke test) and the loop acts on it
+  r = await call("POST", "/api/clips/cards", { model: "bytedance/seedance-2.5", prompt: "Typed by hand.", resolution: "480p", aspect_ratio: "9:16", duration: 4, sound: true, mode: "test" });
+  check("a Seedance prompt can't be typed: the director writes it", r.status === 400 && /director/.test(r.body.error), r.body?.error);
+  const DS = await import(path.join(ROOT, "server/director.js"));
+  const full = "A 4-second test, played straight. Framing and movement are yours.\n\nTHE PICTURES\nImage 1 is him.\n\nWHAT HAPPENS\nHe nods in the voice of Audio 1, lips matching it exactly.\n\nSOUND\nHis voice is Audio 1, unchanged. No music under the line.\n\nNEVER\nNo writing anywhere.";
+  check("the shape check finds nothing missing in a prompt in the note's shape", DS.shapeMissing(full, { seconds: 4, pictures: 1, audios: 1 }).length === 0);
+  check("…and names what is missing: opening, the framing line, parts, TIME only past 8 s, Audio 1",
+    ((ms) => ms.length === 6 && /opening/.test(ms[0]) && /Framing/.test(ms[1]) && /^TIME/.test(ms[2]) && ms[3] === "SOUND" && /never/.test(ms[4]) && /^Audio 1/.test(ms[5]))(DS.shapeMissing("THE PICTURE\nx\n\nWHAT HAPPENS\ny", { seconds: 12, pictures: 1, audios: 1 }))
+    && !DS.shapeMissing(full.replace("Framing and movement are yours", "Framing, movement and cuts are yours"), { seconds: 4, pictures: 1, audios: 1 }).length
+    && !DS.shapeMissing(full, { seconds: 8, pictures: 1, audios: 1 }).length, JSON.stringify(DS.shapeMissing("THE PICTURE\nx\n\nWHAT HAPPENS\ny", { seconds: 12, pictures: 1, audios: 1 })));
+  const dcard = { mode: "test", model: "bytedance/seedance-2.5", ask: "A nod test.", seconds: 4, resolution: "480p", aspect_ratio: "9:16", sound: true, audios: [aud.id], pictures: [{ image_id: good.image, name: "Image 1" }] };
+  r = await call("POST", "/api/clips/director/preview", dcard);
+  check("the director is told what the owner wants, the talent's DNA, the pictures, Audio 1 (in its voice, lips matching, unchanged, no music) and the fixed settings",
+    r.status === 200 && /WHAT THE OWNER WANTS, in their words:\n\nA nod test\./.test(r.body.text) && /THE TALENT:\n\S/.test(r.body.text) && /\[picture img_/.test(r.body.text)
+    && /Audio 1: “kick\.wav”, 4 s/.test(r.body.text) && /speaks in the voice of Audio 1, with lips matching it exactly; that the voice is unchanged; and that no music plays under the line/.test(r.body.text)
+    && /THE SHAPE TO WRITE IN/.test(r.body.text) && /fixed the length: 4 seconds/.test(r.body.text), r.body?.error || r.body.text);
+  const { db: ddb } = await import("../server/db.js");
+  const scripted = async (prompt) => {
+    const st = (await call("POST", "/api/clips/director/preview", dcard)).status; // validates the card as the route does
+    const cid = `conv_dsmoke${Math.random().toString(36).slice(2, 8)}`, at = new Date().toISOString();
+    const card = { ask: dcard.ask, pictures: dcard.pictures.map((p) => ({ ...p, note: null })), audios: [aud.id], fixed: { seconds: 4, resolution: "480p", aspect_ratio: "9:16", sound: true, seed: null }, mode: "test", take: 1, scenario: "ok" };
+    ddb.prepare("INSERT INTO conversations(id,activation_id,kind,extra,system,status,created_at,updated_at) VALUES(?,NULL,'director',?,?,'running',?,?)").run(cid, JSON.stringify({ model: "bytedance/seedance-2.5", card }), "x", at, at);
+    const reply = `@@SHOOT nod\npictures: Image 1\n\n${prompt}\n\n@@FILM\n{}`;
+    ddb.prepare("INSERT INTO messages(id,conversation_id,seq,role,content,text,created_at) VALUES(?,?,?,?,?,?,?)").run(`msg_${cid}0`, cid, 0, "user", JSON.stringify([{ type: "text", text: "opening" }]), "opening", at);
+    ddb.prepare("INSERT INTO messages(id,conversation_id,seq,role,content,text,marker,created_at) VALUES(?,?,?,?,?,?,?,?)").run(`msg_${cid}1`, cid, 1, "assistant", JSON.stringify([{ type: "text", text: reply }]), reply, "SHOOT FILM", at);
+    ddb.prepare("INSERT INTO jobs(id,kind,payload,status,created_at) VALUES(?,?,?,?,?)").run(`job_${cid}`, "director", JSON.stringify({ conversationId: cid, fromSeq: 1 }), "queued", at);
+    let c; for (let i = 0; i < 60; i++) { await new Promise((res) => setTimeout(res, 300)); c = (await call("GET", "/api/clips/director")).body.find((x) => x.id === cid); if (c && c.job && ["done", "failed"].includes(c.job.status)) break; }
+    return { st, c };
+  };
+  const half = await scripted("He nods.");
+  const told = half.c.messages.find((m) => m.note === "issues")?.text || "";
+  check("a prompt missing parts of the shape is sent back once, naming them", /doesn't have these parts of “A shape that has worked”: “Framing and movement are yours”.*THE PICTURES; WHAT HAPPENS; SOUND;.*Audio 1, by that name/.test(told) && !/TIME/.test(told), told || JSON.stringify(half.c?.job));
+  const done = await scripted(full);
+  const acId = done.c.extra.handed?.cards?.[0];
+  r = { status: acId ? 200 : 500, body: (await call("GET", "/api/clips")).body.test.find((x) => x.id === acId) || { error: JSON.stringify(done.c.extra.handed || done.c.job) } };
+  check("the director's request in the shape becomes a card as it stands (nothing sent), with the owner's settings", r.body.director_id === done.c.id && r.body.request.duration === 4 && r.body.request.resolution === "480p" && r.body.request.prompt === full, JSON.stringify(r.body).slice(0, 400));
   const ac = r.body, aref = JSON.parse(ac.display || "{}").input_references?.at(-1);
   const pubUrl = aref?.audio_url?.url || "";
   const pubPath = pubUrl.replace(/^https:\/\/[^/]+/, "");

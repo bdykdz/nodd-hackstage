@@ -24,5 +24,7 @@ The director chooses the length, from the film. No default of 15 seconds, no pre
 ## Decisions
 Creative decisions belong to the models and to me. The software keeps no templates, required steps, style rules or quality scores. When a model offers options, I choose. Craft notes are given to models as notes they may open, never pasted whole into their instructions: followed every time, they make every film look the same.
 
+By my decision (2026-12-12): every Seedance request is written by the director, never typed by hand (my own edits to a director's prompt on the film page stay). After it writes one, the program names, once, the parts of the note “A shape that has worked” that are missing (TIME only for films longer than 8 seconds) and, when a voice file goes with it, any Audio it doesn't name. That is a note, not a requirement: handed over unchanged, it is accepted.
+
 ## Money
 Nothing paid is sent without my click on that exact request and its maximum price. Any change to the request means a new click. A request is sent once. A timeout, a server error or a missing id counts as bought; it is never sent again by itself. A restart collects a running film; it never buys it again.

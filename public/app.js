@@ -79,7 +79,7 @@ async function refresh() {
   try {
     if (view.route === "roster") data = { talents: await api("GET", "/api/talents") };
     else if (view.route === "brands") data = { brands: await api("GET", "/api/brands") };
-    else if (view.route === "clips") { data = await api("GET", "/api/clips"); api("GET", "/api/clips/account").then((a) => { account = a; render(); }).catch(() => {}); }
+    else if (view.route === "clips") { const [d, dirs] = await Promise.all([api("GET", "/api/clips"), api("GET", "/api/clips/director")]); data = { ...d, directors: dirs }; api("GET", "/api/clips/account").then((a) => { account = a; render(); }).catch(() => {}); }
     else if (view.route === "activations") data = { activations: await api("GET", "/api/activations") };
     else if (view.route === "newActivation") data = { brands: await api("GET", "/api/brands"), talents: await api("GET", "/api/talents") };
     else if (view.route === "activation") {
@@ -980,14 +980,22 @@ function renderClips() {
   const pick = (f, opts, def) => h("select", { onchange: (e) => { drafts[k(f)] = e.target.value; render(); } }, opts.map(([v, l]) => h("option", { value: v, selected: String(val(k(f), def)) === String(v) }, l)));
   const defRes = model && model.resolutions.includes("720p") ? "720p" : model?.resolutions[0];
   const defAr = model && model.aspect_ratios.includes("9:16") ? "9:16" : model?.aspect_ratios[0];
+  const byDirector = /seedance/i.test(model?.id || ""); // every Seedance request is written by the director
   const make = () => act(async () => {
+    if (byDirector) {
+      await api("POST", "/api/clips/director", { mode: test ? "test" : "real", model: model.id, ask: val(k("ask")), resolution: val(k("res"), defRes), aspect_ratio: val(k("ar"), defAr),
+        seconds: Number(val(k("dur"), model.durations[0])), sound: model.sound === "choice" ? val(k("sound"), "true") === "true" : model.sound === "always",
+        seed: val(k("seed"), ""), take: Number(val(k("take"), "1")), pictures: pics.map((id, i) => ({ image_id: id, name: `Image ${i + 1}` })), scenario: val(k("scenario"), "ok") });
+      clear(k("ask"));
+      return;
+    }
     const card = await api("POST", "/api/clips/cards", {
       mode: test ? "test" : "real", model: model.id, prompt: val(k("prompt")), resolution: val(k("res"), defRes), aspect_ratio: val(k("ar"), defAr),
       duration: Number(val(k("dur"), model.durations[0])), sound: model.sound === "choice" ? val(k("sound"), "true") === "true" : model.sound === "always",
       seed: val(k("seed"), ""), take: Number(val(k("take"), "1")), pictures: pics.map((id) => ({ image_id: id })), scenario: val(k("scenario"), "ok"),
     });
     ui.clipOpen = card.id;
-  }, test ? "Test card ready (nothing is bought)" : "Card ready. Nothing is sent until you approve it");
+  }, byDirector ? "The director is writing the request; its card appears below (nothing is sent)" : test ? "Test card ready (nothing is bought)" : "Card ready. Nothing is sent until you approve it");
   const setCap = () => act(() => api("PUT", "/api/clips/cap", { usd: val("clipcap") }).then(() => clear("clipcap")), "Cap saved");
   return h("div", {},
     h("div", { class: "roster-head" }, h("div", {}, h("h1", {}, "Clips"), h("p", { class: "muted" }, "A prompt becomes a video clip through OpenRouter. Nothing is bought without your click on that exact card."))),
@@ -1003,7 +1011,8 @@ function renderClips() {
     models.length ? h("section", { class: `panel ${test ? "test-mode" : ""}` },
       h("div", { class: "panel-head" }, h("h2", {}, test ? "New test card (nothing is bought)" : "New card"), h("div", { class: "spacer" }),
         h("label", { class: "inline" }, h("input", { type: "checkbox", checked: test, onchange: (e) => { ui.clipTest = e.target.checked; render(); } }), "Test mode: a local clip, nothing bought")),
-      h("label", {}, "Prompt (sent exactly as typed)"), field(k("prompt"), "", { area: true, rows: 5 }),
+      byDirector ? [h("label", {}, "What you want, in your words: the director writes the request from it, with the talent's DNA and the pictures"), field(k("ask"), "", { area: true, rows: 4 })]
+        : [h("label", {}, "Prompt (sent exactly as typed)"), field(k("prompt"), "", { area: true, rows: 5 })],
       h("div", { class: "clip-opts" },
         h("label", {}, "Model", pick("model", models.map((m) => [m.id, m.id]), models[0].id)),
         h("label", {}, "Resolution", pick("res", model.resolutions.map((r) => [r, r]), defRes)),
@@ -1021,8 +1030,9 @@ function renderClips() {
           t.images.map((im) => { const i = pics.indexOf(im.id);
             return h("div", { class: `clip-pic ${i >= 0 ? "on" : ""}`, onclick: () => { if (i >= 0) pics.splice(i, 1); else pics.push(im.id); render(); } },
               h("img", { src: `/media/${im.id}` }), h("div", { class: "small" }, i >= 0 ? `${i + 1}` : "not sent")); }))))),
-      h("button", { class: "primary", style: "margin-top:12px", onclick: make }, test ? "Make a test card" : "Make the card (nothing is sent yet)"))
+      h("button", { class: "primary", style: "margin-top:12px", onclick: make }, byDirector ? "Ask the director (nothing is sent)" : test ? "Make a test card" : "Make the card (nothing is sent yet)"))
       : h("p", { class: "gate" }, data.modelError || "OpenRouter's model list is unavailable."),
+    (data.directors || []).length ? [h("h2", { style: "margin:22px 0 8px" }, "Written by the director"), data.directors.map((c) => directorConv(c, { jobs: c.job ? [c.job] : [] }))] : null,
     h("h2", { style: "margin:22px 0 8px" }, "Real"),
     data.real.length ? data.real.map((c) => clipCard(c)) : h("p", { class: "muted" }, "No real cards yet."),
     h("h2", { style: "margin:22px 0 8px" }, "Test runs"), h("p", { class: "muted small" }, "Kept apart: never in the cap, never in the ledger."),
@@ -1149,7 +1159,7 @@ function directorConv(c, F) {
   const lastA = [...c.messages].reverse().find((m) => m.role === "assistant");
   const qs = c.status === "questions" && lastA ? lastA.text.split(/^[ \t*`]*@@QUESTIONS.*$/m).pop().trim() : null;
   return h("div", { class: `conv ${c.status}` },
-    h("div", { class: "conv-head" }, h("strong", {}, `Director · treatment v${c.extra.treatment_version} · ${c.extra.model}`),
+    h("div", { class: "conv-head" }, h("strong", {}, c.extra.card ? `Director · one ${c.extra.card.mode === "test" ? "test " : ""}card · ${c.extra.model}` : `Director · treatment v${c.extra.treatment_version} · ${c.extra.model}`),
       h("span", { class: `status ${c.status === "done" ? "ok" : c.status === "failed" ? "no" : ""}` }, { running: "working", questions: "has questions for you", unfinished: "stopped after sixteen replies", done: "handed over", failed: "failed" }[c.status] || c.status),
       job ? h("span", { class: "job-line", style: "margin:0" }, h("span", { class: "spin" }), job.live || "working") : null,
       h("span", { class: "muted small" }, `${fmtTime(c.created_at)} · ${c.messages.filter((m) => m.role === "assistant").length} replies · ${usd(c.usd)}`),

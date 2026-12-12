@@ -325,14 +325,18 @@ export async function makeCard(input) {
     scenario: mode === "test" || FAKE_ALL ? (["ok", "timeout", "server_error", "no_id", "face", "job_failed", "job_failed_unpriced", "stand_in"].includes(input.scenario) ? input.scenario : "ok") : null,
     talent_ids: JSON.stringify([...new Set(b.pics.map((p) => p.talent_id).filter(Boolean))]), created_at: now(),
     take, body_sha256: b.bodySha, send_key: sendKey, approval_code: code, card_hash: code,
-    film_id: input.film_id || null, shot_name: input.shot_name || null,
+    film_id: input.film_id || null, shot_name: input.shot_name || null, director_id: input.director_id || null,
     music: input.film_id ? musicLine(one("SELECT activation_id FROM films WHERE id=?", input.film_id)?.activation_id) : null, // the card's line on sound
   };
   insert("clips", card);
   for (const a of spec.audios) run("UPDATE pub_files SET clip_id=? WHERE token=?", card.id, a.token);
   return clipView(one("SELECT * FROM clips WHERE id=?", card.id));
 }
-on("POST", "/api/clips/cards", ({ body }) => makeCard(body));
+on("POST", "/api/clips/cards", ({ body }) => {
+  // Every Seedance request is written by the director (POST /api/clips/director, or a film's director), never typed here.
+  if (/seedance/i.test(String(body.model || ""))) throw httpError(400, "Seedance requests are written by the director: describe what you want and it writes the request.");
+  return makeCard(body);
+});
 
 /** A picture for a request: hash-checked, and a talent's picture only if consent covers OpenRouter. */
 function pictureFor(imageId) {
