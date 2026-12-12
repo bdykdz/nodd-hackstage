@@ -1,0 +1,106 @@
+// Smoke test on a throwaway data folder (.cache/test-data). No Claude calls; one optional Codex edit (--codex).
+// Run: node test/smoke.mjs [--codex]
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import assert from "node:assert/strict";
+
+const ROOT = path.resolve(import.meta.dirname, "..");
+const DATA = path.join(ROOT, ".cache", "test-data");
+fs.rmSync(DATA, { recursive: true, force: true });
+const PORT = 4391, B = `http://127.0.0.1:${PORT}`;
+const srv = spawn("node", ["server/index.js"], { cwd: ROOT, env: { ...process.env, PORT, NODD_DATA: DATA }, stdio: ["ignore", "pipe", "inherit"] });
+await new Promise((r) => srv.stdout.on("data", (d) => String(d).includes("running") && r()));
+
+const call = async (m, p, body) => {
+  const r = await fetch(B + p, { method: m, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+  return { status: r.status, body: await r.json().catch(() => null) };
+};
+let ok = 0;
+const check = (name, cond, extra = "") => { assert.ok(cond, `${name} ${extra}`); ok++; console.log("✓", name); };
+try {
+  // a tiny real PNG (grey 2x2)
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGNoaGhgYGBgYGBgAAAJBAGB7bQbAAAAAElFTkSuQmCC", "base64");
+  const dataUrl = `data:image/png;base64,${png.toString("base64")}`;
+
+  // --- real talent is locked until rights + consent
+  const real = (await call("POST", "/api/talents")).body;
+  await call("PATCH", `/api/talents/${real.id}`, { origin: "real", name: "Real Person" });
+  let r = await call("PATCH", `/api/talents/${real.id}`, { life: "x" });
+  check("real talent: life locked without rights", r.status === 403);
+  r = await call("POST", `/api/talents/${real.id}/images`, { dataUrl });
+  check("real talent: upload locked without consent", r.status === 403);
+  await call("PATCH", `/api/talents/${real.id}`, { rights_held: true });
+  r = await call("POST", `/api/talents/${real.id}/consents`, { granted_by: "R. P.", purpose: "test", providers: ["anthropic"], until: "2025-01-01" });
+  r = await call("GET", `/api/talents/${real.id}`);
+  check("expired consent shows as ENDED and still blocks", /ENDED on 2025-01-01/.test(r.body.gate || ""), r.body.gate);
+  await call("POST", `/api/talents/${real.id}/consents`, { granted_by: "R. P.", purpose: "test", providers: ["anthropic"], until: "2099-01-01" });
+  r = await call("GET", `/api/talents/${real.id}`);
+  check("valid consent unlocks", r.body.gate === null);
+  r = await call("POST", `/api/talents/${real.id}/images`, { dataUrl });
+  check("real talent: upload accepted with consent", r.status === 200);
+  r = await call("POST", `/api/talents/${real.id}/draw`, { prompt: "x" });
+  check("real talent: drawing refused when consent lacks openai", r.status === 403 && /OpenAI/.test(r.body.error), r.body?.error);
+
+  // --- synthetic talent, readiness, rules, dates
+  const syn = (await call("POST", "/api/talents")).body;
+  await call("PATCH", `/api/talents/${syn.id}`, { origin: "synthetic", name: "Test Synth", life: "Lives somewhere." });
+  r = await call("GET", `/api/talents/${syn.id}`);
+  check("synthetic recorded as invented", /not a real person/.test(r.body.talent.invented_note));
+  check("not usable at start, with reasons", !r.body.readiness.usable && /No picture/.test(r.body.readiness.avatar.why));
+  const up = (await call("POST", `/api/talents/${syn.id}/images`, { dataUrl })).body;
+  await call("POST", `/api/talents/${syn.id}/avatar`, { image_id: up.image });
+  for (const s of ["think", "look", "sound", "move"]) await call("POST", `/api/talents/${syn.id}/dna`, { section: s, text: `line ${s}` });
+  await call("PATCH", `/api/talents/${syn.id}`, { consent_level: 2, approver: "Ana (team)" });
+  await call("POST", `/api/talents/${syn.id}/exclusivities`, { brand: "OldBrand", until: "2026-01-31" });
+  r = await call("GET", `/api/talents/${syn.id}`);
+  check("usable once Avatar, DNA, Rules are set", r.body.readiness.usable, JSON.stringify(r.body.readiness));
+  check("past exclusivity flagged as ended", r.body.exclusivities[0].ended === true);
+  process.env.NODD_DATA = DATA; // the model context is built from the same test database
+  const { talentContext, loadTalent } = await import(path.join(ROOT, "server/talents.js"));
+  const ctx = talentContext(loadTalent(syn.id));
+  check("model context carries today's date", /Today's date: \d{4}-\d{2}-\d{2}/.test(ctx));
+  check("model context marks a past exclusivity as ENDED", /OldBrand: ENDED on 2026-01-31/.test(ctx), ctx);
+
+  // --- renaming and withdrawing keep everything
+  await call("PATCH", `/api/talents/${syn.id}`, { name: "Renamed Synth" });
+  await call("POST", `/api/talents/${syn.id}/withdraw`, { reason: "test" });
+  r = await call("GET", `/api/talents/${syn.id}`);
+  check("withdrawn talent keeps pictures and is not usable", r.body.images.length === 1 && !r.body.readiness.usable);
+  check("rename logged", r.body.events.some((e) => e.kind === "talent.renamed" && e.detail.from === "Test Synth"));
+  await call("POST", `/api/talents/${syn.id}/reinstate`);
+
+  // --- a changed picture is refused
+  const img = r.body.images[0];
+  const file = path.join(DATA, "media", img.file);
+  fs.chmodSync(file, 0o644);
+  fs.appendFileSync(file, Buffer.from([0]));
+  const m = await fetch(`${B}/media/${img.id}`);
+  check("tampered picture refused when served", m.status === 409);
+  r = await call("GET", `/api/talents/${syn.id}`);
+  check("tampered avatar makes the Avatar mark fail", !r.body.readiness.avatar.ok && /hash mismatch/.test(r.body.readiness.avatar.why));
+  r = await call("POST", `/api/talents/${syn.id}/avatar`, { image_id: img.id });
+  check("tampered picture can't be chosen", r.status === 409);
+
+  // --- optional: one real Codex edit with a reference picture
+  if (process.argv.includes("--codex")) {
+    const src = process.argv[process.argv.indexOf("--codex") + 1];
+    const t3 = (await call("POST", "/api/talents")).body;
+    await call("PATCH", `/api/talents/${t3.id}`, { origin: "synthetic", name: "Edit Test" });
+    const u = (await call("POST", `/api/talents/${t3.id}/images`, { dataUrl: `data:image/png;base64,${fs.readFileSync(src).toString("base64")}` })).body;
+    const j = (await call("POST", `/api/images/${u.image}/edit`, { change: "make the background plain dark green" })).body.job;
+    let job;
+    for (let i = 0; i < 120; i++) {
+      await new Promise((res) => setTimeout(res, 5000));
+      job = (await call("GET", `/api/talents/${t3.id}`)).body.jobs.find((x) => x.id === j.id);
+      if (job.status === "done" || job.status === "failed") break;
+    }
+    check("codex edit with reference picture made a new version", job.status === "done" && job.result.images.length >= 1, job.error || "");
+    const after = (await call("GET", `/api/talents/${t3.id}`)).body.images;
+    check("edit links its parent", after.some((i) => i.parent_id === u.image));
+    console.log("edited picture:", path.join(DATA, "media", after.find((i) => i.parent_id === u.image).file));
+  }
+  console.log(`\n${ok} checks passed`);
+} finally {
+  srv.kill();
+}

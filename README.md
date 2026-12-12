@@ -1,5 +1,7 @@
 <img src="assets/icon.svg" width="64" height="64" alt="">
 
-# Nodd-Hackstage
+# Nodd
 
-Created in [T3 Code](https://t3.codes).
+A content engine built around talents' AI twins (avatars) for short video ads, mostly for the Romanian market.
+
+`npm install && npm start` → http://127.0.0.1:4317. See [STATE.md](STATE.md) for what works and what's shaky.
