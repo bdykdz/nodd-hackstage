@@ -344,8 +344,10 @@ on("POST", "/api/clips/:id/voice-change-cards", async ({ params, body }) => {
   if (mode === "real" && madeByTest(v.voice_id)) throw httpError(409, "That voice was made by a test card.");
   const src = path.join(DATA, clip.mode === "test" ? "test-clips" : "clips", clip.file);
   const tmp = path.join(VOICE_DIR, `.film-${newId("t")}.wav`);
-  // the exact file sent: the film's whole sound, mono, 16-bit WAV at 44.1 kHz (no lossy step before ElevenLabs)
-  await new Promise((res, rej) => execFile("ffmpeg", ["-v", "error", "-y", "-i", src, "-vn", "-ac", "1", "-ar", "44100", "-c:a", "pcm_s16le", tmp], (e) => (e ? rej(e) : res())));
+  // the exact file sent: the film's whole sound, mono, 16-bit WAV at 44.1 kHz (no lossy step before ElevenLabs); optionally
+  // with silence added at the end (ElevenLabs refuses less than 4.6 s), which moves nothing in the film's own seconds
+  const pad = Math.max(0, Math.min(5, Number(body.pad_s) || 0));
+  await new Promise((res, rej) => execFile("ffmpeg", ["-v", "error", "-y", "-i", src, "-vn", "-ac", "1", "-ar", "44100", ...(pad ? ["-af", `apad=pad_dur=${pad}`] : []), "-c:a", "pcm_s16le", tmp], (e) => (e ? rej(e) : res())));
   const buf = fs.readFileSync(tmp), sha = sha256(buf), file = `${sha}.wav`;
   if (!fs.existsSync(path.join(VOICE_DIR, file))) fs.renameSync(tmp, path.join(VOICE_DIR, file)); else fs.rmSync(tmp);
   const secs = Math.round((await probe(path.join(VOICE_DIR, file))).seconds * 100) / 100;
@@ -357,7 +359,8 @@ on("POST", "/api/clips/:id/voice-change-cards", async ({ params, body }) => {
       files: [{ field: "audio", from_step: 0, name: `${clip.id}-voice.mp3`, mime: "audio/mpeg" }], credits: mx },
   ];
   const max = 2 * mx;
-  const display = { talent: t.name, clip: clip.id, film: { file: clip.file, sha256: clip.sha256, seconds: secs }, sent: { name: sent.name, bytes: sent.bytes, sha256: sha },
+  if (secs < 4.6) throw httpError(400, `${secs} s is below ElevenLabs' minimum of 4.6 s for isolation; add silence at the end (pad_s).`);
+  const display = { talent: t.name, clip: clip.id, film: { file: clip.file, sha256: clip.sha256, seconds: secs, padded_s: pad || null }, sent: { name: sent.name, bytes: sent.bytes, sha256: sha },
     voice: { name: v.voice_name, id: v.voice_id, version: v.version, owner: v.owner }, model: CHANGE_MODEL,
     credits_note: `Isolation and the Voice Changer each use 1,000 a minute (ElevenLabs): about ${est} each for ${secs} s, ${2 * est} in all; at most ${mx.toLocaleString("en")} each (${max.toLocaleString("en")}) if ElevenLabs counts whole minutes.`,
     after: "Then, here and free: his changed voice laid back over the film's room sound at a normal speaking level, as a new version of the film. The film itself stays as it is." };

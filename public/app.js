@@ -1574,7 +1574,7 @@ function voiceCard(c, { onUse } = {}) {
       h("div", {}, `${n0(D.chars)} characters × ${D.multiplier} = ${n0(D.each)} a reading × ${D.readings} = at most ${n0(c.credits_max)} characters (≈ $${D.usd.toFixed(3)} at ElevenLabs' published API rate; on your plan it comes out of the plan's characters)`),
       h("div", { class: "muted" }, D.note))
       : c.kind === "change_voice" ? h("div", { class: "small" },
-        h("div", {}, `The film's whole sound (${secs(D.film.seconds)}), sent as mono 16-bit WAV, ${n0(D.sent.bytes)} bytes, sha256 ${D.sent.sha256.slice(0, 12)}…`),
+        h("div", {}, `The film's whole sound (${secs(D.film.seconds)}${D.film.padded_s ? `, with ${secs(D.film.padded_s)} of silence added at the end` : ""}), sent as mono 16-bit WAV, ${n0(D.sent.bytes)} bytes, sha256 ${D.sent.sha256.slice(0, 12)}…`),
         h("div", {}, `1. Isolate the voice (ElevenLabs Voice Isolator) → 2. Voice Changer (${D.model}) with “${D.voice.name}” (${D.voice.id}), timing kept.`),
         h("div", {}, D.credits_note), h("div", { class: "muted" }, D.after))
       : h("div", { class: "small" },
