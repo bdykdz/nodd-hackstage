@@ -810,7 +810,7 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
     const av = await (await A("GET", `/activations/${made.id}`)).json();
     const bv = av.briefs?.[0];
     check("new brief: a deadline in the past, or no brand, is refused; otherwise the campaign is made with its brand, title, deadline, the brief verbatim and its rules, waiting for a creator",
-      short.status === 400 && late.status === 400 && noBrand.status === 400 && after?.name === "Lumo Smoke · Lime summer" && after?.due === "2099-01-16" && after?.task === "Pick a creator"
+      short.status === 400 && late.status === 400 && noBrand.status === 400 && after?.name === "Lumo Smoke · Lime summer" && after?.due === "2099-01-16" && after?.task?.k === "task.pick"
       && bv?.text === brief.text && JSON.stringify(bv?.brand_rules) === JSON.stringify(["Say sparkling water, never soda."]) && bv?.read?.product === "Lumo Lime" && JSON.parse(av.activation.audience).age === "18–24",
       JSON.stringify({ short: short.status, late: late.status, noBrand: noBrand.status, after, bv }).slice(0, 500));
     let mv; for (let i = 0; i < 40; i++) { mv = await (await A("GET", `/agency/campaigns/${made.id}/match`, null, cookie)).json(); if (!["queued", "running"].includes(mv.job?.status)) break; await new Promise((r) => setTimeout(r, 250)); }
@@ -842,6 +842,13 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
         && v1.scripts.answered === 1 && same.status === 400 && ch.status === 200
         && ed.versions.length === 2 && ed.versions[1].source === "you" && ed.approved?.n === 1 && ed.chat[0]?.who === "you" && ed.chat[0].text === "Open on the can." && ed.chat[0].on === 2 && other.status === 404,
         JSON.stringify({ a0: v0.scripts?.answered, bad: badOk.status, a1: v1.scripts?.answered, det: v1.campaign?.detail, same: same.status, ch: ch.status, chb: ch.status !== 200 ? await ch.text() : "", vs: ed.versions?.map((x) => x.source), ap: ed.approved, chat: ed.chat, other: other.status }));
+    }
+    { // the language: kept per user; errors come as a key the app puts into words
+      const bad = await A("PUT", "/agency/me", { lang: "fr" }, cookie), badJ = await bad.json();
+      const ok = await A("PUT", "/agency/me", { lang: "ro" }, cookie), me = await (await A("GET", "/agency/me", null, cookie)).json();
+      const gone = await (await A("GET", "/agency/campaigns/act_nope", null, cookie)).json();
+      check("language: Romanian is kept for this user; another language is refused with its key; errors carry a key",
+        bad.status === 400 && badJ.key === "err.lang" && ok.status === 200 && me.lang === "ro" && gone.key === "err.noCampaign", JSON.stringify({ badJ, me, gone }));
     }
     await A("POST", "/auth/sign-out", {}, cookie);
     check("…and signing out ends the session", (await A("GET", "/agency/me", null, cookie)).status === 401);

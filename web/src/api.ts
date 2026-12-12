@@ -1,6 +1,7 @@
+import type { Code } from "./i18n";
 // The one way the app talks to the Nodd server. Errors carry the server's own sentence.
 export class ApiError extends Error {
-  constructor(public status: number, message: string) { super(message); }
+  constructor(public status: number, message: string, public key?: string, public vars?: Record<string, unknown>) { super(message); }
 }
 export async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
   const r = await fetch(`/api/agency${path}`, {
@@ -9,16 +10,16 @@ export async function api<T>(method: string, path: string, body?: unknown): Prom
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new ApiError(r.status, j.error || `The server answered ${r.status}.`);
+  if (!r.ok) throw new ApiError(r.status, j.error || `HTTP ${r.status}`, j.key || (j.error ? undefined : "err.http"), j.vars || { status: r.status });
   return j as T;
 }
 
-export type Me = { email: string; initials: string };
+export type Me = { email: string; initials: string; lang: "en" | "ro" | null };
 export type Stage = "Brief" | "Match" | "Scripts" | "Videos" | "Export" | "Done";
 export type Campaign = {
-  id: string; name: string; brand: string;
+  id: string; name: string; brand: string; title: string | null;
   creator: { id: string; name: string; photo: string | null } | null;
-  stage: Stage; detail: string; status: "draft" | "pick" | "review" | "making" | "done"; task: string | null;
+  stage: Stage; detail: Code; status: "draft" | "pick" | "review" | "making" | "done"; task: Code | null;
   due: string | null; created_at: string;
 };
 export type Campaigns = { campaigns: Campaign[]; stages: Stage[]; review: number };
@@ -27,16 +28,17 @@ export type BriefRead = { brand: string; product: string; category: string; goal
 export type Creator = { id: string; name: string; handle: string | null; photo: string | null };
 /** Where a campaign opens: matching while it has no creator, otherwise its own page. */
 export const campaignHref = (c: { id: string; stage: Stage }) => (c.stage === "Match" ? `/campaigns/${c.id}/match` : `/campaigns/${c.id}`);
-export type Step = { text: string; state: "done" | "now" | "todo" };
-export type Pick = { id: string; name: string; handle: string | null; photo: string | null; score: number; line: string; why: string[]; tags: { k: string; v: string }[]; allow: string[]; possible: string[]; named: boolean };
-export type MatchResult = { brand: string; checked: number; shortlist: Pick[]; leftOut: { id: string; name: string; why: string }[]; notReady: { id: string; name: string }[];
-  named: { id: string; name: string; eligible: boolean; why: string | null } | null; reasons: { why: string; names: string[] }[]; help: { text: string; fits: number }[] };
+export type Step = Code & { state: "done" | "now" | "todo" };
+export type Pick = { id: string; name: string; handle: string | null; photo: string | null; score: number; line: string; why: string[]; tags: { k: string; v: string }[]; allow: Code[]; possible: string[]; named: boolean };
+export type MatchResult = { brand: string; checked: number; shortlist: Pick[]; leftOut: { id: string; name: string; why: Code }[]; notReady: { id: string; name: string }[];
+  named: { id: string; name: string; eligible: boolean; why: Code | null } | null; reasons: { why: Code; names: string[] }[]; help: (Code & { fits: number })[] };
 export type Match = { campaign: Campaign; picked: { id: string; name: string } | null;
-  brief: { summary: string; product: string; goal: string; placement: string; audience: string; rules: string[]; due: string | null } | null;
+  brief: Brief | null;
   job: { id: string; status: "queued" | "running" | "done" | "failed"; steps: Step[]; result: MatchResult | null; error: string | null } | null };
 export type Version = { id: string; n: number; source: "nodd" | "you"; at: string; title: string; line: string; text?: string };
 export type Script = { key: string; conversation: string | null; differs: string; idea: string; status: string; versions: Version[]; latest: (Version & { text: string }) | null; approved: { id: string; n: number } | null };
-export type Brief = { summary: string; product: string; goal: string; placement: string; audience: string; rules: string[]; due: string | null; text?: string };
+export type Audience = { country: string; age: string; gender: string };
+export type Brief = { summary: string; product: string; goal: string; placement: string; audience: Audience | null; rules: string[]; due: string | null; text?: string };
 export type CampaignPage = {
   campaign: Campaign; brief: Brief | null; creator: { id: string; name: string; handle: string | null; photo: string | null } | null;
   check: { status: string; stops?: { talent: string; rule: string; why: string }[]; notices?: { talent: string; rule: string; why: string }[] } | null;

@@ -8,21 +8,24 @@ import { ArrowRight } from "@phosphor-icons/react";
 import { api, campaignHref, type Campaign, type Review as Data } from "../api";
 import { TopNav } from "../components/TopNav";
 import { Logo } from "../components/Logo";
+import { useT } from "../i18n";
 
-const today = () => new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" }).replace(",", "").toUpperCase();
 const rise = { initial: { opacity: 0, y: 8 }, animate: { opacity: 1, y: 0 }, transition: { duration: 0.2 } };
 const sub = (c: Campaign) => [c.name, c.creator?.name].filter(Boolean).join(" · ");
-function dueWords(c: Campaign) {
-  if (!c.due) return "No deadline";
-  const d = new Date(c.due), days = Math.round((d.getTime() - Date.now()) / 864e5);
-  return `Due ${days >= 0 && days < 7 ? d.toLocaleDateString("en-GB", { weekday: "long" }) : d.toLocaleDateString("en-GB", { day: "numeric", month: "long" })}`;
+function useDueWords() {
+  const { t, weekday, dayMonth } = useT();
+  return (c: Campaign) => {
+    if (!c.due) return t("due.none");
+    const days = Math.round((new Date(`${c.due}T12:00:00`).getTime() - Date.now()) / 864e5);
+    return t("due.on", { date: days >= 0 && days < 7 ? weekday(c.due) : dayMonth(c.due) });
+  };
 }
 
 export function Review() {
   const q = useQuery({ queryKey: ["review"], queryFn: () => api<Data>("GET", "/review"), refetchInterval: 15_000 });
   const items = q.data?.items ?? [];
   const [sel, setSel] = useState(0);
-  const nav = useNavigate();
+  const nav = useNavigate(), { t, tc, te, today } = useT(), dueWords = useDueWords();
   const open = (c?: Campaign) => c && nav(campaignHref(c));
 
   useEffect(() => {
@@ -42,16 +45,16 @@ export function Review() {
     <div className="nd flex min-h-screen flex-col bg-bg">
       <TopNav review={q.data?.review} />
       {q.isPending ? <main className="flex-1" aria-busy="true" /> : q.isError ? (
-        <main className="p-16"><p className="body text-changes" role="alert">{(q.error as Error).message}</p></main>
+        <main className="p-16"><p className="body text-changes" role="alert">{te(q.error)}</p></main>
       ) : !items.length ? <Nothing coming={q.data!.campaigns.filter((c) => c.stage !== "Done")} /> : (
         <div className="flex min-w-0 flex-1 flex-wrap">
           <main className="flex min-w-0 max-w-[980px] flex-[999_1_720px] flex-col gap-8 px-16 pt-12 pb-8">
             <div className="flex flex-col gap-3">
-              <span className="overline text-ink-muted">{today()} · SORTED BY DEADLINE</span>
-              <h1 className="display-l m-0">{items.length === 1 ? "1 thing needs you" : `${items.length} things need you`}</h1>
-              <span className="body-l text-ink-muted">Waiting items stay here until they're answered.</span>
+              <span className="overline text-ink-muted">{today().toUpperCase()} · {t("review.sorted")}</span>
+              <h1 className="display-l m-0">{t("review.title", { n: items.length })}</h1>
+              <span className="body-l text-ink-muted">{t("review.sub")}</span>
             </div>
-            <ol className="m-0 flex list-none flex-col gap-2 p-0" aria-label="Waiting on you">
+            <ol className="m-0 flex list-none flex-col gap-2 p-0" aria-label={t("review.list")}>
               {items.map((c, i) => (
                 <motion.li key={c.id} {...rise} aria-current={i === sel ? "true" : undefined}
                   onClick={() => setSel(i)} onDoubleClick={() => open(c)}
@@ -60,7 +63,7 @@ export function Review() {
                   <span className="display-s text-ink-muted">{i + 1}</span>
                   <Logo name={c.brand} size={48} />
                   <span className="flex min-w-0 flex-col gap-1">
-                    <span className="font-sans text-[24px] font-semibold leading-[1.2]">{c.task}</span>
+                    <span className="font-sans text-[24px] font-semibold leading-[1.2]">{tc(c.task)}</span>
                     <span className="body-s text-ink-muted">{sub(c)}</span>
                   </span>
                   <span className="flex flex-col items-end gap-2"><span className="caption text-ink-muted">{dueWords(c)}</span></span>
@@ -68,18 +71,18 @@ export function Review() {
               ))}
             </ol>
             <div className="mt-auto flex flex-wrap items-center gap-3 rounded-pill bg-surface p-4" style={{ boxShadow: "var(--shadow-hairline), var(--shadow-float)" }}>
-              {items.length > 1 && <button className="nd-btn nd-btn--ghost" onClick={() => setSel((i) => (i + 1) % items.length)}><kbd>J</kbd>Next</button>}
+              {items.length > 1 && <button className="nd-btn nd-btn--ghost" onClick={() => setSel((i) => (i + 1) % items.length)}><kbd>J</kbd>{t("review.next")}</button>}
               <button className="nd-btn nd-btn--primary nd-btn--touch ml-auto px-7" onClick={() => open(items[sel])}>
-                <ArrowRight />Start with {items[sel]?.brand}<kbd className="ml-1" style={{ background: "var(--surface-dark)", color: "var(--ink-inverse)" }}>↵</kbd>
+                <ArrowRight />{t("review.start", { brand: items[sel]?.brand })}<kbd className="ml-1" style={{ background: "var(--surface-dark)", color: "var(--ink-inverse)" }}>↵</kbd>
               </button>
             </div>
           </main>
           <aside className="max-w-[360px] flex-[1_1_300px] pt-12 pr-8 pb-8">
-            <div className="overline pb-2 text-ink-muted">ALL CAMPAIGNS</div>
+            <div className="overline pb-2 text-ink-muted">{t("review.all")}</div>
             {q.data!.campaigns.map((c) => (
               <Link key={c.id} to={campaignHref(c)} className="flex items-center gap-2.5 border-t border-line py-2.5 no-underline">
                 <Logo name={c.brand} size={28} />
-                <span className="min-w-0 flex-1"><span className="label block">{c.name}</span><span className="caption text-ink-muted">{c.detail}</span></span>
+                <span className="min-w-0 flex-1"><span className="label block">{c.name}</span><span className="caption text-ink-muted">{tc(c.detail)}</span></span>
               </Link>
             ))}
           </aside>
@@ -90,17 +93,18 @@ export function Review() {
 }
 
 function Nothing({ coming }: { coming: Campaign[] }) {
+  const { t, tc, today } = useT();
   return (
     <main className="flex max-w-[900px] flex-1 flex-col gap-6 px-16 py-12">
-      <span className="overline text-ink-muted">{today()}</span>
-      <h1 className="display-l m-0">Nothing needs you right now</h1>
-      <p className="body-l m-0 text-ink-muted">Scripts and videos come here as soon as they need your answer.{coming.length ? " Coming up next:" : ""}</p>
+      <span className="overline text-ink-muted">{today().toUpperCase()}</span>
+      <h1 className="display-l m-0">{t("review.nothing")}</h1>
+      <p className="body-l m-0 text-ink-muted">{t("review.nothingSub")}{coming.length ? ` ${t("review.coming")}` : ""}</p>
       {!!coming.length && (
         <div>
           {coming.map((c) => (
             <Link key={c.id} to={campaignHref(c)} className="flex items-center gap-3 border-t border-line py-3 no-underline">
               <Logo name={c.brand} size={32} />
-              <span className="flex-1"><span className="label block">{c.name}</span><span className="caption text-ink-muted">{c.detail}</span></span>
+              <span className="flex-1"><span className="label block">{c.name}</span><span className="caption text-ink-muted">{tc(c.detail)}</span></span>
             </Link>
           ))}
         </div>

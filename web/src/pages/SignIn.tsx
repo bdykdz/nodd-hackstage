@@ -7,13 +7,16 @@ import { AnimatePresence, motion } from "motion/react";
 import { Envelope, Warning } from "@phosphor-icons/react";
 import { authClient } from "../auth";
 import { Spinner } from "../components/Spinner";
+import { LangPicker } from "../components/LangPicker";
+import { useT } from "../i18n";
 
 const fade = { initial: { opacity: 0, y: 8 }, animate: { opacity: 1, y: 0 }, exit: { opacity: 0 }, transition: { duration: 0.2 } };
 
 export function SignIn() {
   const [email, setEmail] = useState<string | null>(null);
   return (
-    <div className="nd flex min-h-screen items-center justify-center bg-bg p-8">
+    <div className="nd relative flex min-h-screen items-center justify-center bg-bg p-8">
+      <div className="absolute top-6 right-6"><LangPicker signedIn={false} /></div>
       <div className="nd-card flex w-full max-w-[440px] flex-col gap-5 p-10">
         <img src="/app/assets/nodd-symbol.svg" alt="nodd" className="h-11 w-11" />
         <AnimatePresence mode="wait">
@@ -27,6 +30,7 @@ export function SignIn() {
 }
 
 function EmailStep({ onSent }: { onSent: (email: string) => void }) {
+  const { t } = useT();
   const { register, handleSubmit, watch, formState } = useForm<{ email: string }>({ defaultValues: { email: "" } });
   const [error, setError] = useState<string | null>(null);
   const filled = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(watch("email").trim());
@@ -34,26 +38,27 @@ function EmailStep({ onSent }: { onSent: (email: string) => void }) {
     setError(null);
     const clean = email.trim().toLowerCase();
     const { error } = await authClient.emailOtp.sendVerificationOtp({ email: clean, type: "sign-in" });
-    if (error) setError(error.message || "Couldn't send the code. Try again.");
+    if (error) setError(t("signin.sendFailed"));
     else onSent(clean);
   });
   return (
     <form onSubmit={send} className="flex flex-col gap-5" noValidate>
-      <h1 className="display-m m-0">Sign in to Nodd</h1>
-      <p className="body m-0 text-ink-muted">We'll email you a code. No password.</p>
+      <h1 className="display-m m-0">{t("signin.title")}</h1>
+      <p className="body m-0 text-ink-muted">{t("signin.sub")}</p>
       <div className="nd-field">
-        <label htmlFor="em">Work email</label>
+        <label htmlFor="em">{t("signin.email")}</label>
         <input id="em" className="nd-input" type="email" autoComplete="email" autoFocus {...register("email")} aria-invalid={!!error} aria-describedby={error ? "em-err" : undefined} />
         {error && <FieldError id="em-err">{error}</FieldError>}
       </div>
       <button className="nd-btn nd-btn--primary nd-btn--block" type="submit" disabled={!filled || formState.isSubmitting}>
-        {formState.isSubmitting ? <Spinner /> : <Envelope />}Send code
+        {formState.isSubmitting ? <Spinner /> : <Envelope />}{t("signin.send")}
       </button>
     </form>
   );
 }
 
 function CodeStep({ email }: { email: string }) {
+  const { t } = useT();
   const [digits, setDigits] = useState<string[]>(Array(6).fill(""));
   const [wrong, setWrong] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -74,7 +79,7 @@ function CodeStep({ email }: { email: string }) {
     if (!full || busy) return;
     setBusy(true);
     const { error } = await authClient.signIn.emailOtp({ email, otp: digits.join("") });
-    if (error) { setWrong("That code doesn't match. Use the newest email from Nodd."); setBusy(false); return; }
+    if (error) { setWrong(t("signin.wrong")); setBusy(false); return; }
     await qc.invalidateQueries({ queryKey: ["me"] });
     nav((loc.state as { from?: string } | null)?.from || "/campaigns", { replace: true });
   };
@@ -86,11 +91,11 @@ function CodeStep({ email }: { email: string }) {
 
   return (
     <form onSubmit={signIn} className="flex flex-col gap-5">
-      <h1 className="display-m m-0">Check your email</h1>
-      <p className="body m-0 text-ink-muted">Enter the 6-digit code sent to <strong className="text-ink">{email}</strong>.</p>
-      <div className="grid grid-cols-6 gap-2" role="group" aria-label="6-digit code">
+      <h1 className="display-m m-0">{t("signin.check")}</h1>
+      <p className="body m-0 text-ink-muted">{t("signin.enter")} <strong className="text-ink">{email}</strong>.</p>
+      <div className="grid grid-cols-6 gap-2" role="group" aria-label={t("signin.codeGroup")}>
         {digits.map((d, i) => (
-          <input key={i} ref={(el) => { boxes.current[i] = el; }} aria-label={`Digit ${i + 1}`} value={d} inputMode="numeric" autoComplete={i === 0 ? "one-time-code" : "off"}
+          <input key={i} ref={(el) => { boxes.current[i] = el; }} aria-label={t("signin.digit", { n: i + 1 })} value={d} inputMode="numeric" autoComplete={i === 0 ? "one-time-code" : "off"}
             autoFocus={i === 0} maxLength={i === 0 ? 6 : 1}
             onChange={(e) => put(i, e.target.value)}
             onPaste={(e) => { e.preventDefault(); put(i, e.clipboardData.getData("text")); }}
@@ -102,9 +107,9 @@ function CodeStep({ email }: { email: string }) {
         ))}
       </div>
       {wrong && <div className="body-s flex items-center gap-2 font-semibold text-expired" role="alert"><Warning size={18} />{wrong}</div>}
-      <button className="nd-btn nd-btn--primary nd-btn--block" type="submit" disabled={!full || busy}>{busy && <Spinner />}Sign in</button>
+      <button className="nd-btn nd-btn--primary nd-btn--block" type="submit" disabled={!full || busy}>{busy && <Spinner />}{t("signin.go")}</button>
       <button type="button" onClick={resend} className="body-s cursor-pointer border-0 bg-transparent text-center font-semibold">
-        {resent ? "New code sent" : "Send a new code"}
+        {resent ? t("signin.resent") : t("signin.resend")}
       </button>
     </form>
   );

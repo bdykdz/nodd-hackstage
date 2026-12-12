@@ -1,6 +1,8 @@
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
+import { useEffect } from "react";
 import { api, type Me } from "./api";
+import { getLang, setLang } from "./i18n";
 import { SignIn } from "./pages/SignIn";
 import { Campaigns } from "./pages/Campaigns";
 import { Review } from "./pages/Review";
@@ -10,7 +12,13 @@ import { Campaign } from "./pages/Campaign";
 import { ScriptEditor } from "./pages/ScriptEditor";
 
 export function useMe() {
-  return useQuery({ queryKey: ["me"], queryFn: () => api<Me>("GET", "/me"), staleTime: 60_000 });
+  const q = useQuery({ queryKey: ["me"], queryFn: () => api<Me>("GET", "/me"), staleTime: 60_000 });
+  useEffect(() => { // the language saved on the server wins; a first sign-in keeps the one picked on this device
+    if (!q.data) return;
+    if (q.data.lang) setLang(q.data.lang);
+    else api("PUT", "/me", { lang: getLang() }).catch(() => {});
+  }, [q.data?.lang, q.data?.email]); // eslint-disable-line react-hooks/exhaustive-deps
+  return q;
 }
 
 /** Signed-in screens only; anyone else goes to /sign-in and comes back after. */

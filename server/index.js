@@ -126,7 +126,7 @@ const server = http.createServer(async (req, res) => {
     send(res, 200, fs.readFileSync(file), TYPES[path.extname(file)] || "application/octet-stream");
   } catch (e) {
     if (!e.status) console.error(e);
-    send(res, e.status || 500, { error: e.message });
+    send(res, e.status || 500, { error: e.message, ...(e.key ? { key: e.key, vars: e.vars || {} } : {}) });
   }
 });
 
