@@ -2,6 +2,8 @@
 
 _Last updated 2026-12-12 · piece 1: talents_
 
+**How films are made:** [docs/way.md](docs/way.md) (the user's text, unchanged). It wins over later prompts unless the user says otherwise.
+
 ## Start it
 
 ```bash
@@ -47,6 +49,8 @@ They never reach the page or Codex. All data is in `data/` (SQLite `nodd.db` and
 - **No paid image service is used**, so nothing in piece 1 needs a purchase click.
 
 ## What's shaky
+
+- **Open question: which route Claude takes.** docs/way.md says the Opus calls go through OpenRouter, but the first brief said Anthropic API, with OpenRouter kept for video only. The talents piece still calls the Anthropic API directly; waiting for the user's answer.
 
 - **A re-queued job runs again from the start.** A Claude job interrupted mid-stream is charged twice. The first, interrupted call is not in the ledger, so the cost shown can be slightly low. A Codex child process can outlive a killed server; its picture is then ignored.
 - **DNA readiness rule.** "Ready" means at least one confirmed line in each of the four lists. That is my reading of your request; tell me if you want it different.
