@@ -7,6 +7,7 @@ export const db = new DatabaseSync(path.join(DATA, "nodd.db"));
 db.exec(`
 PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
+PRAGMA busy_timeout = 5000;
 CREATE TABLE IF NOT EXISTS talents(
   id TEXT PRIMARY KEY, name TEXT, handle TEXT, kind TEXT, category TEXT,
   origin TEXT,                 -- 'real' | 'synthetic' | NULL (not said yet)

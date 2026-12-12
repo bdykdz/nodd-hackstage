@@ -116,6 +116,38 @@ try {
   act = (await call("GET", `/api/activations/${actId}`)).body;
   check("a new treatment version keeps the old one", act.treatments.length === 2 && act.treatments.some((t) => t.text === "my own"));
 
+  // --- docs/craft/ideas.md: the prompts in the code are the user's, word for word
+  const doc = fs.readFileSync(path.join(ROOT, "docs/craft/ideas.md"), "utf8");
+  for (const k of ["BEGINNINGS_SYSTEM", "TREATMENT_SYSTEM", "CRITIC_SYSTEM", "VIEWER_COPY", "VIEWER_SYSTEM", "COLLEAGUE_SYSTEM", "STOPPED_AT"])
+    check(`${k} is word for word in docs/craft/ideas.md`, doc.includes(P[k]));
+  check("readers' prefix is word for word", doc.includes(`"${P.READERS_PREFIX}"`));
+  check("starting point sentence is word for word", doc.includes(`"${P.startingPoint("[the thing]")}"`));
+  check("the user's starting points are all there", P.STARTING_POINTS_USER.every((t) => doc.includes(t)));
+  process.env.NODD_DATA = DATA;
+  const C = await import("../server/claude.js");
+  check("eleven craft notes, each opened by title", C.craftNotes().length === 11 && C.craftNoteByTitle("the model's habits")?.title === "The model's habits" && /2\.4 words a second/.test(C.craftNoteByTitle("Writing spoken lines").text));
+  const { parseMove } = await import("../server/craft.js");
+  check("a move and what follows it", JSON.stringify(parseMove("a\n@@TREATMENT\nX\n\nY")) === JSON.stringify({ kind: "TREATMENT", payload: "X\n\nY" }) && parseMove("@@READ Choosing").payload === "Choosing");
+  check("no move, or two, is not taken as a move", parseMove("just text").kind === null && parseMove("@@CRITIC\nx\n@@VIEWER\ny").kind === null);
+
+  // the brief as passed on: verbatim, in the client's lists, with language, length and assumptions
+  r = await call("POST", `/api/activations/${actId}/briefs`, { brief: briefText, required: "Exact line.  Two spaces.", length_s: "abc" });
+  check("length must be seconds or empty", r.status === 400);
+  r = await call("POST", `/api/activations/${actId}/briefs`, { brief: briefText, required: "Exact line.  Two spaces.", not_claimed: "No claim", assumed: "We guessed X", length_s: "" });
+  const A = await import("../server/activations.js");
+  const D = await import("../server/db.js");
+  const bj = JSON.parse(A.briefJSON(D.one("SELECT * FROM briefs WHERE id=?", r.body.id)));
+  check("brief JSON has the user's fields, verbatim", JSON.stringify(Object.keys(bj)) === JSON.stringify(["brief", "required", "allowed", "notToClaim", "language", "lengthS", "assumed"])
+    && bj.brief === briefText && bj.required[0] === "Exact line.  Two spaces." && bj.notToClaim[0] === "No claim" && bj.language === "Romanian" && bj.lengthS === null && bj.assumed[0] === "We guessed X", JSON.stringify(bj));
+
+  // answering goes into the same conversation, only when the author is waiting
+  const conv = D.insert("conversations", { id: D.newId("conv"), activation_id: actId, kind: "treatment", brief_id: r.body.id, status: "running", extra: "{}", created_at: D.now(), updated_at: D.now() });
+  r = await call("POST", `/api/conversations/${conv.id}/reply`, { text: "answer" });
+  check("no answer while the author is working", r.status === 409);
+  D.update("conversations", conv.id, { status: "questions" });
+  r = await call("POST", `/api/conversations/${conv.id}/reply`, { text: "  " });
+  check("an empty answer is refused", r.status === 400);
+
   // --- optional: one real Codex edit with a reference picture
   if (process.argv.includes("--codex")) {
     const src = process.argv[process.argv.indexOf("--codex") + 1];

@@ -612,8 +612,9 @@ function renderNewActivation() {
   const sel = (ui.newTalents ||= []);
   const k = (f) => `newact:${f}`;
   const create = () => act(async () => {
-    const r = await api("POST", "/api/activations", { brand_id: val(k("brand"), data.brands[0]?.id), talent_ids: sel, brief: val(k("brief")), required: val(k("required")), allowed: val(k("allowed")), not_claimed: val(k("not")) });
-    clear(k("brief"), k("required"), k("allowed"), k("not")); ui.newTalents = [];
+    const r = await api("POST", "/api/activations", { brand_id: val(k("brand"), data.brands[0]?.id), talent_ids: sel, brief: val(k("brief")), required: val(k("required")), allowed: val(k("allowed")), not_claimed: val(k("not")),
+      language: val(k("language"), "Romanian"), length_s: val(k("length")), assumed: val(k("assumed")) });
+    clear(k("brief"), k("required"), k("allowed"), k("not"), k("language"), k("length"), k("assumed")); ui.newTalents = [];
     location.hash = `#/a/${r.id}`;
   });
   if (!data.brands.length) return h("div", { class: "panel" }, h("h2", {}, "First add a brand"), h("p", {}, h("a", { href: "#/brands" }, "Brands →")));
@@ -640,9 +641,13 @@ function renderNewActivation() {
 }
 function briefListFields(k, b) {
   return h("div", {},
+    h("div", { class: "cols" },
+      h("div", {}, h("label", {}, "Language"), field(k("language"), b ? b.language : "Romanian")),
+      h("div", {}, h("label", {}, "Length in seconds (empty: the idea decides)"), field(k("length"), b && b.length_s != null ? String(b.length_s) : "", { type: "number" }))),
     h("label", {}, "REQUIRED — exact wording, one item per line (it must appear exactly so)"), field(k("required"), b ? b.required.join("\n") : "", { area: true, rows: 3 }),
     h("label", {}, "ALLOWED — may be said, needn’t be"), field(k("allowed"), b ? b.allowed.join("\n") : "", { area: true, rows: 3 }),
-    h("label", {}, "NOT TO BE CLAIMED — limits claims, not imagination"), field(k("not"), b ? b.not_claimed.join("\n") : "", { area: true, rows: 3 }));
+    h("label", {}, "NOT TO BE CLAIMED — limits claims, not imagination"), field(k("not"), b ? b.not_claimed.join("\n") : "", { area: true, rows: 3 }),
+    h("label", {}, "ASSUMED — things we guessed, to confirm (one per line)"), field(k("assumed"), b ? b.assumed.join("\n") : "", { area: true, rows: 2 }));
 }
 function conflictList(c) {
   if (!c) return null;
@@ -675,8 +680,9 @@ function briefPanel(cur) {
   const shown = data.briefs.find((b) => b.id === ui[k("show")]) || cur;
   const split = data.jobs.find((j) => j.kind === "split_brief" && j.status === "done" && j.payload.briefId === shown.id);
   const useSplit = () => { const r = split.result; drafts[k("required")] = r.required.map((x) => x.text).join("\n"); drafts[k("allowed")] = r.allowed.map((x) => x.text).join("\n"); drafts[k("not")] = r.not_claimed.map((x) => x.text).join("\n"); ui[k("edit")] = true; render(); };
-  const save = () => act(() => api("POST", `/api/activations/${data.activation.id}/briefs`, { brief: val(k("brief"), cur.text), required: val(k("required"), cur.required.join("\n")), allowed: val(k("allowed"), cur.allowed.join("\n")), not_claimed: val(k("not"), cur.not_claimed.join("\n")), brand_id: val(k("brand"), data.activation.brand_id) })
-    .then(() => { clear(k("brief"), k("required"), k("allowed"), k("not"), k("brand")); ui[k("edit")] = false; ui[k("show")] = null; }), "Saved as a new version; checking the rules");
+  const save = () => act(() => api("POST", `/api/activations/${data.activation.id}/briefs`, { brief: val(k("brief"), cur.text), required: val(k("required"), cur.required.join("\n")), allowed: val(k("allowed"), cur.allowed.join("\n")), not_claimed: val(k("not"), cur.not_claimed.join("\n")), brand_id: val(k("brand"), data.activation.brand_id),
+      language: val(k("language"), cur.language), length_s: val(k("length"), cur.length_s != null ? String(cur.length_s) : ""), assumed: val(k("assumed"), cur.assumed.join("\n")) })
+    .then(() => { clear(k("brief"), k("required"), k("allowed"), k("not"), k("brand"), k("language"), k("length"), k("assumed")); ui[k("edit")] = false; ui[k("show")] = null; }), "Saved as a new version; checking the rules");
   return h("section", { class: "panel" },
     h("div", { class: "panel-head" }, h("h2", {}, "Brief"),
       h("select", { onchange: (e) => { ui[k("show")] = e.target.value; render(); } }, data.briefs.map((b) => h("option", { value: b.id, selected: b.id === shown.id }, `v${b.version}${b.id === cur.id ? " (current)" : ""} · ${fmtTime(b.created_at)}`))),
@@ -693,10 +699,11 @@ function briefPanel(cur) {
       h("label", {}, "The brief, exactly as the client sent it"), field(k("brief"), cur.text, { area: true, rows: 10 }),
       briefListFields(k, cur),
       h("div", { class: "row", style: "margin-top:12px" }, h("button", { class: "primary", onclick: save }, "Save as a new version"),
-        h("button", { class: "ghost", onclick: () => { ui[k("edit")] = false; clear(k("brief"), k("required"), k("allowed"), k("not")); render(); } }, "Cancel")))
+        h("button", { class: "ghost", onclick: () => { ui[k("edit")] = false; clear(k("brief"), k("required"), k("allowed"), k("not"), k("language"), k("length"), k("assumed")); render(); } }, "Cancel")))
     : h("div", { class: "cols" },
       h("div", {}, h("div", { class: "verbatim" }, shown.text)),
-      h("div", { class: "list-col" }, [["REQUIRED", shown.required], ["ALLOWED", shown.allowed], ["NOT TO BE CLAIMED", shown.not_claimed]].map(([l, xs]) => h("div", {}, h("h3", {}, l),
+      h("div", { class: "list-col" }, h("p", { class: "small" }, `Language: ${shown.language} · Length: ${shown.length_s != null ? `${shown.length_s} s` : "the idea decides"}`),
+        [["REQUIRED", shown.required], ["ALLOWED", shown.allowed], ["NOT TO BE CLAIMED", shown.not_claimed], ["ASSUMED — to confirm", shown.assumed]].map(([l, xs]) => h("div", {}, h("h3", {}, l),
         h("ul", {}, xs.length ? xs.map((x) => h("li", { style: "white-space:pre-wrap" }, x)) : h("li", { class: "muted" }, "(none)")))),
         h("p", { class: "muted small", style: "margin-top:10px" }, `Brand as recorded with this version: ${shown.brand.name}${shown.brand.category ? ` (${shown.brand.category})` : ""}${shown.brand.restrictions ? ` · restrictions: ${shown.brand.restrictions}` : ""}`))));
 }
@@ -734,24 +741,29 @@ function ideasPanel(ready, why) {
   const k = (f) => `ideas:${data.activation.id}:${f}`;
   const runs = [];
   for (const i of data.ideas) { let r = runs.find((x) => x.id === i.run_id); if (!r) runs.push(r = { id: i.run_id, at: i.created_at, items: [] }); r.items.push(i); }
-  runs.forEach((r) => r.items.sort((a, b) => a.sort - b.sort)); // shuffled once, when they arrived
-  const pending = data.jobs.filter((j) => j.kind === "ideas" && (j.status === "queued" || j.status === "running")).length;
+  runs.forEach((r) => r.items.sort((a, b) => a.sort - b.sort)); // shuffled once, when they arrived: order says nothing
+  const pending = data.jobs.filter((j) => j.kind === "beginnings" && (j.status === "queued" || j.status === "running")).length;
+  const ask = () => act(() => api("POST", `/api/activations/${data.activation.id}/ideas`, { start: !!ui[k("start")] }), "Three calls are writing beginnings");
   return h("section", { class: "panel", style: "margin-top:16px" },
-    h("div", { class: "panel-head" }, h("h2", {}, "Beginnings"), h("span", { class: "muted small" }, "Unfinished, unlike each other, from several independent calls, shuffled. No favourites; you stop at one.")),
+    h("div", { class: "panel-head" }, h("h2", {}, "Beginnings"), h("span", { class: "muted small" }, "Three independent calls, put together and shuffled. Stop at one, or at none and ask for more.")),
     h("div", { class: "row" },
-      h("label", { class: "inline" }, "Calls", h("select", { onchange: (e) => { drafts[k("calls")] = e.target.value; } }, [2, 3, 4, 5, 6].map((n) => h("option", { value: n, selected: String(n) === val(k("calls"), "4") }, n)))),
-      h("label", { class: "inline" }, "Beginnings per call", h("select", { onchange: (e) => { drafts[k("per")] = e.target.value; } }, [3, 4, 5, 6].map((n) => h("option", { value: n, selected: String(n) === val(k("per"), "4") }, n)))),
-      h("button", { class: "accent", disabled: !ready, title: why, onclick: () => act(() => api("POST", `/api/activations/${data.activation.id}/ideas`, { calls: Number(val(k("calls"), "4")), per: Number(val(k("per"), "4")) }), "Asking for beginnings") }, "Ask for beginnings"),
+      h("button", { class: "accent", disabled: !ready, title: why, onclick: ask }, runs.length ? "Ask for more" : "Ask for beginnings"),
+      h("label", { class: "inline", title: "A thing picked at random, from your list and mine; the call may leave it behind." },
+        h("input", { type: "checkbox", checked: !!ui[k("start")], onchange: (e) => { ui[k("start")] = e.target.checked; } }), "Give one of the three a starting point"),
       ready ? null : h("span", { class: "muted small" }, why)),
-    pending ? h("div", { class: "job-line" }, h("span", { class: "spin" }), `${pending} call(s) still writing — cards appear when each one finishes`) : null,
-    jobLines(["ideas"], (j) => j.status === "failed"),
-    runs.map((r, n) => h("div", { style: "margin-top:16px" },
-      h("div", { class: "muted small", style: "margin-bottom:6px" }, `${fmtTime(r.at)} · ${r.items.length} beginnings`),
-      n === 0 || ui[k(`open:${r.id}`)] ? h("div", { class: "idea-grid" }, r.items.map((i) => h("div", { class: "idea" },
-        h("div", { class: "text" }, i.text),
-        i.dna_used.length ? h("div", { class: "dna" }, "Uses: ", i.dna_used.map((d) => h("span", {}, d))) : null,
-        h("button", { style: "align-self:flex-start;margin-top:auto", disabled: !ready, title: why, onclick: () => act(() => api("POST", `/api/activations/${data.activation.id}/treatments/generate`, { idea_id: i.id }), "Writing the treatment") }, "Turn into a treatment"))))
-        : h("button", { class: "ghost", onclick: () => { ui[k(`open:${r.id}`)] = true; render(); } }, "Show these"))));
+    pending ? h("div", { class: "job-line" }, h("span", { class: "spin" }), `${pending} of the calls still writing; cards appear as each one finishes`) : null,
+    jobLines(["beginnings", "ideas"], (j) => j.status === "failed"),
+    runs.map((r, n) => {
+      const info = data.runs[r.id];
+      return h("div", { style: "margin-top:16px" },
+        h("div", { class: "muted small", style: "margin-bottom:6px" }, `${fmtTime(r.at)} · ${r.items.length} beginnings`,
+          info ? ` from ${info.calls} call(s) · ${usd(info.usd)}` : "", info?.start ? ` · one call had a starting point: “${info.start}”` : ""),
+        n === 0 || ui[k(`open:${r.id}`)] ? h("div", { class: "idea-grid" }, r.items.map((i) => h("div", { class: "idea" },
+          h("div", { class: "text" }, i.text),
+          i.dna_used.length ? h("div", { class: "dna" }, "Uses: ", i.dna_used.map((d) => h("span", {}, d))) : null,
+          h("button", { style: "align-self:flex-start;margin-top:auto", disabled: !ready, title: why, onclick: () => act(() => api("POST", `/api/activations/${data.activation.id}/treatments/generate`, { idea_id: i.id }), "The author is working on it") }, "Make this one"))))
+          : h("button", { class: "ghost", onclick: () => { ui[k(`open:${r.id}`)] = true; render(); } }, "Show these"));
+    }));
 }
 function treatmentsPanel(ready, why) {
   const k = (f) => `trt:${data.activation.id}:${f}`;
@@ -764,12 +776,13 @@ function treatmentsPanel(ready, why) {
   const ideaOf = (t) => data.ideas.find((i) => i.id === t.idea_id);
   return h("section", { class: "panel", style: "margin-top:16px" },
     h("div", { class: "panel-head" }, h("h2", {}, "Treatment"), h("span", { class: "muted small" }, "The ad written so that someone could film it. Every save is a new version."), h("div", { class: "spacer" }),
-      h("button", { class: "accent", disabled: !ready, title: why, onclick: () => act(() => api("POST", `/api/activations/${data.activation.id}/treatments/generate`, {}), "Writing a treatment") }, "Write one straight from the brief"),
+      h("button", { class: "accent", disabled: !ready, title: why, onclick: () => act(() => api("POST", `/api/activations/${data.activation.id}/treatments/generate`, {}), "The author is working on it") }, "Make one straight from the brief"),
       h("button", { onclick: () => { ui[k("edit")] = "new"; clear(k("text")); render(); } }, "Write my own")),
-    jobLines(["treatment"]),
+    jobLines(["treatment"], (j) => j.status === "failed"),
+    data.conversations.length ? h("div", { class: "convs" }, data.conversations.map((c) => conversationView(c, ts))) : null,
     ts.length ? h("div", { class: "row", style: "margin-bottom:10px" }, h("span", { class: "muted small" }, "Version"),
       h("select", { onchange: (e) => { ui[k("show")] = e.target.value; ui[k("edit")] = null; render(); } }, ts.map((t) => h("option", { value: t.id, selected: t.id === shown?.id },
-        `v${t.version} · ${t.source === "me" ? (t.parent_id ? `your edit of v${(ts.find((x) => x.id === t.parent_id) || {}).version}` : "written by you") : (t.idea_id ? "Claude, from a beginning" : "Claude, from the brief")} · ${fmtTime(t.created_at)}`)))) : null,
+        `v${t.version} · ${t.source === "me" ? (t.parent_id ? `your edit of v${(ts.find((x) => x.id === t.parent_id) || {}).version}` : "written by you") : (t.idea_id ? "the author, from a beginning" : "the author, from the brief")} · ${fmtTime(t.created_at)}`)))) : null,
     editing ? h("div", {},
       editing !== "new" ? h("p", { class: "muted small" }, `Editing v${shown.version}; saving makes a new version and keeps v${shown.version}.`) : null,
       field(k("text"), editing === "new" ? "" : shown?.text, { area: true, rows: 22 }),
@@ -779,8 +792,48 @@ function treatmentsPanel(ready, why) {
       required.length ? h("div", { class: "small", style: "margin-bottom:8px" }, "Required wording in this text: ",
         required.map((r) => h("span", { class: shown.text.includes(r) ? "req-ok" : "req-no", style: "margin-right:12px" }, `${shown.text.includes(r) ? "✓" : "✗ missing"} “${r}”`))) : null,
       h("div", { class: "treatment-text" }, shown.text),
+      shown.conversation_id ? h("p", { class: "muted small" }, "How it was made, with what the readers said and what the author did with it: open its conversation above.") : null,
       h("div", { class: "row", style: "margin-top:8px" }, h("button", { onclick: () => { ui[k("edit")] = shown.id; clear(k("text")); render(); } }, "Edit as a new version")))
     : h("p", { class: "muted" }, "No treatment yet."));
+}
+
+const CONV_STATUS = { running: "working", questions: "has questions for you", unfinished: "stopped after twelve replies", done: "handed over", failed: "failed" };
+const NOTE_LABEL = { more: "Nodd: go on", read: "The craft note it asked for", critic: "Sent back: what the critic said", viewer: "Sent back: what the cold viewer made of it",
+  colleague: "Sent back: what the colleague saw", which: "Nodd asked which move it is", user: "Your answer", treatment: "Nodd" };
+function markedText(text) {
+  return h("div", { class: "msg-text" }, String(text || "").split("\n").map((l) => /^\s*@@[A-Z]+/.test(l) ? h("div", { class: "move" }, l) : h("div", {}, l || "\u00a0")));
+}
+function conversationView(c, ts) {
+  const k = (f) => `conv:${c.id}:${f}`;
+  const idea = data.ideas.find((i) => i.id === c.idea_id);
+  const job = data.jobs.find((j) => j.kind === "treatment" && j.payload.conversationId === c.id && j.status === "running");
+  const lastA = [...c.messages].reverse().find((m) => m.role === "assistant");
+  const qs = c.status === "questions" && lastA ? lastA.text.split(/^\s*@@QUESTIONS.*$/m).pop().trim() : null;
+  const send = () => act(() => api("POST", `/api/conversations/${c.id}/reply`, { text: val(k("answer")) }).then(() => clear(k("answer"))), "Sent; the author goes on");
+  const readersFor = (seq) => c.readers.filter((r) => r.parent_seq === seq);
+  const open = ui[k("open")] ?? (c.status !== "done");
+  return h("div", { class: `conv ${c.status}` },
+    h("div", { class: "conv-head" },
+      h("strong", {}, idea ? "From a beginning" : "Straight from the brief"),
+      h("span", { class: `status ${c.status === "done" ? "ok" : c.status === "failed" ? "no" : ""}` }, CONV_STATUS[c.status] || c.status, c.treatment ? ` — v${c.treatment.version}` : ""),
+      job ? h("span", { class: "job-line", style: "margin:0" }, h("span", { class: "spin" }), job.live || "working") : null,
+      h("span", { class: "muted small" }, `${fmtTime(c.created_at)} · ${c.messages.filter((m) => m.role === "assistant").length} replies · ${c.readers.filter((r) => r.kind !== "viewer_copy").length} readers · ${usd(c.usd)}`),
+      h("div", { class: "spacer" }),
+      c.treatment ? h("button", { class: "ghost", onclick: () => { ui[`trt:${data.activation.id}:show`] = c.treatment.id; render(); } }, `Show v${c.treatment.version}`) : null,
+      h("button", { class: "ghost", onclick: () => { ui[k("open")] = !open; render(); } }, open ? "Hide the conversation" : "The conversation")),
+    qs != null ? h("div", { class: "notice" }, h("strong", {}, "The author asks:"), h("div", { class: "msg-text" }, qs)) : null,
+    c.status === "questions" || c.status === "unfinished" ? h("div", {},
+      field(k("answer"), "", { area: true, rows: 3, placeholder: c.status === "questions" ? "Your answer goes back into the same conversation, exactly as typed" : "e.g. Go on." }),
+      h("button", { class: "primary", style: "margin-top:6px", onclick: send }, c.status === "questions" ? "Answer" : "Send")) : null,
+    open ? h("div", { class: "transcript" }, c.messages.map((m) => {
+      if (m.seq === 0) return h("details", { class: "msg given" }, h("summary", {}, "What the author was given", m.pictures ? ` (with ${m.pictures} picture${m.pictures > 1 ? "s" : ""})` : ""), h("div", { class: "msg-text" }, m.text));
+      if (m.role === "assistant") return h("div", { class: "msg author" }, h("div", { class: "who" }, `The author · reply ${c.messages.filter((x) => x.role === "assistant" && x.seq <= m.seq).length}`), markedText(m.text));
+      const copy = m.note === "viewer" ? readersFor(m.seq - 1).find((r) => r.kind === "viewer_copy") : null;
+      const big = m.note === "read";
+      return h("div", { class: `msg nodd ${m.note || ""}` }, h("div", { class: "who" }, NOTE_LABEL[m.note] || "Nodd"),
+        copy ? h("details", {}, h("summary", { class: "small" }, "What the viewer was shown (the copy of what is seen and heard)"), h("div", { class: "msg-text" }, copy.messages.find((x) => x.role === "assistant")?.text || "")) : null,
+        big ? h("details", {}, h("summary", {}, m.text.split("\n")[0].replace(/^#+\s*/, "")), h("div", { class: "msg-text" }, m.text)) : h("div", { class: "msg-text" }, m.text));
+    })) : null);
 }
 
 // ---------- boot ----------

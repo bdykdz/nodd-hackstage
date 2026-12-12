@@ -1,16 +1,16 @@
 # Nodd: state
 
-_Last updated 2026-12-12 · piece 1: talents · piece 2: avatar craft · piece 3: activations_
+_Last updated 2026-12-12 · piece 1: talents · piece 2: avatar craft · piece 3: activations · piece 4: ideas and treatment craft_
 
 **How films are made:** [docs/way.md](docs/way.md) (the user's text; one line changed at their request: every Claude call goes through the Anthropic API, OpenRouter is for video only). It wins over later prompts unless the user says otherwise.
-**Craft notes:** [docs/craft/avatars.md](docs/craft/avatars.md) (unchanged). Models open them through an `open_notes` tool; they are never pasted into instructions.
+**Craft notes:** [docs/craft/avatars.md](docs/craft/avatars.md) and [docs/craft/ideas.md](docs/craft/ideas.md) (both unchanged). The prompts marked "exactly" are in `server/prompts.js` word for word; the smoke test checks them against the docs. The craft notes at the end of ideas.md are saved one per file in `docs/craft/notes/`. Models open notes (avatar builder: an `open_notes` tool; treatment author: `@@READ`); notes are never pasted into instructions.
 
 ## Start it
 
 ```bash
 npm install          # once; the only dependency is @anthropic-ai/sdk
 npm start            # http://127.0.0.1:4317  (PORT / HOST to change)
-node test/smoke.mjs  # 28 checks on a throwaway data folder; --codex <png> adds a real Codex edit (30)
+node test/smoke.mjs  # 45 checks on a throwaway data folder; --codex <png> adds a real Codex edit (47)
 ```
 
 Keys live in `.env` (git-ignored): `ANTHROPIC_API_KEY` (set), `OPENROUTER_API_KEY` and `ELEVENLABS_API_KEY` (empty, not used yet).
@@ -62,9 +62,28 @@ They never reach the page or Codex. All data is in `data/` (SQLite `nodd.db` and
   - **Plain comparisons:** a banned brand name, or an unended exclusivity in the same category with another brand, **stops** it. An exclusivity with no category is shown for you to decide. Ended and same-brand exclusivities are shown as information.
   - **Claude (effort medium):** reads the brief for banned topics and brands, and for exclusivities in the same market under another name. "Conflict" stops it; "possible" is shown for you to decide.
   - **Staleness:** the check goes stale if the brief, the brand, the rules or the date change; ideas and treatments then wait for "Check again".
-- **Beginnings:** N independent Claude calls (default 4 × 4), shuffled once when they arrive, shown as cards. Each card may list the DNA lines it uses. There are no titles, rankings or favourites.
-- **Treatment:** in Romanian. Either from a picked beginning, or straight from the brief. You can also write your own, or edit any version; every save is a new version. Each treatment shows whether every REQUIRED item appears in it word for word.
-- **What the models get:** the talent(s) (life, confirmed DNA, dated rules, and the avatar picture when consent allows), the brand, the verbatim brief and the three lists, with REQUIRED stated as required, plus your wishes and uploaded files (txt/md/csv inline, PDF as a document, pictures as images; each file is hash-checked).
+- **Your own treatment:** write one, or edit any version; every save is a new version. Each treatment shows whether every REQUIRED item appears in it word for word.
+
+## Ideas and treatment (piece 4, from docs/craft/ideas.md)
+
+- **The brief, passed on:** every model in the chain gets `{"brief","required","allowed","notToClaim","language","lengthS","assumed"}`, reworded by no one. Language (default Romanian), length in seconds (empty: the idea decides) and ASSUMED are new brief fields. The talent goes in whole: life, confirmed DNA, dated rules, consent, and the avatar picture when consent allows.
+- **Beginnings:** your exact system prompt, plain text. The user message is "THE BRIEF", an empty line, the brief, then the talent. **Three independent calls at once**; each reply is split on lines that are only `---`; the pieces are put together, shuffled and shown as cards. "Ask for more" runs another three. A tick gives one of the three (at random) your starting-point sentence, with a thing picked at random from your eight and my ten of the same kind (`server/prompts.js`). The run line says which thing was used, not which call.
+- **Treatment:** your exact system prompt, as a conversation. The user message is the brief, the talent, then "THE ONE TO MAKE" / "Of many early notes for this, somebody stopped at this one:" / the beginning word for word (left out when going straight from the brief). The loop follows the last `@@` line:
+  - `@@TREATMENT` stores what follows as a new treatment version and stops;
+  - `@@QUESTIONS` stops and shows them, with an answer box; the answer goes back into the same conversation;
+  - `@@MORE` gets "Go on.";
+  - `@@READ` gets that craft note (titles listed in the first message);
+  - no move, or more than one, gets asked which move it is.
+  - **Limit:** twelve replies per run. Before the twelfth, it is asked to finish. If it still hasn't, the conversation shows "stopped after twelve replies" with a box to tell it to go on.
+- **Readers, each in a fresh conversation, with your exact prompts:** the critic (brief + draft), the cold viewer (one call copies out what is seen and heard; a new conversation gets only that copy), and the colleague (brief + ideas). What they say goes back to the author after your exact sentence "It's your film. Take what's right…".
+- **On the page:** each treatment conversation shows its status, cost, what the author was given, every reply with its move, what each reader said (and the viewer's copy), and what the author did next.
+- **Stored:** every message sent and received (`conversations`, `messages`), each with its cost in the ledger. Pictures and PDFs are stored as references and hash- and consent-checked again whenever they're sent. A treatment run interrupted by a restart carries on from its stored messages (tested).
+- **Additions after the talent:** the brand (name, category, products, restrictions), your wishes and your files are added after the talent when present. The ideas doc doesn't mention them; I kept them because piece 3 asked that ideas and treatments read them.
+- **Dates:** the date reaches the author and beginnings through the talent block ("Today's date: …"). The critic and colleague get it as the first line of their message. The viewer's copy call gets it as a one-line system prompt. **The cold viewer's second call gets no date**: the doc says it is given only the copy.
+- **Tested** on the copy of the database (Casa Mezelului, Tudor):
+  - three calls gave 50 beginnings for ≈ $0.28 (one call had "a proverb taken literally");
+  - a treatment from a beginning was handed over in one reply (≈ $0.15), and one straight from the brief also in one reply (≈ $0.20).
+  - The author didn't call a reader by itself in these runs. So I seeded, in the test copy only, four conversations whose last author message asked for the viewer, the critic, the colleague and a note. All four readers and the author's next replies were real calls, and each ended in `@@TREATMENT`. After the viewer, the author kept the belt and the glance and changed the ending (≈ $0.24).
 - **Tested** on a copy of the database, with Tudor's DNA confirmed and rules set in the copy only:
   - a telecom brand was stopped by a telecom exclusivity;
   - a betting contest hidden in the brief was stopped as a banned topic;
@@ -79,7 +98,10 @@ They never reach the page or Codex. All data is in `data/` (SQLite `nodd.db` and
 
 ## What's shaky
 
-- **The critic and the cold viewer** (docs/way.md, step 3) aren't built; this piece didn't ask for them.
+- **The author has never asked a reader, or a question, by itself in testing** (three runs, all straight to `@@TREATMENT`). The reader paths are tested only from seeded conversations.
+- **The Beginnings and Treatment prompts say "In Romanian" / "Write the treatment in Romanian"** whatever the brief's language field says, because they are your exact texts.
+- **The viewer answered in English** (its prompt names no language). That is fine for the author, but you read it in English.
+- **Ideas made in piece 3** (the old 4×4 run on the test copy) keep their "Uses:" DNA lines; new beginnings have none.
 - **Word files (.docx) can't be uploaded yet**; text, PDF and pictures can.
 - **Category comparison is literal** ("telecom" = "Telecom"). Different words for the same market rely on Claude's reading, which shows them as "possible" or "conflict".
 

@@ -198,3 +198,19 @@ td { padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top
 .pick-talent.disabled { opacity: .55; }
 .actcard { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; text-decoration: none; display: flex; flex-direction: column; gap: 6px; }
 .actcard:hover { border-color: var(--faint); }
+
+/* treatment conversations: the author, what readers said, what it did with it */
+.convs { display: flex; flex-direction: column; gap: 10px; margin: 6px 0 16px; }
+.conv { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: var(--card, #fbf9f5); }
+.conv.questions, .conv.unfinished { border-color: var(--accent); }
+.conv-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.transcript { margin-top: 10px; display: flex; flex-direction: column; gap: 8px; max-height: 70vh; overflow: auto; padding-right: 4px; }
+.msg { border-radius: 8px; padding: 8px 10px; font-size: 14px; }
+.msg .who { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin-bottom: 4px; }
+.msg.author { background: #fff; border: 1px solid var(--line); }
+.msg.nodd { background: rgba(0,0,0,.035); margin-left: 28px; }
+.msg.critic, .msg.viewer, .msg.colleague { background: #f6ece4; }
+.msg.user { background: #e9efe6; }
+.msg.given summary { cursor: pointer; color: var(--muted); }
+.msg-text { white-space: pre-wrap; line-height: 1.5; }
+.msg-text .move { font-family: ui-monospace, monospace; font-weight: 600; color: var(--accent); margin: 6px 0 2px; }
