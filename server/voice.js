@@ -453,10 +453,16 @@ registerHandler("voice_send", async ({ cardId }, job) => {
   }
   let after = null; try { after = (await subscription(c.mode)).used; } catch {}
   const measured = before != null && after != null && after >= before ? after - before : null;
+  // ElevenLabs also states a cost per answer (header "character-cost"); the account's count can lag or not move
+  // (isolation: 1,320 stated, the count unchanged). The larger of the two is written down.
+  const stated = results.reduce((n, r) => n + (Number(r.headers?.["character-cost"]) || 0), 0);
   const f = { status, results: JSON.stringify(results), error, finished_at: now() };
   if (c.mode === "real") {
     if (status === "unknown") Object.assign(f, { used_note: `held at the card's maximum (${c.credits_max}): an answer was unclear${measured != null ? `; the account moved by ${measured} meanwhile` : ""}` });
-    else if (measured != null) Object.assign(f, { credits_used: measured, used_note: `measured on the account: ${before} → ${after}` });
+    else if (measured != null || stated) {
+      const used = Math.max(measured ?? 0, stated);
+      Object.assign(f, { credits_used: used, used_note: `${used === stated && stated ? `stated by ElevenLabs (character-cost ${stated})` : "measured on the account"}; the account's count ${before} → ${after}` });
+    }
     else Object.assign(f, { used_note: "held at the card's maximum: the account's count couldn't be read" });
   } else if (measured != null) f.used_note = `test: ${measured} (made-up count)`;
   update("voice_cards", c.id, f);
