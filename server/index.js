@@ -119,6 +119,8 @@ const server = http.createServer(async (req, res) => {
     const am = url.pathname.match(/^\/a\/([a-f0-9]{48})(?:\/(film|approved))?$/);
     if (am && am[2]) return sendFile(req, res, approvalFile(am[1], am[2]));
     if (am) return send(res, 200, fs.readFileSync(path.join(PUBLIC, "approve.html")), TYPES[".html"]);
+    // /c/ is open past Cloudflare Access (the creators' bypass): nothing is served there until the creator app exists
+    if (url.pathname === "/c" || url.pathname.startsWith("/c/")) return send(res, 404, "Not here yet.", "text/plain; charset=utf-8");
     if (url.pathname === "/app" || url.pathname.startsWith("/app/")) { // the agency app: its files, else its index.html (client-side routes)
       let f = path.normalize(path.join(WEB, url.pathname.slice(4) || "/"));
       if (!f.startsWith(WEB) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) f = path.join(WEB, "index.html");

@@ -325,6 +325,8 @@ The real UI, built from the agency handoff (46 screens, the build spec, the desi
 
 **Files behind the sign-in (2026-12-12):** /media, /clips, /audio, /videos and /exports answer requests that come through the tunnel (Cloudflare headers) only with the agency's Better Auth session; the server's own local requests and the tests don't need it. /pub/ (audio for a provider) and the approver's /a/ link are unchanged. The old app at / shows pictures only while you're signed in to /app (same cookie). Smoke: 243 checks.
 
+**Cloudflare bypass for creators (set by the user, 2026-12-12):** the Access application "Nodd creators" bypasses (Everyone) nodd.bdycot.com/c/*, /api/creator/* and /api/auth/*; checked from outside: those answer without Access, while /, /app, /api/agency and /media still go to the Access login. /c/ answers 404 until the creator app exists.
+
 ### To fix in the agency app (noted 2026-12-12)
 - "Invite" on the shortlist picks the creator straight away: a real invite (4.01 invite sent, waiting; 4.02 declined) needs creators who sign in.
 - The shortlist knows no audience figures (followers, ages, views): Nodd has none for its creators yet, so the reasons come only from DNA, rules and past campaigns.
