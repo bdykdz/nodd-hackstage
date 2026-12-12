@@ -70,6 +70,61 @@ def one_frame(x8, clean, soft, inner, ring, T, rng, rows):
     return np.clip(bg * (1 - T * a) + 252 * T * a, 0, 255).astype(np.uint8), a, (dx, dy)               # new letters take the old fade
 
 
+def check(src, s0, s1, ci, li, box):
+    """Before an automatic repair: do the doc's conditions hold? The shot nearly still, nothing passing in front of the words,
+    a clean frame before them, light letters on a darker ground. Picks the still band (rows) itself. Returns what it found."""
+    clean = last = None
+    for i, f in enumerate(frames(src)):
+        if i == ci: clean = f.astype(np.float32)
+        if i == li: last = f.astype(np.float32); break
+    if clean is None or last is None: return {"ok": False, "why": ["the clip has fewer frames than the shot asks for"]}
+    why = []
+    try:
+        core, soft, inner, ring = prepare(clean, last, box)
+    except ValueError:
+        return {"ok": False, "why": ["no light letters on a darker ground appear in the box between the clean frame and the last one (dark letters, or words already there in the clean frame)"]}
+    # the still band: the 8%-high band outside the box with the most detail in the clean frame
+    bh = max(16, h // 12)
+    g = np.abs(np.diff(clean.mean(2), axis=1)).mean(1)
+    best, rows = -1.0, None
+    for r0 in range(0, h - bh, max(4, bh // 4)):
+        if r0 < box[3] + 8 and r0 + bh > box[1] - 8: continue
+        v = float(g[r0:r0 + bh].mean())
+        if v > best: best, rows = v, (r0, r0 + bh)
+    if rows is None: return {"ok": False, "why": ["no part of the picture outside the box to follow camera drift with"]}
+    x0, y0, x1, y1 = box
+    ys, xs = np.nonzero(core); cb = (int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1)
+    if cb[0] <= x0 + 1 or cb[1] <= y0 + 1 or cb[2] >= x1 - 1 or cb[3] >= y1 - 1:
+        return {"ok": False, "tight": True, "why": ["the letters reach the edge of the box, so part of them may be outside it (the box must be looser)"], "core_box": cb}
+    letters = cv2.dilate(core, np.ones((9, 9))) > 0
+    around = np.zeros((h, w), bool); around[y0:y1, x0:x1] = True; around &= ~letters
+    outside = np.ones((h, w), bool); outside[max(0, y0 - 20):y1 + 20, max(0, x0 - 20):x1 + 20] = False
+    drift, change_out, change_box, prev = 0.0, 0.0, 0.0, None
+    for i, f in enumerate(frames(src)):
+        if i < s0: continue
+        if i > s1: break
+        x = f.astype(np.float32)
+        (dx, dy), _ = cv2.phaseCorrelate(clean[rows[0]:rows[1]].mean(2), x[rows[0]:rows[1]].mean(2))
+        drift = max(drift, abs(dx), abs(dy))
+        if i >= ci:
+            change_out = max(change_out, float(np.abs(x.mean(2)[outside] - clean.mean(2)[outside]).mean()))
+            if prev is not None: change_box = max(change_box, float(np.percentile(np.abs(x.mean(2)[around] - prev[around]), 99)))
+            prev = x.mean(2)
+    if drift >= 4: why.append(f"the camera moves {drift:.1f} px against the still band (the doc's repair follows only tiny drift)")
+    if change_out > 18: why.append(f"the shot isn't nearly still: the picture outside the words changes by {change_out:.0f} levels on average")
+    if change_box > 60: why.append(f"something passes in front of the words or the ground around them changes (a jump of {change_box:.0f} levels between frames)")
+    contrast = float(last.mean(2)[core > 0].mean() - last.mean(2)[ring].mean())
+    return {"ok": not why, "why": why, "still_rows": list(rows), "core_box": cb,
+            "measures": {"max_drift_px": round(drift, 2), "change_outside": round(change_out, 1), "change_around_words": round(change_box, 1), "letters_brighter_by": round(contrast, 1)}}
+
+
+if job.get("check"):
+    try:
+        print(json.dumps(check(job["src"], *job["shot"], job["clean_i"], job["last_i"], job["box"]), ensure_ascii=False))
+    except (ValueError, RuntimeError) as e:
+        print(json.dumps({"error": str(e)}, ensure_ascii=False)); sys.exit(2)
+    sys.exit(0)
+
 try:
     src, (s0, s1), ci, li, box, rows = job["src"], job["shot"], job["clean_i"], job["last_i"], job["box"], job["still_rows"]
     if not (s0 <= ci <= li <= s1): raise ValueError("the clean frame must come first in the shot and the last frame after it")

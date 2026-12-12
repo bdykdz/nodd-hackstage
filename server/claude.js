@@ -9,6 +9,7 @@ import { ROOT } from "./env.js";
 // Craft notes the user wrote. Models may open them through a tool; they are never pasted into instructions.
 export const NOTES = {
   avatars: { file: "docs/craft/avatars.md", about: "Building an avatar: lives before looks, face candidates, the character sheet prompt, supporting people, editing instead of redrawing, what to look for, the image tools." },
+  editing: { file: "docs/craft/editing.md", about: "Editing: exact words laid on in editing, repairing words the model wrote wrong in a still shot (and when it can't be done), the AI label, joining clips, sound, export checks." },
 };
 function notesTool(names) {
   return {

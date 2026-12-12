@@ -278,7 +278,7 @@ try {
   const ev3 = (await call("POST", `/api/edits/${ed.id}/versions`, { spec: spec3 })).body;
   check("a reaction crop, a held frame, a slow moment and softening are kept in the edit", ev3.spec.items[0].hold === 0.5 && ev3.spec.items[0].soften && ev3.spec.items[1].slow === 1.5);
   r = await call("POST", `/api/activations/${actId}/still`, { spec: ev3.spec, t: 0.3 });
-  check("a still shows a moment as it will look, and says whether each text keeps inside the safe margin", r.status === 200 && r.body.png.startsWith("data:image/png;base64,") && r.body.texts[0].inside_safe === true && r.body.texts[3].inside_safe === false && /safe margin|edge/.test(r.body.texts[3].edge), JSON.stringify(r.body.texts?.map((t) => t.edge)));
+  check("a still shows a moment as it will look, and says whether each text keeps inside the safe area (a long line too wide for the vertical one)", r.status === 200 && r.body.png.startsWith("data:image/png;base64,") && r.body.texts[1].inside_safe === true && r.body.texts[0].inside_safe === false && r.body.texts[3].inside_safe === false && /safe margin|edge/.test(r.body.texts[3].edge), JSON.stringify(r.body.texts?.map((t) => t.edge)));
   const waitExport = async (id) => { for (let i = 0; i < 240; i++) { const x = (await call("GET", `/api/activations/${actId}/edits`)).body.exports.find((e) => e.id === id); if (x && ["done", "failed"].includes(x.status)) return x; await new Promise((res) => setTimeout(res, 500)); } };
   const x1 = await waitExport((await call("POST", `/api/edit-versions/${ev3.id}/export`)).body.id);
   // piece 1: 2 s = 48 frames + 0.5 s held = 12; piece 2: 1.5 s slowed 1.5× = 54 frames; 114 frames = 4.75 s
@@ -399,6 +399,40 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
   check("the approved copy is a new file with “Aprobat de [name]” beside the AI label", xc.status === "done" && JSON.stringify(xc.labels) === JSON.stringify(["Generat cu AI", "Aprobat de Ana (team)"]) && xc.file !== x3.file && fs.existsSync(path.join(DATA, "exports", x3.file)));
   r = await call("GET", `/api/approve/${ap2.token}`);
   check("the approver can open the approved copy", r.body.approvedCopy === `/a/${ap2.token}/approved` && (await fetch(`${B}${r.body.approvedCopy}`)).status === 200);
+
+  // --- vertical platforms' safe area: out of the bottom 20%, the right 10% and the top 7%
+  fs.writeFileSync(ovJob, JSON.stringify({ W: 720, H: 1280, safe: { l: 0.05, t: 0.07, r: 0.10, b: 0.20 }, labels: null, texts: [
+    { text: "Jos", font_file: SS3, size_px: 58, position: "bottom", color: "#ffffff", file: path.join(ovDir, "s1.png") },
+    { text: "Prea jos", font_file: SS3, size_px: 58, position: "custom", x: 50, y: 88, color: "#ffffff", file: path.join(ovDir, "s2.png") },
+    { text: "Dreapta", font_file: SS3, size_px: 58, position: "custom", x: 82, y: 50, color: "#ffffff", file: path.join(ovDir, "s3.png") }] }));
+  const sa = JSON.parse(execFileSync("python3", ["-I", path.join(ROOT, "server/letters.py"), PYP, ovJob]).toString()).texts;
+  check("a bottom text sits just above the 80% line, inside the safe area", sa[0].inside_safe && sa[0].ink[3] <= 1024 && sa[0].ink[3] >= 1024 - 40, JSON.stringify(sa[0]));
+  check("a text in the bottom 20% or the right 10% is reported outside the safe area", !sa[1].inside_safe && /outside the safe area/.test(sa[1].edge) && !sa[2].inside_safe && /outside the safe area/.test(sa[2].edge), JSON.stringify([sa[1].edge, sa[2].edge]));
+  const { safeFor } = await import("../server/edits.js");
+  check("vertical films get that safe area in edit.json; others keep 5% all round", JSON.stringify(safeFor("1080x1920")) === JSON.stringify({ l: 0.05, t: 0.07, r: 0.1, b: 0.2 }) && safeFor("1920x1080").b === 0.05
+    && JSON.parse(fs.readFileSync(path.join(DATA, "exports", x1.edit_json), "utf8")).safe_area.b === 0.2);
+
+  // --- the edit made by itself from the director's hand-over (here without Claude: the parts that don't need it)
+  const AE = await import(path.join(ROOT, "server/autoedit.js"));
+  const said = [];
+  const gr = ["Ora, sus în stânga: «21:40», «23:15».", "Cartonul final: «Preț: 49 de lei.» și sloganul «Firul. Când trebuie să meargă.»"];
+  const T1 = (text, graphic, start, end) => ({ graphic, text, start, end, position: "custom", x: 20, y: 12, size: 6, color: "#ffffff", box: "none", fade: 0, font: "source-sans-3-bold" });
+  const lay = AE.textsFromHandover({ texts: [T1("21:40", 1, 0, 2), T1("Pret: 49 de lei.", 2, 3, 4), T1("Preţ: 49 de lei.", 2, 3, 4), T1("23:15", 2, 2, 3)], end_card_start: 3 }, gr, ["Firul. Când trebuie să meargă.", "Exact line.  Two spaces."], 4, said);
+  check("its texts are the hand-over's words exactly (a cedilla is only turned into a comma); others are dropped and said",
+    lay.texts[0].text === "21:40" && lay.texts[1].text === "Preț: 49 de lei." && said.filter((l) => l.startsWith("Dropped:")).length === 2 && said.some((l) => /«Pret: 49 de lei\.»/.test(l)) && said.some((l) => /«23:15».*graphic 2/.test(l)), JSON.stringify(said));
+  check("required words missing from the end card are put on it, one line each, and said", lay.texts.at(-1).text === "Firul. Când trebuie să meargă.\nExact line. Two spaces." && lay.texts.at(-1).start === 3 && lay.texts.at(-1).end === 4 && said.some((l) => l.startsWith("Added:")), JSON.stringify(lay.texts.at(-1)));
+  const fid = "film_smoke1";
+  tdb.prepare("INSERT INTO films(id,activation_id,conversation_id,model,film,raw,shots,created_at) VALUES(?,?,?,?,?,?,?,?)").run(fid, actId, "conv_smoke1", "bytedance/seedance-2.5",
+    JSON.stringify({ order: ["a", "b"], graphics: gr, after: "Nimic." }), "@@FILM", JSON.stringify([{ name: "a" }, { name: "b" }]), new Date().toISOString());
+  tdb.prepare("UPDATE clips SET film_id=?, shot_name='a' WHERE id=?").run(fid, c1.id);
+  r = await call("POST", `/api/clips/${c1.id}/choose`);
+  check("choosing a take while another shot hasn't come back waits for it", r.status === 200 && r.body.job === null && /haven't come back/.test(r.body.waiting) && (await call("POST", `/api/films/${fid}/auto-edit`)).status === 400);
+  tdb.prepare("UPDATE films SET shots=? WHERE id=?").run(JSON.stringify([{ name: "a" }]), fid);
+  r = await call("POST", `/api/clips/${c1.id}/choose`);
+  check("choosing a take makes the edit again with it (an auto_edit job for the film's takes)", r.status === 200 && r.body.job?.kind === "auto_edit" && tone("SELECT chosen_at FROM clips WHERE id=?", c1.id).chosen_at
+    && JSON.stringify(JSON.parse(tone("SELECT payload FROM jobs WHERE id=?", r.body.job.id).payload).clips) === JSON.stringify([c1.id]));
+  rj = await waitJob(r.body.job.id);
+  check("…which reads the film and then asks Claude (off here, so it fails and says so)", rj.status === "failed" && /Claude calls are off/.test(rj.error), rj.error);
 
   // --- the director (docs/craft/director.md): exact texts, notes, moves
   const DIR = await import(path.join(ROOT, "server/director.js"));

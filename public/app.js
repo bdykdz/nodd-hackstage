@@ -931,7 +931,7 @@ function renderClips() {
           : h("label", {}, "Sound", h("div", { class: "small", style: "padding:8px 0" }, model.sound === "always" ? "always on (this model can't be silent)" : "none")),
         model.seed ? h("label", {}, "Seed (empty: none)", field(k("seed"), "", { type: "number" })) : null,
         h("label", {}, "Take", field(k("take"), "1", { type: "number" })),
-        test ? h("label", {}, "Test outcome", pick("scenario", [["ok", "film arrives"], ["timeout", "send times out"], ["server_error", "server error on send"], ["no_id", "answer without an id"], ["face", "face refused"], ["job_failed", "job fails (record: $0)"], ["job_failed_unpriced", "job fails, no price anywhere"]], "ok")) : null),
+        test ? h("label", {}, "Test outcome", pick("scenario", [["ok", "film arrives"], ["timeout", "send times out"], ["server_error", "server error on send"], ["no_id", "answer without an id"], ["face", "face refused"], ["job_failed", "job fails (record: $0)"], ["job_failed_unpriced", "job fails, no price anywhere"], ["stand_in", "a made-up 9:16 film arrives (test/make-stand-in.py)"]], "ok")) : null),
       h("p", { class: "muted small" }, `Defaults: 720p, 9:16, sound on, no seed, take 1; change any of them here. ${model.id.includes("seedance") ? "Seedance refuses pictures that may show a real person; if it does, I stop and tell you." : "Gemini Omni always makes sound."}`),
       h("details", { style: "margin-top:8px" }, h("summary", {}, `Reference pictures (${pics.length} of at most ${model.refLimit}), in the order the model gets them`),
         h("p", { class: "muted small" }, "Click to add or remove. They go as references only (never a first or last frame), as JPEG quality 96. A talent's picture is sent only if their consent allows OpenRouter."),
@@ -966,6 +966,9 @@ function clipCard(c, { keySet = data.keySet } = {}) {
     c.file ? h("div", { class: "clip-film" }, h("video", { src: `/clips/${c.id}`, controls: true, preload: "metadata" }),
       p ? h("p", { class: "small" }, "What arrived: ", p.error || `${p.seconds} s · ${p.width}×${p.height} · ${p.sound ? "with sound" : "silent"}`,
         p.error ? "" : h("span", { class: "muted" }, ` (card: ${rq.duration} s · ${c.size.replace("x", "×")} · ${"generate_audio" in rq ? (rq.generate_audio ? "with sound" : "silent") : "with sound"})`)) : null) : null,
+    c.status === "completed" && c.film_id ? h("div", { class: "row" },
+        h("button", { onclick: () => act(() => api("POST", `/api/clips/${c.id}/choose`).then((r) => { if (r.waiting) toast(r.waiting); }), "This take goes into the film; the edit is being made") }, c.chosen_at ? "Use this take again" : "Use this take"),
+        c.chosen_at ? h("span", { class: "muted small" }, `Chosen ${fmtTime(c.chosen_at)}.`) : h("span", { class: "muted small" }, "Makes the edit again from the director's hand-over with this take (Claude: some cents).")) : null,
     open ? h("div", {},
       h("p", { class: "small" }, h("strong", {}, testCard ? "Would send (to the local test transport, never to OpenRouter): " : "Will send, once: "), "POST https://openrouter.ai/api/v1/videos"),
       rq.prompt != null ? h("details", { open: c.status === "card" }, h("summary", {}, "The prompt, in full"), h("div", { class: "treatment-text" }, rq.prompt)) : null,
@@ -1155,7 +1158,7 @@ function editPanel() {
   const E = data.editData;
   if (!E) return null;
   const A = data.activation;
-  const failWhat = { export_render: "An export", dna_used: "Reading the DNA used", relabel: "A word repair", sound_swap: "Putting sound back" };
+  const failWhat = { export_render: "An export", dna_used: "Reading the DNA used", relabel: "A word repair", sound_swap: "Putting sound back", auto_edit: "The automatic edit" };
   return h("section", { class: "panel", style: "margin-top:16px" },
     h("div", { class: "panel-head" }, h("h2", {}, "Editing"), h("span", { class: "muted small" }, `Built to docs/craft/editing.md: lay the exact words on, repair words the model wrote wrong, put sound back under the untouched picture, and “${E.aiLabel}” on every export from the first frame. Every result is a new file; the model's clip is never changed. Nothing is published from the app.`)),
     h("div", { class: "row" },
@@ -1163,7 +1166,7 @@ function editPanel() {
       h("label", { class: "inline" }, "Upload clips or sound", h("input", { type: "file", accept: "video/*,audio/*,.mp4,.mov,.m4v,.webm,.mkv,.wav,.mp3,.m4a,.aac,.flac,.ogg", multiple: true, onchange: (e) => uploadVideos(A, [...e.target.files]) })),
       ui.uploading ? h("span", { class: "muted small" }, ui.uploading) : null),
     E.jobs.filter((j) => j.status === "failed" && !ui[`dismiss:${j.id}`]).map((j) => h("div", { class: "conflict stop" }, `${failWhat[j.kind] || j.kind} failed: ${j.error}`, h("button", { class: "ghost", onclick: () => { ui[`dismiss:${j.id}`] = 1; render(); } }, "Dismiss"))),
-    E.jobs.filter((j) => ["relabel", "sound_swap"].includes(j.kind) && ["queued", "running"].includes(j.status)).map((j) => h("div", { class: "conflict info" }, `${j.kind === "relabel" ? "Repairing words" : "Putting sound back"}… ${j.live || ""}`)),
+    E.jobs.filter((j) => ["relabel", "sound_swap", "auto_edit"].includes(j.kind) && ["queued", "running"].includes(j.status)).map((j) => h("div", { class: "conflict info" }, `${{ relabel: "Repairing words", sound_swap: "Putting sound back", auto_edit: "Making the edit from the director's hand-over" }[j.kind]}… ${j.live || ""}`)),
     E.edits.map((e) => editView(e, E)),
     repairPanel(E, A),
     soundPanel(E, A),
@@ -1256,7 +1259,7 @@ function editView(e, E) {
           h("button", { onclick: () => { w.items.push({ source: s.source, id: s.id, in: 0, out: s.probe?.seconds ?? 0, fit: null }); render(); } }, "+ add"),
           s.source === "video" ? h("button", { class: "ghost", onclick: () => act(() => api("DELETE", `/api/videos/${s.id}`), "Hidden") }, "Hide") : null)))) : h("p", { class: "muted small" }, "No finished clips or uploads yet.")),
     h("h4", {}, "Text on screen"),
-    h("p", { class: "muted small" }, `Drawn by Pillow in a font that has every Romanian letter (each glyph is checked), laid over by FFmpeg. Cedillas (ş ţ) are turned into commas (ș ț) when you save. Safe margin: ${E.safe * 100}% from each edge.`),
+    h("p", { class: "muted small" }, `Drawn by Pillow in a font that has every Romanian letter (each glyph is checked), laid over by FFmpeg. Cedillas (ş ţ) are turned into commas (ș ț) when you save. Safe area: ${H > W ? "out of the top 7%, the bottom 20% and the right 10% (platform buttons and caption), 5% on the left" : "5% from each edge"}.`),
     w.texts.map((t, i) => h("div", { class: "textrow" },
       h("textarea", { rows: 2, "data-key": kk(`text${i}`), value: t.text, oninput: (ev) => { t.text = ev.target.value; }, onchange: () => render() }),
       CEDILLA.test(t.text) ? h("div", { class: "conflict notice" }, "ş/ţ with a cedilla: they become ș/ț (comma below) when you save.") : null,
@@ -1285,7 +1288,7 @@ function editView(e, E) {
         h("label", { class: "inline" }, "at", h("input", { type: "number", class: "num", step: 0.1, value: st.t, onchange: (ev) => getStill(Number(ev.target.value)) }), "s"),
         h("button", { class: "ghost", onclick: () => { delete ui[stillKey]; delete ui[`place:${wk}`]; render(); } }, "Close")),
       markable(st.png, W, H, { onPoint: onStillPoint, marks: [
-        { x: W * E.safe, y: H * E.safe, w: W * (1 - 2 * E.safe), h: H * (1 - 2 * E.safe), cls: "mark-safe" },
+        (({ l, t, r, b }) => ({ x: W * l, y: H * t, w: W * (1 - l - r), h: H * (1 - t - b), cls: "mark-safe" }))(H > W ? E.safeAreas.vertical : E.safeAreas.other),
         ...(place?.pts || []).map(([x, y]) => ({ x, y, r: 6, cls: "mark-pt" }))] })) : null,
     h("div", { class: "row", style: "margin-top:12px" },
       h("input", { "data-key": kk("note"), placeholder: "A note for this version (optional)", value: val(kk("note"), ""), oninput: (ev) => { drafts[kk("note")] = ev.target.value; } }),
@@ -1368,6 +1371,8 @@ function exportView(x, E) {
       h("span", { class: "muted small" }, `${fmtTime(x.created_at)} · ${x.labels.join(" · ")}${x.approved_from ? " · the approved copy" : ""}`),
       h("span", { class: `badge` }, x.status === "done" ? `${secs(x.probe?.seconds)} · ${x.probe?.width}×${x.probe?.height} · ${x.probe?.fps} fps` : live ? `${x.status}${job?.live ? `: ${job.live}` : "…"}` : x.status)),
     x.status === "failed" ? h("div", { class: "conflict stop" }, x.error, h("button", { class: "ghost", onclick: () => act(() => api("POST", `/api/exports/${x.id}/again`), "Rendering again") }, "Render again")) : null,
+    x.summary ? h("div", { class: "auto-summary" }, h("strong", { class: "small" }, "The edit, made by itself from the director's hand-over (correct anything in the editor: a new version, a new export):"),
+      h("ul", { class: "small" }, x.summary.map((l) => h("li", {}, l)))) : null,
     x.status === "done" ? h("div", { class: "export-body" },
       h("video", { src: `/exports/${x.id}`, controls: true, preload: "metadata", playsinline: true }),
       h("div", {},

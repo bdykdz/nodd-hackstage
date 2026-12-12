@@ -163,6 +163,10 @@ CREATE TABLE IF NOT EXISTS rights_register(   -- one line per approval, never ch
 for (const [c, t] of [["kind", "TEXT"], ["origin", "TEXT"], ["parent", "TEXT"], ["params", "TEXT"], ["report", "TEXT"], ["check_file", "TEXT"]]) addColumn("videos", c, t);
 addColumn("edit_versions", "notices", "TEXT");
 for (const [c, t] of [["edit_json", "TEXT"], ["edit_json_sha256", "TEXT"], ["report", "TEXT"], ["checks", "TEXT"]]) addColumn("exports", c, t);
+// The edit made by itself from the director's hand-over: the take chosen per request, the film an edit is for, its readable list.
+addColumn("clips", "chosen_at", "TEXT");
+addColumn("edits", "film_id", "TEXT");
+addColumn("edit_versions", "summary", "TEXT");
 db.exec("UPDATE images SET tool = CASE source WHEN 'upload' THEN 'upload' ELSE 'codex' END WHERE tool IS NULL");
 db.exec("UPDATE images SET kind = CASE source WHEN 'upload' THEN 'upload' ELSE 'sheet' END WHERE kind IS NULL");
 db.exec("UPDATE image_prompts SET kind = 'free' WHERE kind IS NULL");

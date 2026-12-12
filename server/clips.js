@@ -30,6 +30,9 @@ const MARGIN = 1.2; // the maximum on a card: the listed-rate estimate + 20%, ro
 const CLIP_DIRS = { real: path.join(DATA, "clips"), test: path.join(DATA, "test-clips") };
 for (const d of Object.values(CLIP_DIRS)) fs.mkdirSync(d, { recursive: true });
 const TEST_CLIP = path.join(ROOT, "test/fixtures/test-clip.mp4");
+const STAND_IN = path.join(ROOT, ".cache/stand-in.mp4");
+/** Called when a clip's film has arrived (edits.js builds the edit by itself from it). */
+export const onClipCompleted = [];
 const sha256 = (b) => crypto.createHash("sha256").update(b).digest("hex");
 const cents = (x) => Math.ceil(x * 100 - 1e-9) / 100;
 const live = (id) => { const c = one("SELECT * FROM clips WHERE id=?", id); if (!c) throw httpError(404, "No such clip."); return c; };
@@ -235,7 +238,7 @@ export async function makeCard(input) {
   const card = {
     id: newId("clip"), mode, status: "card", model: m.id, request: JSON.stringify(request), display: JSON.stringify(b.record, null, 2),
     estimate_usd: price.usd, max_usd: max, price_basis: price.basis, rates: JSON.stringify(m.pricing_skus), size: `${price.size.w}x${price.size.h}`,
-    scenario: mode === "test" || FAKE_ALL ? (["ok", "timeout", "server_error", "no_id", "face", "job_failed", "job_failed_unpriced"].includes(input.scenario) ? input.scenario : "ok") : null,
+    scenario: mode === "test" || FAKE_ALL ? (["ok", "timeout", "server_error", "no_id", "face", "job_failed", "job_failed_unpriced", "stand_in"].includes(input.scenario) ? input.scenario : "ok") : null,
     talent_ids: JSON.stringify([...new Set(b.pics.map((p) => p.talent_id).filter(Boolean))]), created_at: now(),
     take, body_sha256: b.bodySha, send_key: sendKey, approval_code: code, card_hash: code,
     film_id: input.film_id || null, shot_name: input.shot_name || null,
@@ -332,7 +335,13 @@ const fake = { // never leaves this machine; its job state comes from the clip's
     if (t < 7) return { status: 200, text: JSON.stringify({ id: c.or_id, status: "in_progress", status_detail: "generating", progress: Math.round(((t - 3) / 4) * 100) }) };
     return { status: 200, text: JSON.stringify({ id: c.or_id, status: "completed", unsigned_urls: [`test://videos/${c.or_id}/content?index=0`], usage: { cost: Number(c.estimate_usd.toFixed(4)) } }) };
   },
-  async content() { return { status: 200, mime: "video/mp4", buf: fs.readFileSync(TEST_CLIP) }; },
+  async content(c) { // "stand_in": a made-up 9:16 film (test/make-stand-in.py) instead of the 4 s test pattern
+    if (c.scenario === "stand_in") {
+      if (!fs.existsSync(STAND_IN)) return { status: 404, text: `No stand-in film yet: run python3 -I test/make-stand-in.py .cache/py ${path.relative(ROOT, STAND_IN)}` };
+      return { status: 200, mime: "video/mp4", buf: fs.readFileSync(STAND_IN) };
+    }
+    return { status: 200, mime: "video/mp4", buf: fs.readFileSync(TEST_CLIP) };
+  },
   async record(c) { // a failed test job has no price on record; a finished one is priced at its estimate
     const t = (c.scenario || "ok") === "ok" ? Number(c.estimate_usd.toFixed(6)) : c.scenario === "job_failed" ? 0 : null;
     return { status: 200, text: JSON.stringify({ data: { id: c.or_id, total_cost: t, provider_name: "test" } }) };
@@ -469,6 +478,7 @@ registerHandler("clip_poll", async ({ clipId }, job) => {
       update("clips", c.id, { status: "completed", file, sha256: sha256(fs.readFileSync(p)), mime: /webm/.test(d.mime) ? "video/webm" : "video/mp4", bytes: d.buf.length, finished_at: now(), error: null,
         probe: JSON.stringify(await probe(p)) });
       for (const t of JSON.parse(c.talent_ids || "[]")) logEvent(t, c.mode === "real" ? "clip.bought" : "clip.test", { clip: c.id, model: c.model });
+      for (const f of onClipCompleted) { try { f(one("SELECT * FROM clips WHERE id=?", c.id)); } catch (e) { console.error("after the clip arrived:", e.message); } }
       return { status: "completed" };
     }
     if (d.status === 410 || Date.now() > deadline) {

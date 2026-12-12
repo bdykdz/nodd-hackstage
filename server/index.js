@@ -7,6 +7,7 @@ import { handleApi } from "./api.js";
 import "./activations.js";
 import "./craft.js";
 import "./director.js";
+import "./autoedit.js";
 import { approvalFile, exportExtra, exportFile, uploadVideo, videoFile } from "./edits.js";
 import { clipFile } from "./clips.js";
 import { readVerified } from "./media.js";

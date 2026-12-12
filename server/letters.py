@@ -9,8 +9,12 @@ from PIL import Image, ImageDraw, ImageFont
 
 job = json.load(open(sys.argv[2], encoding="utf-8"))
 W, H = job["W"], job["H"]
+# The safe area: {"l","t","r","b"}, shares of the frame to keep text out of. For a vertical film the server sends
+# top 7%, bottom 20% and right 10% (TikTok/Reels buttons and caption), left 5%; otherwise 5% on every side.
 SAFE = job.get("safe", 0.05)
-L, T, R, B = round(W * SAFE), round(H * SAFE), W - round(W * SAFE), H - round(H * SAFE)
+if not isinstance(SAFE, dict): SAFE = {"l": SAFE, "t": SAFE, "r": SAFE, "b": SAFE}
+L, T, R, B = round(W * SAFE["l"]), round(H * SAFE["t"]), W - round(W * SAFE["r"]), H - round(H * SAFE["b"])
+LL, LT, LR = round(W * 0.05), round(H * 0.05), W - round(W * 0.05)  # the AI label keeps its place (top left, 5%)
 
 
 def missing_in(font, text):
@@ -67,8 +71,8 @@ def edge_report(x0, y0, x1, y1):
     if x0 <= 0 or y0 <= 0 or x1 >= W or y1 >= H:
         return False, True, "touches the frame's edge"
     out = [f"{n} by {v} px" for n, v in (("left", L - x0), ("top", T - y0), ("right", x1 - R), ("bottom", y1 - B)) if v > 0]
-    if out: return False, False, "outside the safe margin: " + ", ".join(out)
-    return True, False, "inside the safe margin"
+    if out: return False, False, "outside the safe area: " + ", ".join(out)
+    return True, False, "inside the safe area"
 
 
 def draw_text(t):
@@ -83,11 +87,13 @@ def draw_text(t):
         im.save(t["file"])
     else:
         w, h = im.size
-        x = round((W - w) / 2)
-        if pos == "top": y = round(H * 0.12)
-        elif pos == "middle": y = round((H - h) / 2)
+        ink0 = im.getbbox() or (0, 0, w, h)
+        x = round((L + R - w) / 2)  # centred in the safe area
+        if pos == "top": y = max(round(H * 0.12), T - ink0[1])
+        elif pos == "middle": y = round((T + B - h) / 2)
         elif pos == "custom": x, y = round(W * t["x"] / 100 - w / 2), round(H * t["y"] / 100 - h / 2)
-        else: y = round(H * 0.72)  # the doc's place: y="H*0.72"
+        elif SAFE["b"] >= 0.15: y = B - round(H * 0.01) - ink0[3]  # vertical platforms: just above the line their buttons and caption start at
+        else: y = min(round(H * 0.72), B - round(H * 0.01) - ink0[3])  # the doc's H*0.72 (higher if the text is tall)
     ink = im.getbbox() or (0, 0, 1, 1)
     inside, touches, say = edge_report(x + ink[0], y + ink[1], x + ink[2], y + ink[3])
     return {"x": x, "y": y, "w": im.width, "h": im.height, "ink": [x + ink[0], y + ink[1], x + ink[2], y + ink[3]],
@@ -100,15 +106,15 @@ def draw_labels(lb):
     font = ImageFont.truetype(lb["font_file"], px)
     im = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
-    x, y, pad = L, T, round(px * 0.45)
+    x, y, pad = LL, LT, round(px * 0.45)
     asc, desc = font.getmetrics()
     for raw in lb["texts"]:
         text = unicodedata.normalize("NFC", raw)
         miss = missing_in(font, text)
         if miss: raise ValueError("the label font has no " + " ".join(repr(c) for c in miss))
         w = d.textlength(text, font=font)
-        if x > L and x + w + 2 * pad > R:
-            x, y = L, y + asc + desc + 2 * pad
+        if x > LL and x + w + 2 * pad > LR:
+            x, y = LL, y + asc + desc + 2 * pad
         d.rounded_rectangle([x, y, x + w + 2 * pad, y + asc + desc + 1.4 * pad], radius=pad, fill=(0, 0, 0, 170))
         d.text((x + pad, y + 0.7 * pad), text, font=font, fill=(255, 255, 255, 255))
         x += w + 2 * pad + round(px * 0.5)

@@ -10,7 +10,7 @@ _Last updated 2026-12-12 · piece 1: talents · piece 2: avatar craft · piece 3
 ```bash
 npm install          # once; the only dependency is @anthropic-ai/sdk
 npm start            # listens on http://127.0.0.1:4317 (PORT / HOST); public at PUBLIC_URL
-node test/smoke.mjs  # 136 checks on a throwaway data folder (no Claude: NODD_NO_CLAUDE makes any call fail; nothing leaves the machine); --codex <png> adds a real Codex edit (138)
+node test/smoke.mjs  # 144 checks on a throwaway data folder (no Claude: NODD_NO_CLAUDE makes any call fail; nothing leaves the machine); --codex <png> adds a real Codex edit (146)
 ```
 
 The public address is `PUBLIC_URL` in `.env` (now `https://nodd.bdycot.com`). Keys live in `.env` (git-ignored): `ANTHROPIC_API_KEY` (set), `OPENROUTER_API_KEY` and `ELEVENLABS_API_KEY` (empty, not used yet).
@@ -110,7 +110,7 @@ They never reach the page or Codex. All data is in `data/` (SQLite `nodd.db` and
 - **Account (free reads):** the Clips page shows the key's usage and limit (`/api/v1/key`) and the account's credits (`/api/v1/credits`).
 - **Faces:** a talent's picture is sent only if an active consent names OpenRouter, checked again at the click and at sending. A refusal about a real person or face stops with "The provider refused a face"; nothing is worked around.
 - **What arrived:** each film is saved write-once with its hash, served with byte ranges, and checked with ffprobe next to what the card asked for.
-- **Test mode:** a separate fake transport returns `test/fixtures/test-clip.mp4` and can play out each outcome (film arrives, timeout, server error, no id, face refused, job fails with a $0 record, job fails with no price anywhere). Test clips never touch the cap or the ledger. The smoke test also routes real cards to the fake transport (only when both `NODD_FAKE_OPENROUTER` and the test model list are set), so the hold, the record and settling are tested without anything leaving the machine.
+- **Test mode:** a separate fake transport returns `test/fixtures/test-clip.mp4` and can play out each outcome (film arrives, timeout, server error, no id, face refused, job fails with a $0 record, job fails with no price anywhere, and "a made-up 9:16 film arrives": `.cache/stand-in.mp4`, made by `python3 -I test/make-stand-in.py .cache/py .cache/stand-in.mp4`). Test clips never touch the cap or the ledger. The smoke test also routes real cards to the fake transport (only when both `NODD_FAKE_OPENROUTER` and the test model list are set), so the hold, the record and settling are tested without anything leaving the machine.
 - **Bought so far:** one real clip, by your click: Omni 360p 3 s 9:16, $0.069516 (generation record), cap $1.
 
 ## The director (docs/craft/director.md)
@@ -137,13 +137,13 @@ They never reach the page or Codex. All data is in `data/` (SQLite `nodd.db` and
   - the treatment it comes from;
   - per piece, the doc's one-liners: crop for a reaction (in the clip's pixels), hold the last frame, slow down 1–2× (the UI says "a silent moment only: never stretch speech"; the sound is stretched with atempo), and gentle softening (the doc's filter, exactly);
   - per text: wording, font, size (% of height), colour, place, times, fade (default 0.2 s, as in the doc), and an optional box (dark, or solid to cover words).
-  - Places: top; middle; bottom (the doc's `H*0.72`); a point you click on a still; or four corners you click on a still. The four-corner option warps plain words onto a sign or wall with Pillow PERSPECTIVE.
+  - Places: top; middle; bottom (in a vertical film just above the 80% line; otherwise the doc's `H*0.72`); a point you click on a still; or four corners you click on a still. The four-corner option warps plain words onto a sign or wall with Pillow PERSPECTIVE.
   - Every save is a new version, written as `data/edits/<edit>/v<N>.edit.json`; every export gets its own `<export>.edit.json`. Both are write-once.
 - **Text** is drawn by the doc's `letters()` (`server/letters.py`), in Source Sans 3 (Bold by default; Semibold and Regular, plus Liberation, can be chosen).
   - Source Sans 3 is committed in `assets/fonts/` under the SIL Open Font License.
   - Every letter is checked against the font's missing glyph; a missing letter, or a word wider than the space, is refused.
   - Text is NFC-normalised. **Cedillas (ş ţ) are turned into commas (ș ț) on save, and the app says so.**
-  - Each text is reported as inside the 5% safe margin, outside it (by how many px), or touching the frame's edge. You see this in the editor's still and again in the export checks.
+  - **Safe area:** in a vertical film (9:16, 4:5), texts stay out of the bottom 20% and the right 10% (TikTok and Reels buttons and caption) and out of the top 7% (5% on the left); in other shapes, 5% all round. Top, middle and bottom are placed inside it. Each text is reported as inside the safe area, outside it (by how many px), or touching the frame's edge, in the editor's still and again in the export checks. The AI label keeps its place (top left, 5%).
   - Changes to `letters()`: every missing letter is named at once, and the box option was added.
 - **Joining** follows the doc's `join()`: whole frames per piece, each clip's own sound with 10 ms edges, and silence for a clip without sound. Changes:
   - a fit choice (crop or bars, always yours) replaces the fixed crop;
@@ -169,6 +169,13 @@ They never reach the page or Codex. All data is in `data/` (SQLite `nodd.db` and
   - The providers are worked out from Nodd's records: Anthropic if a stored conversation or a picture-reading job carried one of their pictures; OpenAI or Google if Codex or Nano Banana drew one; OpenRouter if a real video request was sent with one. Test clips never leave the machine.
   - Lines are listed on the activation page and at `GET /api/register`.
 - **Nothing is published from the app.**
+- **The edit made by itself** (`server/autoedit.js`). When every shot of a director's film has a finished clip (test or real), or you click "Use this take" on a film's clip, an `auto_edit` job builds the edit from the director's hand-over and exports it. The producer button, later, calls the same step (`POST /api/films/:id/auto-edit`).
+  - Claude (Opus, high effort, dated) reads the hand-over (graphics, after, script, changes, doubts), the prompts, the brief's required wordings, the safe area, and frames of the film about once a second (360 wide), but only if every talent in the film allows Anthropic to see their picture. It may open editing.md as a note. It returns the texts (graphic, exact words, times, place, size, font, box, fade), the end card's start, repairs it proposes, each part of "after" (done or not, and how), and graphics it can't lay on. About $0.25 for a 30 s film.
+  - The code then checks every text is the hand-over's words exactly (a cedilla turned into a comma, spaces alike; nothing else forgiven) or a required wording, and drops and reports any other. Every required wording must be on the end card; if one isn't, it is added at the bottom (one line each) and reported. The AI label is added by the export as always.
+  - A proposed repair is checked in code against the doc's conditions before it runs (`relabel.py` check mode: camera drift under 4 px on a still band it picks itself, the picture outside the words nearly unchanged, nothing passing in front of the words, light letters appearing on a darker ground between the clean frame and the last one). Claude's box is loosened until no letter touches its edge. If they hold, the repair runs and the repaired clip takes its shot's place; if not, it says why and gives the doc's way out (a box, or accept them).
+  - The result is a new version of the film's edit (source "auto"), with a short readable list stored with it (clips, each text with its times, place and font and which graphic it comes from, the label, the end card, repairs, what was dropped or added, graphics not laid on, each part of "after", and Claude's cost), then a new export. The list shows on the export card. You correct anything in the editor: every change is a new version and a new export.
+  - A restart doesn't ask Claude again or make a second version (the job keeps its state in `.cache/auto-edit/<job>/`). The same takes are edited once, unless the button asks again.
+- **Tested on the copy (2026-12-12), the edit made by itself:** a test card (nothing bought) for the last test film, `noaptea-cablului`, with the new test outcome "a made-up 9:16 film arrives" (`test/make-stand-in.py`: 30 s, five night moments, a still dawn shot where a misspelled sign "CASA DE PATRA" fades in, a cable coil at the end). The edit came by itself: the five times at the top left under the label, the end card's two lines exactly, everything inside the safe area, both required wordings on screen; "1%" and the neutral screens not laid on (they need tracking or a drawn picture), and the sound parts of "after" not done. Claude saw the misspelled sign but proposed no repair, because nothing says what it should read. Two runs, about $0.25 each. The repair path was then run on the same film with a repair proposal I wrote by hand ("CASĂ DE PIATRĂ"; the version says so) and came out clean after the box-loosening fix (the first try left slivers of the old letters at the box's edges).
 - **Tested on the copy (2026-12-12):** an uploaded test pattern, with bars and the text „acum”, exported in 9:16. It was sent for approval to Tudor's copy approver. The DNA reading cost $0.04 and found 12 lines. **Not decided.**
 
 ## Image tools and what they cost
@@ -181,9 +188,10 @@ They never reach the page or Codex. All data is in `data/` (SQLite `nodd.db` and
 
 - **Approval links rely on Cloudflare Access:** an approver outside the team needs to get through Access, or the link won't open for them. The token is the only check inside the app.
 - **"Which providers saw the avatar"** is worked out from records that were never designed for it. Older Claude jobs that sent pictures are counted by kind (face prompt with references, sheet fill, DNA proposal), not per picture. A DNA proposal is counted even if no avatar was set at the time.
-- **Mine, not the doc's:** the label in the top-left corner inside the 5% safe margin, "top" at 12% of the height, and the 5% safe margin itself. Tell me if you want them otherwise.
+- **Mine, not the doc's:** the label in the top-left corner inside the 5% safe margin, "top" at 12% of the height (or below the 7% line), 5% on the left of a vertical film, and the 5% safe margin for other shapes. Tell me if you want them otherwise.
 - **"Behind someone"** (words in the scene behind a person) isn't built: it needs a matte. Words on a sign or wall work with four corners; words arriving on a beat are just their times.
-- **Word repair** needs light letters on a darker ground, a nearly still shot and a clean frame, as the doc says. It has been tested only on a made-up shot, not yet on a real model clip with wrong words.
+- **Word repair** needs light letters on a darker ground, a nearly still shot and a clean frame, as the doc says. It has been tested only on made-up shots, not yet on a real model clip with wrong words. The automatic repair has never been proposed by Claude in a test (the test film's sign had no known right words); its path was run with a hand-written proposal.
+- **The edit made by itself:** Claude sees about one frame a second and hears nothing, so text cuts are its estimate (it says so). The editor can't add sound, darken, cover a screen with a drawn picture or track a moving object; those parts of "after" come back as "not done". The thresholds of the repair check (18 levels outside the words, 60 around them) are mine. Long lines wrap by themselves and can split a wording across lines (the test's "49 / de lei").
 
 - **Omni and reference pictures:** video-api.md says to add `provider.options["google-ai-studio"].task = "reference_to_video"`. OpenRouter documents no such value (Omni's task values are generate, edit and extend, and a task that disagrees gives a 400), and its own Omni reference example sends no option. So none is sent. Untested with a real Omni clip with pictures.
 - **Unconfirmed limits:** Omni's limit of 6 pictures and "two characters" aren't in OpenRouter's docs or list. Seedance's page says up to 50 reference assets; we keep your 30.
@@ -192,7 +200,7 @@ They never reach the page or Codex. All data is in `data/` (SQLite `nodd.db` and
 - **The author has never asked a reader, or a question, by itself in testing** (three runs, all straight to `@@TREATMENT`). Readers it calls itself are tested only from seeded conversations; readers you call are tested for real.
 - **The Beginnings and Treatment prompts say "In Romanian" / "Write the treatment in Romanian"** whatever the brief's language field says, because they are your exact texts.
 - **The viewer's language varies** (its prompt names none): English once, Romanian once.
-- **The test clip doesn't match its card** (it's always 4 s, 640×360). The "What arrived" line shows the difference, which is how a real mismatch would look.
+- **The test clip doesn't match its card** (it's always 4 s, 640×360, unless the outcome is the 30 s 9:16 stand-in). The "What arrived" line shows the difference, which is how a real mismatch would look.
 - **Ideas made in piece 3** (the old 4×4 run on the test copy) keep their "Uses:" DNA lines; new beginnings have none.
 - **Word files (.docx) can't be uploaded yet**; text, PDF and pictures can.
 - **Category comparison is literal** ("telecom" = "Telecom"). Different words for the same market rely on Claude's reading, which shows them as "possible" or "conflict".

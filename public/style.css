@@ -274,3 +274,6 @@ table.register th, table.register td { text-align: left; vertical-align: top; bo
 .stills { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
 .stills figure { margin: 0; width: 110px; }
 .stills img { width: 110px; border-radius: 4px; cursor: zoom-in; display: block; }
+.auto-summary { margin: 8px 0; padding: 8px 10px; border-left: 3px solid var(--accent, #6a8); background: rgba(127,127,127,.07); }
+.auto-summary ul { margin: 4px 0 0 18px; padding: 0; }
+.auto-summary li { margin: 2px 0; }

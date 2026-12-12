@@ -45,14 +45,19 @@ export const FONTS = {
   "liberation-serif-bold": { label: "Liberation Serif Bold", file: `${LIB}/LiberationSerif-Bold.ttf` },
   "liberation-serif": { label: "Liberation Serif", file: `${LIB}/LiberationSerif-Regular.ttf` },
 };
-const TEXT_FONT = "source-sans-3-bold"; // the doc: Source Sans 3, Bold for short lines
+export const TEXT_FONT = "source-sans-3-bold"; // the doc: Source Sans 3, Bold for short lines
 const LABEL_FONT = "source-sans-3-bold";
 export const AI_LABEL = "Generat cu AI";
 export const SIZES = { "720x1280": "9:16 · 720×1280", "1080x1920": "9:16 · 1080×1920", "1080x1350": "4:5 · 1080×1350", "1080x1080": "1:1 · 1080×1080", "1280x720": "16:9 · 1280×720", "1920x1080": "16:9 · 1920×1080" };
-const DEFAULT_SIZE = "720x1280"; // the doc's join(): w=720, h=1280
+export const DEFAULT_SIZE = "720x1280"; // the doc's join(): w=720, h=1280
 export const FRAME_RATES = [24, 25, 30];
 const DEFAULT_FPS = 24;          // the doc's join(): fps=24
-const SAFE = 0.05;               // the safe margin: 5% of the width at each side, 5% of the height at top and bottom
+/** Where text may go. Vertical films: out of the bottom 20% and the right 10% (TikTok/Reels buttons and caption) and the top 7%;
+ *  5% on the left. Other shapes: 5% on every side. The AI label keeps its own place (top left, 5%). */
+export function safeFor(size) {
+  const [W, H] = String(size).split("x").map(Number);
+  return H > W ? { l: 0.05, t: 0.07, r: 0.10, b: 0.20 } : { l: 0.05, t: 0.05, r: 0.05, b: 0.05 };
+}
 const SOFTEN = "unsharp=7:7:-0.45:7:7:-0.25,eq=saturation=0.92:contrast=0.97:gamma=1.02"; // the doc's gentle softening
 const UPLOAD_LIMIT = 1024 * 1024 * 1024;
 const VIDEO_EXT = [".mp4", ".mov", ".m4v", ".webm", ".mkv"];
@@ -79,14 +84,14 @@ function storeOnce(tmp, final) { // never overwrite: link fails if the name exis
 }
 function writeOnce(file, text) { fs.writeFileSync(file, text, { flag: "wx", mode: 0o444 }); return crypto.createHash("sha256").update(text).digest("hex"); }
 
-function runFile(cmd, args, timeout = 10 * 60 * 1000) {
+export function runFile(cmd, args, timeout = 10 * 60 * 1000) {
   return new Promise((resolve, reject) => execFile(cmd, args, { timeout, maxBuffer: 64 * 1024 * 1024 }, (err, out, errOut) => {
     if (err) reject(Object.assign(new Error(`${path.basename(cmd)}: ${String(errOut || err.message).trim().slice(-800)}`), { out, errOut }));
     else resolve({ out, err: errOut });
   }));
 }
 /** A Python helper that prints JSON; a refusal it explains ({"error"}) comes back as a plain message. */
-async function py(script, job, timeout) {
+export async function py(script, job, timeout) {
   const file = path.join(STILL_TMP, `${newId("job")}.json`);
   fs.writeFileSync(file, JSON.stringify(job));
   try {
@@ -172,7 +177,7 @@ function sourcesOf(aid) {
     sounds: vids.filter((v) => v.kind === "audio"),
   };
 }
-function sourceRow(item, aid) {
+export function sourceRow(item, aid) {
   if (item.source === "clip") {
     const c = one("SELECT * FROM clips WHERE id=?", item.id);
     if (!c || c.status !== "completed" || !c.file) throw httpError(400, `Clip ${item.id} isn't a finished film.`);
@@ -185,7 +190,7 @@ function sourceRow(item, aid) {
   }
   throw httpError(400, "A piece is a generated clip or an uploaded one.");
 }
-function sourcePath(item) {
+export function sourcePath(item) {
   if (item.source === "clip") return clipFile(item.id).path; // hash-checked there
   const v = one("SELECT * FROM videos WHERE id=?", item.id);
   return checked(path.join(VIDEO_DIR, v.file), v.sha256, `Clip “${v.name}”`);
@@ -263,9 +268,9 @@ export function pieceFrames(it, fps) {
   const n = Math.round((it.out - it.in) * (it.slow || 1) * fps);
   return { n, hold: Math.round((it.hold || 0) * fps), d: (n + Math.round((it.hold || 0) * fps)) / fps };
 }
-const total = (spec) => spec.items.reduce((s, it) => s + pieceFrames(it, spec.fps || DEFAULT_FPS).d, 0);
+export const total = (spec) => spec.items.reduce((s, it) => s + pieceFrames(it, spec.fps || DEFAULT_FPS).d, 0);
 /** What stops an export (said plainly; nothing is chosen for you). */
-function exportProblems(spec, aid) {
+export function exportProblems(spec, aid) {
   const P = [];
   if (!spec.items.length) P.push("Add at least one clip.");
   const [W, H] = spec.size.split("x").map(Number);
@@ -283,9 +288,9 @@ function exportProblems(spec, aid) {
 function editJSON(e, v, extra = {}) {
   const spec = JSON.parse(v.spec);
   return JSON.stringify({ edit: e.name, edit_id: e.id, version: v.version, ...extra, size: spec.size, fps: spec.fps || DEFAULT_FPS, treatment_id: spec.treatment_id,
-    pieces: spec.items, texts: spec.texts.map((t) => ({ ...t, font_file: path.basename(FONTS[t.font || TEXT_FONT].file) })), safe_margin: SAFE }, null, 2);
+    pieces: spec.items, texts: spec.texts.map((t) => ({ ...t, font_file: path.basename(FONTS[t.font || TEXT_FONT].file) })), safe_area: safeFor(spec.size) }, null, 2);
 }
-function newVersion(e, spec, fields) {
+export function newVersion(e, spec, fields) {
   const v = (one("SELECT MAX(version) n FROM edit_versions WHERE edit_id=?", e.id).n || 0) + 1;
   const row = insert("edit_versions", { id: newId("ev"), edit_id: e.id, version: v, spec: JSON.stringify(spec), created_at: now(), source: "you", ...fields });
   fs.mkdirSync(path.join(EDIT_DIR, e.id), { recursive: true });
@@ -293,7 +298,7 @@ function newVersion(e, spec, fields) {
   return row;
 }
 
-function versionView(v) { return { ...v, spec: JSON.parse(v.spec), notices: JSON.parse(v.notices || "[]") }; }
+export function versionView(v) { return { ...v, spec: JSON.parse(v.spec), notices: JSON.parse(v.notices || "[]"), summary: v.summary ? JSON.parse(v.summary) : null }; }
 on("POST", "/api/activations/:id/edits", ({ params, body }) => {
   const a = live("activations", params.id, "activation");
   const n = one("SELECT COUNT(*) n FROM edits WHERE activation_id=?", a.id).n;
@@ -318,7 +323,7 @@ on("GET", "/api/edit-versions/:id/edit.json", ({ params }) => { // as stored bes
 function textJob(spec, labels, dir) {
   const [W, H] = spec.size.split("x").map(Number);
   return {
-    W, H, safe: SAFE,
+    W, H, safe: safeFor(spec.size),
     texts: spec.texts.map((t, j) => ({ ...t, font_file: FONTS[t.font || TEXT_FONT].file, size_px: Math.max(8, Math.round((H * t.size) / 100)), file: path.join(dir, `text-${j}.png`) })),
     labels: labels ? { texts: labels, font_file: FONTS[LABEL_FONT].file, file: path.join(dir, "labels.png") } : null,
   };
@@ -390,7 +395,7 @@ on("POST", "/api/activations/:id/source-frame", async ({ params, body }) => { //
 });
 
 // ---------- export ----------
-function newExport(v, e, extraLabels = [], approvedFrom = null) {
+export function newExport(v, e, extraLabels = [], approvedFrom = null) {
   const labels = [AI_LABEL, ...extraLabels]; // the AI label is part of every export; no route can leave it out
   const id = newId("exp");
   const ej = `${id}.edit.json`;
@@ -584,9 +589,11 @@ on("POST", "/api/activations/:id/repairs", async ({ params, body }) => {
   const params_ = { source: { source: src.source, id: src.id, label: src.label }, from, to, clean, last: lastT, box, still_rows: rows, words, font, notices };
   return { job: jobView(enqueue("relabel", null, { activationId: a.id, ...params_ }, a.id)), notices };
 });
-registerHandler("relabel", async (P, job) => {
-  const done = one("SELECT id FROM videos WHERE json_extract(params,'$.job')=?", job.id);
-  if (done) return { video: done.id };
+registerHandler("relabel", (P, job) => repairWords(P, job.id, job.id));
+/** The doc's relabel() on one shot: a new clip in the uploaded list (origin "repair"), with a before/after sheet. `key` makes it run once. */
+export async function repairWords(P, key, liveJob) {
+  const done = one("SELECT id FROM videos WHERE json_extract(params,'$.job')=?", key);
+  if (done) return { video: done.id, ...JSON.parse(one("SELECT report FROM videos WHERE id=?", done.id).report || "{}") };
   const srcPath = sourcePath(P.source);
   const pr = await probe(srcPath);
   const [n, d] = String(pr.fps_r || "24/1").split("/").map(Number);
@@ -594,20 +601,21 @@ registerHandler("relabel", async (P, job) => {
   const id = newId("vid");
   const tmp = path.join(VIDEO_DIR, `.rl-${id}.mp4`), sheet = path.join(VIDEO_DIR, `.rl-${id}.png`);
   try {
-    setLive(job.id, "repairing the words, frame by frame");
+    setLive(liveJob, "repairing the words, frame by frame");
     const fi = (t) => Math.round(t * fpsN);
     const report = await py("relabel.py", { src: srcPath, out: tmp, sheet, w: pr.width, h: pr.height, fps: pr.fps_r || "24/1", fps_n: fpsN,
       shot: [fi(P.from), Math.max(fi(P.from), fi(P.to) - 1)], clean_i: fi(P.clean), last_i: Math.min(fi(P.last), fi(P.to) - 1), box: P.box, words: P.words,
       font_file: FONTS[P.font].file, still_rows: P.still_rows }, 30 * 60 * 1000);
+    report.check = `/videos/${id}/check`;
     const file = `${id}.mp4`, check = `${id}.check.png`;
     const sha = hashFile(tmp), bytes = fs.statSync(tmp).size, outProbe = await probe(tmp);
     storeOnce(tmp, path.join(VIDEO_DIR, file));
     storeOnce(sheet, path.join(VIDEO_DIR, check));
     insert("videos", { id, activation_id: P.activationId, name: `${P.source.label} · words repaired: ${P.words}`, file, sha256: sha, bytes, probe: JSON.stringify(outProbe),
-      kind: "video", origin: "repair", parent: JSON.stringify(P.source), params: JSON.stringify({ ...P, job: job.id }), report: JSON.stringify(report), check_file: check, created_at: now() });
+      kind: "video", origin: "repair", parent: JSON.stringify(P.source), params: JSON.stringify({ ...P, job: key }), report: JSON.stringify(report), check_file: check, created_at: now() });
     return { video: id, ...report };
   } finally { fs.rmSync(tmp, { force: true }); fs.rmSync(sheet, { force: true }); }
-});
+}
 
 // ---------- putting sound back under the untouched picture ----------
 const md5Picture = async (p) => (await runFile("ffmpeg", ["-v", "error", "-i", p, "-map", "0:v", "-c", "copy", "-f", "md5", "-"])).out.trim();
@@ -714,7 +722,7 @@ on("POST", "/api/approvals/:id/read-again", ({ params }) => {
 });
 
 /** Which providers have seen this talent's pictures, from Nodd's own records. Written into the register line. */
-export const PROVIDERS_METHOD = "From Nodd's records up to the approval, over every picture of the talent: Anthropic if a stored conversation message carried one, or a finished job that sends one to Claude ran (face prompt with references, sheet fill, DNA proposal with an avatar set); OpenAI or Google if Codex or Nano Banana (agy) drew one; OpenRouter if a real video request was sent with one. Test clips never leave the machine; uploads alone reach no provider.";
+export const PROVIDERS_METHOD = "From Nodd's records up to the approval, over every picture of the talent: Anthropic if a stored conversation message carried one, or a finished job that sends one to Claude ran (face prompt with references, sheet fill, DNA proposal with an avatar set, an automatic edit that read frames of the film); OpenAI or Google if Codex or Nano Banana (agy) drew one; OpenRouter if a real video request was sent with one. Test clips never leave the machine; uploads alone reach no provider.";
 export function providersFor(t) {
   const imgs = all("SELECT id, tool FROM images WHERE talent_id=?", t.id);
   const ids = new Set(imgs.map((i) => i.id));
@@ -729,6 +737,8 @@ export function providersFor(t) {
   const codex = imgs.filter((i) => i.tool === "codex").length, agy = imgs.filter((i) => i.tool === "agy").length;
   if (codex) out.push({ provider: "openai", evidence: `${codex} picture(s) drawn by Codex` });
   if (agy) out.push({ provider: "google", evidence: `${agy} picture(s) drawn by Nano Banana` });
+  const reads = all("SELECT payload, result FROM jobs WHERE kind='auto_edit' AND status='done'").filter((j) => (JSON.parse(j.payload).talentIds || []).includes(t.id) && JSON.parse(j.result || "{}").frames > 0).length;
+  if (reads) { const a = out.find((p) => p.provider === "anthropic"); const ev = `${reads} automatic edit(s) that read frames of the film`; if (a) a.evidence += `; ${ev}`; else out.push({ provider: "anthropic", evidence: ev }); }
   const sent = all("SELECT talent_ids FROM clips WHERE mode='real' AND sent IS NOT NULL").filter((c) => JSON.parse(c.talent_ids || "[]").includes(t.id)).length;
   if (sent) out.push({ provider: "openrouter", evidence: `${sent} video request(s) sent with their picture` });
   return out.map((p) => ({ ...p, name: PROVIDERS[p.provider] }));
@@ -807,14 +817,15 @@ on("GET", "/api/activations/:id/edits", ({ params }) => {
     ...x, spec: JSON.parse(x.spec), labels: JSON.parse(x.labels), probe: x.probe ? JSON.parse(x.probe) : null,
     checks: x.checks ? JSON.parse(x.checks) : null, report: x.report ? JSON.parse(x.report) : null,
     version: one("SELECT version FROM edit_versions WHERE id=?", x.version_id)?.version,
+    summary: JSON.parse(one("SELECT summary FROM edit_versions WHERE id=?", x.version_id)?.summary || "null"),
     approvals: all("SELECT * FROM approvals WHERE export_id=? ORDER BY created_at", x.id).map((ap) => ({
       ...ap, token: undefined, link: `${PUBLIC_URL}/a/${ap.token}`, dna_used: ap.dna_used ? JSON.parse(ap.dna_used) : null,
       talent: one("SELECT name FROM talents WHERE id=?", ap.talent_id)?.name })) }));
   return {
     sizes: SIZES, defaultSize: DEFAULT_SIZE, frameRates: FRAME_RATES, fonts: Object.fromEntries(Object.entries(FONTS).map(([k, f]) => [k, f.label])), textFont: TEXT_FONT,
-    safe: SAFE, aiLabel: AI_LABEL, edits, exports, ...sourcesOf(a.id),
+    safeAreas: { vertical: safeFor("720x1280"), other: safeFor("1280x720") }, aiLabel: AI_LABEL, edits, exports, ...sourcesOf(a.id),
     register: all("SELECT * FROM rights_register WHERE activation_id=? ORDER BY at DESC", a.id).map((r) => ({ ...r, providers: JSON.parse(r.providers) })),
-    jobs: all("SELECT * FROM jobs WHERE activation_id=? AND kind IN ('export_render','dna_used','relabel','sound_swap') ORDER BY created_at DESC LIMIT 30", a.id).map(jobView),
+    jobs: all("SELECT * FROM jobs WHERE activation_id=? AND kind IN ('export_render','dna_used','relabel','sound_swap','auto_edit') ORDER BY created_at DESC LIMIT 30", a.id).map(jobView),
   };
 });
 on("GET", "/api/register", () => all("SELECT * FROM rights_register ORDER BY at DESC").map((r) => ({ ...r, providers: JSON.parse(r.providers) })));
