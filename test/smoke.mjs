@@ -9,7 +9,7 @@ const ROOT = path.resolve(import.meta.dirname, "..");
 const DATA = path.join(ROOT, ".cache", "test-data");
 fs.rmSync(DATA, { recursive: true, force: true });
 const PORT = 4391, B = `http://127.0.0.1:${PORT}`;
-const srv = spawn("node", ["server/index.js"], { cwd: ROOT, env: { ...process.env, PORT, NODD_DATA: DATA, NODD_VIDEO_MODELS: "test/fixtures/video-models.json", OPENROUTER_API_KEY: "dummy-smoke-never-sent", NODD_FAKE_OPENROUTER: "1" }, stdio: ["ignore", "pipe", "inherit"] });
+const srv = spawn("node", ["server/index.js"], { cwd: ROOT, env: { ...process.env, PORT, NODD_DATA: DATA, NODD_VIDEO_MODELS: "test/fixtures/video-models.json", OPENROUTER_API_KEY: "dummy-smoke-never-sent", NODD_FAKE_OPENROUTER: "1", NODD_NO_CLAUDE: "1" }, stdio: ["ignore", "pipe", "inherit"] });
 await new Promise((r) => srv.stdout.on("data", (d) => String(d).includes("running") && r()));
 
 const call = async (m, p, body) => {
@@ -241,6 +241,106 @@ try {
   check("an unclear answer counts as bought: held at the maximum", cu.held === true && /Counted as bought/.test(cu.error));
   r = await call("POST", `/api/clips/${rc.id === boughtId ? rc2.id : rc.id}/approve`, { code: "something else" });
   check("approval must name the card that was shown", r.status === 409);
+
+  // --- editing: trim, order, join with sound, text drawn as pictures, "Generat cu AI" from the first frame, MP4
+  const { execFileSync } = await import("node:child_process");
+  const silent = path.join(DATA, "landscape-25fps-silent.mp4");
+  execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "testsrc=size=1280x720:rate=25:duration=2", "-pix_fmt", "yuv420p", silent]);
+  const upload = (name, buf) => fetch(`${B}/api/activations/${actId}/videos?name=${encodeURIComponent(name)}`, { method: "POST", body: buf }).then(async (x) => ({ status: x.status, body: await x.json() }));
+  r = await upload("plaja.mp4", fs.readFileSync(silent));
+  const vid = r.body;
+  check("an uploaded clip is stored once with its hash and probed (size, frame rate, no sound)", r.status === 200 && /^[0-9a-f]{64}$/.test(vid.sha256) && JSON.parse(vid.probe).width === 1280 && JSON.parse(vid.probe).fps === 25 && JSON.parse(vid.probe).sound === false, JSON.stringify(vid));
+  r = await upload("nu-e-film.mp4", Buffer.from("hello"));
+  check("a file that doesn't play is refused", r.status === 400);
+  const ed = (await call("POST", `/api/activations/${actId}/edits`, {})).body;
+  let E = (await call("GET", `/api/activations/${actId}/edits`)).body;
+  const ev1 = E.edits[0].versions[0];
+  check("a new edit starts as v1, 9:16 720×1280, from the latest treatment", ev1.version === 1 && ev1.spec.size === "720x1280" && ev1.spec.treatment_id === act.treatments[0].id);
+  const RO = "Țară, școală, înger, mâine, ăsta: „bun”";
+  const spec = { size: "720x1280", treatment_id: ev1.spec.treatment_id, items: [{ source: "clip", id: tc.id, in: 0.5, out: 2.5 }, { source: "video", id: vid.id, in: 0, out: 1.5 }],
+    texts: [{ text: RO, start: 0, end: 2, position: "bottom", size: 5, color: "#ffffff", box: true }, { text: "ȘI ÎNCĂ Ă Â Î Ș Ț", start: 2, end: 3.5, position: "top" }] };
+  r = await call("POST", `/api/edits/${ed.id}/versions`, { spec });
+  const ev2 = r.body;
+  check("a save is a new version", r.status === 200 && ev2.version === 2 && ev2.spec.texts[0].text === RO);
+  r = await call("POST", `/api/edits/${ed.id}/versions`, { spec: { ...spec, items: [{ source: "clip", id: tc.id, in: 0, out: 99 }] } });
+  check("an out point past the clip's end is refused", r.status === 400 && /long/.test(r.body.error));
+  r = await call("POST", `/api/edit-versions/${ev2.id}/export`);
+  check("a landscape clip in a vertical film waits for my choice: crop or bars", r.status === 400 && (r.body.error.match(/choose crop or bars/g) || []).length === 2, r.body.error);
+  const ev3 = (await call("POST", `/api/edits/${ed.id}/versions`, { spec: { ...spec, items: [{ ...spec.items[0], fit: "crop" }, { ...spec.items[1], fit: "bars" }] } })).body;
+  const waitExport = async (id) => { for (let i = 0; i < 240; i++) { const x = (await call("GET", `/api/activations/${actId}/edits`)).body.exports.find((e) => e.id === id); if (x && ["done", "failed"].includes(x.status)) return x; await new Promise((res) => setTimeout(res, 500)); } };
+  const x1 = await waitExport((await call("POST", `/api/edit-versions/${ev3.id}/export`)).body.id);
+  check("the export is an MP4 at the film's size, 30 fps, with sound, as long as the pieces", x1.status === "done" && x1.probe.width === 720 && x1.probe.height === 1280 && x1.probe.sound && Math.abs(x1.probe.seconds - 3.5) < 0.1 && x1.probe.fps === 30, JSON.stringify(x1.error || x1.probe));
+  const x1file = path.join(DATA, "exports", x1.file);
+  check("the exported file is write-once and its hash is kept", (fs.statSync(x1file).mode & 0o222) === 0 && execFileSync("sha256sum", [x1file]).toString().startsWith(x1.sha256));
+  check("every export carries the AI label", JSON.stringify(x1.labels) === JSON.stringify(["Generat cu AI"]));
+  const astreams = JSON.parse(execFileSync("ffprobe", ["-v", "error", "-select_streams", "a", "-show_entries", "stream=sample_rate,channels:format=duration", "-of", "json", x1file]).toString());
+  check("sound runs through the silent clip (48 kHz stereo to the end)", astreams.streams[0]?.sample_rate === "48000" && astreams.streams[0]?.channels === 2);
+  // the label from the first frame: frame 0's pixels where the label is drawn white are white
+  const PYP = path.join(ROOT, ".cache/py");
+  const ovDir = path.join(DATA, "ov"); fs.mkdirSync(ovDir);
+  const ovJob = path.join(ovDir, "job.json");
+  fs.writeFileSync(ovJob, JSON.stringify({ W: 720, H: 1280, font: "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf", texts: [{ text: RO, size: 5, position: "bottom", color: "#ffffff", box: true, file: path.join(ovDir, "t.png") }], labels: { texts: ["Generat cu AI"], file: path.join(ovDir, "l.png") } }));
+  check("Romanian letters and „ ” are drawn (the font has every glyph)", execFileSync("python3", ["-I", path.join(ROOT, "server/overlay.py"), PYP, ovJob]).toString().trim() === "ok");
+  execFileSync("ffmpeg", ["-v", "error", "-i", x1file, "-frames:v", "1", path.join(ovDir, "f0.png")]);
+  const px = execFileSync("python3", ["-I", "-c", `import sys; sys.path.insert(0, sys.argv[1])
+from PIL import Image
+lab = Image.open(sys.argv[2]).convert("RGBA"); fr = Image.open(sys.argv[3]).convert("L")
+pts = [(x, y) for x in range(0, 360) for y in range(0, 140) if lab.getpixel((x, y)) == (255, 255, 255, 255)]
+print(len(pts), sum(fr.getpixel(p) for p in pts) / max(1, len(pts)))`, PYP, path.join(ovDir, "l.png"), path.join(ovDir, "f0.png")]).toString().trim().split(" ").map(Number);
+  check("“Generat cu AI” is in the very first frame", px[0] > 50 && px[1] > 170, px.join(" "));
+  fs.writeFileSync(ovJob, JSON.stringify({ W: 720, H: 1280, font: "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf", texts: [{ text: "漢", size: 5, position: "bottom", color: "#ffffff", box: false, file: path.join(ovDir, "x.png") }], labels: { texts: [], file: path.join(ovDir, "l2.png") } }));
+  let glyphErr = ""; try { execFileSync("python3", ["-I", path.join(ROOT, "server/overlay.py"), PYP, ovJob], { stdio: "pipe" }); } catch (e) { glyphErr = String(e.stderr); }
+  check("a letter the font lacks stops the export instead of drawing a box", /no glyph for: 漢/.test(glyphErr), glyphErr);
+  const { ffmpegArgs } = await import("../server/edits.js");
+  const fa = ffmpegArgs({ size: "720x1280", items: [{ in: 0, out: 1, fit: "crop" }], texts: [] }, [{ path: "a.mp4", probe: { sound: false } }], [], "l.png", "o.mp4").join(" ");
+  check("the label overlay has no time limit; a clip without sound gets silence", /\[vc\]\[1:v\]overlay=0:0,format=yuv420p\[vout\]/.test(fa) && /anullsrc=r=48000:cl=stereo,atrim=duration=1/.test(fa), fa);
+  const x2 = await waitExport((await call("POST", `/api/edit-versions/${ev3.id}/export`)).body.id);
+  check("every export is a new file; the old one stays", x2.id !== x1.id && x2.file !== x1.file && fs.existsSync(x1file) && fs.existsSync(path.join(DATA, "exports", x2.file)));
+  // --- the talent's approval
+  r = await call("POST", `/api/exports/${x1.id}/approvals`);
+  check("sending for approval makes one link per talent, for the approver named in their rules", r.status === 200 && r.body.approvals.length === 1);
+  r = await call("POST", `/api/exports/${x1.id}/approvals`);
+  check("a film is sent for approval once", r.status === 409);
+  const { db: tdb, one: tone } = await import("../server/db.js");
+  const ap1 = tone("SELECT * FROM approvals WHERE export_id=?", x1.id);
+  check("the approver is the one in the talent's rules", ap1.approver === "Ana (team)" && ap1.status === "reading");
+  await new Promise((res) => setTimeout(res, 800));
+  check("without Claude, reading the DNA used fails and says so (no page yet)", /Claude calls are off/.test(tone("SELECT dna_error FROM approvals WHERE id=?", ap1.id).dna_error || ""));
+  const dnaLine = tone("SELECT id, section, text FROM dna WHERE talent_id=? AND status='confirmed' LIMIT 1", syn.id);
+  const ready = (id) => tdb.prepare("UPDATE approvals SET status='waiting', dna_error=NULL, dna_used=? WHERE id=?").run(JSON.stringify([{ ...dnaLine, where: "in the second shot" }]), id); // what Claude would have written
+  ready(ap1.id);
+  r = await call("GET", `/api/approve/${ap1.token}`);
+  check("the approver's page has the film, the treatment and the DNA used", r.status === 200 && r.body.treatment.text === act.treatments[0].text && r.body.dna[0].text === dnaLine.text && r.body.filmUrl === `/a/${ap1.token}/film` && r.body.approver === "Ana (team)");
+  const pg = await fetch(`${B}/a/${ap1.token}`);
+  check("the approver's page is a phone page", pg.status === 200 && /width=device-width/.test(await pg.text()));
+  const af = await fetch(`${B}/a/${ap1.token}/film`, { headers: { range: "bytes=0-9" } });
+  check("the page plays its own film", af.status === 206);
+  check("a wrong link opens nothing", (await call("GET", `/api/approve/${"0".repeat(48)}`)).status === 404 && (await fetch(`${B}/a/${"0".repeat(48)}/film`)).status === 404);
+  r = await call("POST", `/api/approve/${ap1.token}`, { decision: "changes", words: "" });
+  check("asking for changes needs their words", r.status === 400);
+  const words = "Mai puțin text pe ecran, vă rog; și „bun” mai mare.";
+  r = await call("POST", `/api/approve/${ap1.token}`, { decision: "changes", words });
+  E = (await call("GET", `/api/activations/${actId}/edits`)).body;
+  const ev4 = E.edits[0].versions[0];
+  check("asking for changes starts a new version carrying their words", r.status === 200 && r.body.status === "changes" && ev4.version === 4 && ev4.source === "approver" && ev4.note.includes(words) && ev4.note.includes("Ana (team)"), JSON.stringify(ev4));
+  r = await call("POST", `/api/approve/${ap1.token}`, { decision: "approve" });
+  check("a decided film can't be decided again", r.status === 409);
+  const x3 = await waitExport((await call("POST", `/api/edit-versions/${ev4.id}/export`)).body.id);
+  await call("POST", `/api/exports/${x3.id}/approvals`);
+  const ap2 = tone("SELECT * FROM approvals WHERE export_id=?", x3.id);
+  await new Promise((res) => setTimeout(res, 800));
+  ready(ap2.id);
+  r = await call("POST", `/api/approve/${ap2.token}`, { decision: "approve" });
+  check("approved", r.status === 200 && r.body.status === "approved");
+  E = (await call("GET", `/api/activations/${actId}/edits`)).body;
+  const reg = E.register[0];
+  check("approval writes a line in the rights register: talent, film, brand, date, approver, providers", E.register.length === 1 && reg.talent_id === syn.id && reg.talent_name === tone("SELECT name FROM talents WHERE id=?", syn.id).name && reg.film === "Edit 1 v4" && reg.brand === brand.name
+    && reg.date === new Date().toISOString().slice(0, 10) && reg.approver === "Ana (team)" && Array.isArray(reg.providers) && /records/.test(reg.method) && reg.export_sha256 === x3.sha256, JSON.stringify(reg));
+  const copy = E.exports.find((x) => x.approved_from === x3.id);
+  const xc = await waitExport(copy.id);
+  check("the approved copy is a new file with “Aprobat de [name]” beside the AI label", xc.status === "done" && JSON.stringify(xc.labels) === JSON.stringify(["Generat cu AI", "Aprobat de Ana (team)"]) && xc.file !== x3.file && fs.existsSync(path.join(DATA, "exports", x3.file)));
+  r = await call("GET", `/api/approve/${ap2.token}`);
+  check("the approver can open the approved copy", r.body.approvedCopy === `/a/${ap2.token}/approved` && (await fetch(`${B}${r.body.approvedCopy}`)).status === 200);
 
   // --- the director (docs/craft/director.md): exact texts, notes, moves
   const DIR = await import(path.join(ROOT, "server/director.js"));

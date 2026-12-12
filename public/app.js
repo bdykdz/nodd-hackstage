@@ -82,7 +82,7 @@ async function refresh() {
     else if (view.route === "clips") { data = await api("GET", "/api/clips"); api("GET", "/api/clips/account").then((a) => { account = a; render(); }).catch(() => {}); }
     else if (view.route === "activations") data = { activations: await api("GET", "/api/activations") };
     else if (view.route === "newActivation") data = { brands: await api("GET", "/api/brands"), talents: await api("GET", "/api/talents") };
-    else if (view.route === "activation") { const [a, f] = await Promise.all([api("GET", `/api/activations/${view.id}`), api("GET", `/api/activations/${view.id}/film`)]); data = { ...a, filmData: f }; }
+    else if (view.route === "activation") { const [a, f, e] = await Promise.all([api("GET", `/api/activations/${view.id}`), api("GET", `/api/activations/${view.id}/film`), api("GET", `/api/activations/${view.id}/edits`)]); data = { ...a, filmData: f, editData: e }; }
     else data = await api("GET", `/api/talents/${view.id}`);
   } catch (e) { data = { error: e.message }; }
   render();
@@ -101,7 +101,8 @@ function schedulePoll() {
   const busy = data?.jobs?.some((j) => j.status === "queued" || j.status === "running")
     || data?.briefs?.[0]?.check_status === "running"
     || [...(data?.real || []), ...(data?.test || []), ...(data?.filmData?.films || []).flatMap((f) => f.cards)].some((c) => ["approved", "submitting", "running"].includes(c.status))
-    || data?.filmData?.jobs?.some((j) => j.status === "queued" || j.status === "running");
+    || data?.filmData?.jobs?.some((j) => j.status === "queued" || j.status === "running")
+    || data?.editData?.jobs?.some((j) => j.status === "queued" || j.status === "running");
   if (busy) pollTimer = setTimeout(refresh, 2000);
 }
 
@@ -679,7 +680,8 @@ function renderActivation() {
     h("div", { class: "cols", style: "margin-top:16px" }, wishesPanel(), filesPanel()),
     ideasPanel(ready, why),
     treatmentsPanel(ready, why),
-    filmPanel(ready, why));
+    filmPanel(ready, why),
+    editPanel());
 }
 function briefPanel(cur) {
   const k = (f) => `brief:${data.activation.id}:${f}`;
@@ -1101,6 +1103,143 @@ function filmView(f, F) {
   return h("div", { class: "film" },
     h("div", { class: "panel-head" }, h("h3", {}, `Hand-over · ${f.model}`), h("span", { class: "muted small" }, `${fmtTime(f.created_at)} · order: ${(fj.order || f.shots.map((s) => s.name)).join(" → ")}`)),
     h("div", { class: "film-cols" }, reqs, side));
+}
+
+// ---------- editing, approval, rights register ----------
+const CEDILLA = /[şţŞŢ]/;
+const secs = (n) => `${Number(n || 0).toFixed(2).replace(/\.?0+$/, "")} s`;
+function srcOf(E, it) { return (it.source === "clip" ? E.clips : E.videos).find((s) => s.id === it.id) || { label: `${it.source} ${it.id}`, probe: null, url: null }; }
+function shapeOff(p, size) { const [W, H] = size.split("x").map(Number); return p?.width && Math.abs(p.width / p.height - W / H) / (W / H) > 0.01; }
+async function uploadVideos(A, files) {
+  for (const f of files) {
+    ui.uploading = `Uploading ${f.name}…`; render();
+    try {
+      const r = await fetch(`/api/activations/${A.id}/videos?name=${encodeURIComponent(f.name)}`, { method: "POST", body: f, headers: { "content-type": "application/octet-stream" } });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+      toast(`${f.name} uploaded`);
+    } catch (e) { toast(`${f.name}: ${e.message}`, true); }
+  }
+  ui.uploading = null; await refresh();
+}
+function editPanel() {
+  const E = data.editData;
+  if (!E) return null;
+  const A = data.activation;
+  return h("section", { class: "panel", style: "margin-top:16px" },
+    h("div", { class: "panel-head" }, h("h2", {}, "Editing"), h("span", { class: "muted small" }, `Trim, order and join clips with their sound, add text, export an MP4. Every export carries “${E.aiLabel}” from the first frame. Nothing is published from the app.`)),
+    h("div", { class: "row" },
+      h("button", { onclick: () => act(() => api("POST", `/api/activations/${A.id}/edits`, {}), "New edit") }, "New edit"),
+      h("label", { class: "inline" }, "Upload clips", h("input", { type: "file", accept: "video/*,.mp4,.mov,.m4v,.webm,.mkv", multiple: true, onchange: (e) => uploadVideos(A, [...e.target.files]) })),
+      ui.uploading ? h("span", { class: "muted small" }, ui.uploading) : null),
+    E.jobs.filter((j) => j.status === "failed" && !ui[`dismiss:${j.id}`]).map((j) => h("div", { class: "conflict stop" }, `${j.kind === "export_render" ? "An export" : "Reading the DNA used"} failed: ${j.error}`, h("button", { class: "ghost", onclick: () => { ui[`dismiss:${j.id}`] = 1; render(); } }, "Dismiss"))),
+    E.edits.map((e) => editView(e, E)),
+    E.exports.length ? h("h3", { style: "margin-top:18px" }, `Exports (${E.exports.length})`) : null,
+    E.exports.map((x) => exportView(x, E)),
+    h("h3", { style: "margin-top:18px" }, "Rights register"),
+    E.register.length ? h("table", { class: "register" },
+      h("tr", {}, ["Date", "Talent", "Film", "Brand", "Approver", "Providers that saw the avatar"].map((t) => h("th", {}, t))),
+      E.register.map((r) => h("tr", {}, h("td", {}, r.date), h("td", {}, r.talent_name), h("td", {}, r.film, h("div", { class: "muted small" }, `${r.export_id} · sha256 ${r.export_sha256.slice(0, 12)}…`)), h("td", {}, r.brand || ""), h("td", {}, r.approver),
+        h("td", {}, r.providers.length ? r.providers.map((p) => h("div", {}, h("strong", {}, p.provider), ` — ${p.evidence}`)) : "none", h("div", { class: "muted small", title: r.method }, "how this was worked out"))))) : h("p", { class: "muted small" }, "No approvals yet."));
+}
+function editView(e, E) {
+  const latest = e.versions[0];
+  const baseKey = `editbase:${e.id}`;
+  const base = e.versions.find((v) => v.id === ui[baseKey]) || latest;
+  const wk = `edit:${e.id}:${base.id}`;
+  const w = ui[wk] ||= JSON.parse(JSON.stringify(base.spec));
+  const dirty = JSON.stringify(w) !== JSON.stringify(base.spec);
+  const T = w.items.reduce((s, it) => s + (Number(it.out) - Number(it.in) || 0), 0);
+  const kk = (f) => `${wk}:${f}`;
+  const num = (obj, f, key, step = 0.1) => h("input", { type: "number", step, min: 0, value: obj[f], "data-key": key, class: "num", oninput: (ev) => { obj[f] = ev.target.value === "" ? "" : Number(ev.target.value); } , onchange: () => render() });
+  const move = (arr, i, d) => { const j = i + d; if (j < 0 || j >= arr.length) return; [arr[i], arr[j]] = [arr[j], arr[i]]; render(); };
+  const save = () => act(() => api("POST", `/api/edits/${e.id}/versions`, { spec: w, note: val(kk("note"), "") }).then((v) => { delete ui[wk]; ui[baseKey] = v.id; clear(kk("note")); }), "Saved as a new version");
+  const ts = data.treatments;
+  const sources = [...E.clips.filter((c) => c.here), ...E.videos, ...E.clips.filter((c) => !c.here)];
+  const approverNote = base.source === "approver" ? h("div", { class: "conflict notice" }, base.note) : null;
+  return h("div", { class: "film" },
+    h("div", { class: "panel-head" }, h("h3", {}, e.name),
+      h("select", { onchange: (ev) => { ui[baseKey] = ev.target.value; render(); } }, e.versions.map((v) => h("option", { value: v.id, selected: v.id === base.id }, `v${v.version}${v.source === "approver" ? " · changes asked" : ""} · ${fmtTime(v.created_at)}`))),
+      h("span", { class: "muted small" }, `${w.items.length} piece(s) · ${secs(T)}${dirty ? " · unsaved changes" : ""}`)),
+    approverNote,
+    base.note && base.source !== "approver" ? h("p", { class: "muted small" }, `Note: ${base.note}`) : null,
+    h("div", { class: "clip-opts" },
+      h("label", {}, "Film size", h("select", { onchange: (ev) => { w.size = ev.target.value; render(); } }, Object.entries(E.sizes).map(([k, l]) => h("option", { value: k, selected: w.size === k }, l)))),
+      h("label", {}, "From the treatment", h("select", { onchange: (ev) => { w.treatment_id = ev.target.value || null; render(); } }, h("option", { value: "" }, "—"), ts.map((t) => h("option", { value: t.id, selected: w.treatment_id === t.id }, `v${t.version} · ${fmtTime(t.created_at)}`))))),
+    h("h4", {}, "Pieces, in order"),
+    w.items.length ? null : h("p", { class: "muted small" }, "No clips yet."),
+    w.items.map((it, i) => {
+      const s = srcOf(E, it), p = s.probe;
+      const off = shapeOff(p, w.size);
+      return h("div", { class: "piece" },
+        s.url ? h("video", { src: `${s.url}#t=${it.in || 0}`, preload: "metadata", muted: true, controls: true }) : h("div", {}),
+        h("div", {},
+          h("div", {}, h("strong", {}, `${i + 1}. ${s.label}`)),
+          h("div", { class: "muted small" }, p ? `${p.width}×${p.height}${p.fps ? ` · ${p.fps} fps` : ""} · ${secs(p.seconds)} · ${p.sound ? "sound" : "no sound (silence)"}` : "not probed"),
+          h("div", { class: "row" },
+            h("label", { class: "inline" }, "in", num(it, "in", kk(`in${i}`))),
+            h("label", { class: "inline" }, "out", num(it, "out", kk(`out${i}`))),
+            h("span", { class: "muted small" }, `= ${secs(Number(it.out) - Number(it.in))}`)),
+          h("div", { class: "row" },
+            h("span", { class: off && !it.fit ? "gate small" : "muted small" }, off ? "Different shape from the film:" : "Shape:"),
+            ["crop", "bars"].map((f) => h("label", { class: "inline" }, h("input", { type: "radio", name: `fit:${wk}:${i}`, checked: it.fit === f, onchange: () => { it.fit = f; render(); } }), f)),
+            h("div", { class: "spacer" }),
+            h("button", { class: "ghost", disabled: i === 0, onclick: () => move(w.items, i, -1) }, "↑"),
+            h("button", { class: "ghost", disabled: i === w.items.length - 1, onclick: () => move(w.items, i, 1) }, "↓"),
+            h("button", { class: "ghost", onclick: () => { w.items.splice(i, 1); render(); } }, "Remove"))));
+    }),
+    h("details", {}, h("summary", {}, "Add a clip"),
+      sources.length ? h("div", { class: "row", style: "flex-wrap:wrap" }, sources.map((s) => h("div", { class: "src" },
+        h("video", { src: s.url, preload: "metadata", muted: true, controls: true }),
+        h("div", { class: "small" }, s.label, s.source === "clip" && !s.here ? h("span", { class: "muted" }, " · other activation") : null),
+        h("div", { class: "muted small" }, s.probe ? `${s.probe.width}×${s.probe.height} · ${secs(s.probe.seconds)}${s.probe.sound ? "" : " · no sound"}` : ""),
+        h("div", { class: "row" },
+          h("button", { onclick: () => { w.items.push({ source: s.source, id: s.id, in: 0, out: s.probe?.seconds ?? 0, fit: null }); render(); } }, "+ add"),
+          s.source === "video" ? h("button", { class: "ghost", onclick: () => act(() => api("DELETE", `/api/videos/${s.id}`), "Hidden") }, "Hide") : null)))) : h("p", { class: "muted small" }, "No finished clips or uploads yet.")),
+    h("h4", {}, "Text on screen"),
+    w.texts.map((t, i) => h("div", { class: "textrow" },
+      h("textarea", { rows: 2, "data-key": kk(`text${i}`), value: t.text, oninput: (ev) => { t.text = ev.target.value; }, onchange: () => render() }),
+      CEDILLA.test(t.text) ? h("div", { class: "conflict notice" }, "This uses ş/ţ with a cedilla; the Romanian letters are ș/ț (comma below).", h("button", { class: "ghost", onclick: () => { t.text = t.text.replace(/ş/g, "ș").replace(/ţ/g, "ț").replace(/Ş/g, "Ș").replace(/Ţ/g, "Ț"); render(); } }, "Use ș ț")) : null,
+      h("div", { class: "row" },
+        h("label", { class: "inline" }, "from", num(t, "start", kk(`ts${i}`))),
+        h("label", { class: "inline" }, "to", num(t, "end", kk(`te${i}`))),
+        h("select", { onchange: (ev) => { t.position = ev.target.value; render(); } }, ["top", "middle", "bottom"].map((p) => h("option", { value: p, selected: t.position === p }, p))),
+        h("label", { class: "inline", title: "height of the letters, as a share of the film's height" }, "size %", num(t, "size", kk(`tz${i}`), 0.5)),
+        h("input", { type: "color", value: t.color, onchange: (ev) => { t.color = ev.target.value; render(); } }),
+        h("label", { class: "inline" }, h("input", { type: "checkbox", checked: t.box, onchange: (ev) => { t.box = ev.target.checked; render(); } }), "dark box"),
+        h("button", { class: "ghost", onclick: () => { w.texts.splice(i, 1); render(); } }, "Remove")))),
+    h("button", { class: "ghost", onclick: () => { w.texts.push({ text: "", start: 0, end: Math.max(1, Math.round(T * 10) / 10 || 3), position: "bottom", size: 4.5, color: "#ffffff", box: false }); render(); } }, "+ Text"),
+    h("div", { class: "row", style: "margin-top:12px" },
+      h("input", { "data-key": kk("note"), placeholder: "A note for this version (optional)", value: val(kk("note"), ""), oninput: (ev) => { drafts[kk("note")] = ev.target.value; } }),
+      h("button", { disabled: !dirty && base.id === latest.id && !val(kk("note"), ""), onclick: save }, `Save as v${latest.version + 1}`),
+      dirty ? h("button", { class: "ghost", onclick: () => { delete ui[wk]; render(); } }, "Discard changes") : null,
+      h("button", { class: "accent", disabled: dirty, title: dirty ? "Save first: an export is made from a saved version" : "", onclick: () => act(() => api("POST", `/api/edit-versions/${base.id}/export`), "Exporting in the background") }, `Export v${base.version}`)));
+}
+const APPROVAL = { reading: "preparing the page (reading the DNA used)", waiting: "waiting for the approver", approved: "approved", changes: "changes asked" };
+function exportView(x, E) {
+  const live = x.status === "queued" || x.status === "rendering";
+  const job = E.jobs.find((j) => j.payload?.exportId === x.id && j.status === "running");
+  return h("div", { class: "export" },
+    h("div", { class: "panel-head" },
+      h("strong", {}, `${E.edits.find((e) => e.id === x.edit_id)?.name || "Edit"} v${x.version}`),
+      h("span", { class: "muted small" }, `${fmtTime(x.created_at)} · ${x.labels.join(" · ")}${x.approved_from ? " · the approved copy" : ""}`),
+      h("span", { class: `badge` }, x.status === "done" ? `${secs(x.probe?.seconds)} · ${x.probe?.width}×${x.probe?.height}` : live ? `${x.status}${job?.live ? `: ${job.live}` : "…"}` : x.status)),
+    x.status === "failed" ? h("div", { class: "conflict stop" }, x.error, h("button", { class: "ghost", onclick: () => act(() => api("POST", `/api/exports/${x.id}/again`), "Rendering again") }, "Render again")) : null,
+    x.status === "done" ? h("div", { class: "export-body" },
+      h("video", { src: `/exports/${x.id}`, controls: true, preload: "metadata", playsinline: true }),
+      h("div", {},
+        h("div", { class: "muted small" }, `sha256 ${x.sha256.slice(0, 16)}… · ${(x.bytes / 1e6).toFixed(1)} MB`),
+        h("a", { href: `/exports/${x.id}?download=1` }, "Download MP4"),
+        !x.approved_from && !x.approvals.length ? h("div", { style: "margin-top:10px" },
+          h("button", { onclick: () => act(() => api("POST", `/api/exports/${x.id}/approvals`), "Sent: the approval page is being prepared") }, "Send for the talent's approval"),
+          h("p", { class: "muted small" }, "Makes a link per talent for the approver named in their rules. Claude reads which DNA lines the film uses (a few cents).")) : null,
+        x.approvals.map((ap) => h("div", { class: "approval" },
+          h("div", {}, h("strong", {}, ap.talent), ` · ${ap.approver} · `, h("span", { class: ap.status === "approved" ? "ok" : ap.status === "changes" ? "gate" : "muted" }, APPROVAL[ap.status])),
+          ap.dna_error ? h("div", { class: "conflict stop" }, ap.dna_error, h("button", { class: "ghost", onclick: () => act(() => api("POST", `/api/approvals/${ap.id}/read-again`), "Reading again") }, "Read again")) : null,
+          ap.status !== "reading" ? h("div", { class: "row" }, h("input", { value: ap.link, readonly: true, onclick: (ev) => ev.target.select() }),
+            h("button", { class: "ghost", onclick: () => navigator.clipboard.writeText(ap.link).then(() => toast("Link copied")) }, "Copy link")) : null,
+          ap.words ? h("div", { class: "msg-text" }, `“${ap.words}”`) : null,
+          ap.dna_used ? h("details", {}, h("summary", { class: "small" }, `DNA used, as the approver sees it (${ap.dna_used.length})`), h("ul", {}, ap.dna_used.map((l) => h("li", {}, l.text, h("span", { class: "muted small" }, ` — ${l.where}`))))) : null)))) : null);
 }
 
 // ---------- boot ----------

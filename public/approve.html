@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Approve a film · Nodd</title>
+<style>
+  :root { color-scheme: light dark; --bg: #f6f5f2; --fg: #1d1d1b; --muted: #6b6a66; --card: #fff; --line: #e2e0da; --ok: #1f7a4d; --no: #a3462b; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #151514; --fg: #eceae4; --muted: #9b9a94; --card: #1f1f1d; --line: #33322f; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 640px; margin: 0 auto; padding: 16px 14px 60px; }
+  h1 { font-size: 1.35rem; margin: 6px 0 2px; }
+  h2 { font-size: 1.05rem; margin: 22px 0 8px; }
+  .muted { color: var(--muted); font-size: .9rem; }
+  video { width: 100%; max-height: 78vh; background: #000; border-radius: 10px; display: block; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  .treatment { white-space: pre-wrap; max-height: 50vh; overflow: auto; }
+  ul { padding-left: 18px; margin: 6px 0; }
+  li { margin: 6px 0; }
+  .sec { font-size: .78rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+  textarea { width: 100%; min-height: 120px; font: inherit; padding: 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--fg); }
+  button { font: inherit; font-weight: 600; border: 0; border-radius: 10px; padding: 14px 16px; width: 100%; margin-top: 10px; cursor: pointer; }
+  .approve { background: var(--ok); color: #fff; }
+  .changes { background: var(--card); color: var(--fg); border: 1px solid var(--line); }
+  button:disabled { opacity: .5; }
+  .done { border-left: 4px solid var(--ok); }
+  .asked { border-left: 4px solid var(--no); }
+  .err { color: var(--no); }
+</style>
+</head>
+<body>
+<main id="m"><p class="muted">Loading…</p></main>
+<script type="module">
+const m = document.getElementById("m");
+const token = location.pathname.split("/")[2];
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+let busy = false;
+async function call(method, body) {
+  const r = await fetch(`/api/approve/${token}`, { method, headers: body ? { "content-type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+  return j;
+}
+function render(d, err = "") {
+  const dna = d.dna == null ? `<p class="muted">Still being read…</p>`
+    : d.dna.length ? `<ul>${d.dna.map((l) => `<li><div class="sec">${esc(d.sections[l.section] || l.section)}</div>${esc(l.text)}<div class="muted">${esc(l.where)}</div></li>`).join("")}</ul>`
+    : `<p class="muted">None of the confirmed DNA lines shows in this film.</p>`;
+  const decided = d.status === "approved"
+    ? `<div class="card done"><strong>Approved</strong> by ${esc(d.approver)} on ${esc(d.decided_at?.slice(0, 10))}.${d.words ? `<p>${esc(d.words)}</p>` : ""}
+       ${d.approvedCopy === "rendering" ? `<p class="muted">The copy with “Aprobat de ${esc(d.approver)}” is being made.</p>` : d.approvedCopy ? `<p><a href="${d.approvedCopy}">The approved copy</a></p>` : ""}</div>`
+    : d.status === "changes" ? `<div class="card asked"><strong>Changes asked</strong> on ${esc(d.decided_at?.slice(0, 10))}:<p>${esc(d.words)}</p><p class="muted">A new version will be made; you'll get a new link.</p></div>`
+    : "";
+  m.innerHTML = `
+    <div class="muted">${esc(d.brand || "")} · ${esc(d.film)}${d.seconds ? ` · ${d.seconds} s` : ""}</div>
+    <h1>${esc(d.talent)}: approve this film?</h1>
+    <p class="muted">For ${esc(d.approver)}. Nothing is published from here.</p>
+    <video src="${d.filmUrl}" controls playsinline preload="metadata"></video>
+    <h2>The treatment${d.treatment ? ` (version ${d.treatment.version})` : ""}</h2>
+    <div class="card treatment">${esc(d.treatment?.text || "")}</div>
+    <h2>What of ${esc(d.talent)}'s DNA it uses</h2>
+    <div class="card">${dna}</div>
+    <h2>Your decision</h2>
+    ${decided || (d.status === "reading" ? `<p class="muted">The page is still being prepared; reload in a minute.</p>` : `
+      <button class="approve" id="ok">Approve as ${esc(d.approver)}</button>
+      <p class="muted">The film will carry “Aprobat de ${esc(d.approver)}” beside “Generat cu AI”.</p>
+      <h2>Or ask for changes</h2>
+      <textarea id="w" placeholder="In your own words: what should change?"></textarea>
+      <button class="changes" id="ch">Ask for these changes</button>`)}
+    <p class="err">${esc(err)}</p>`;
+  const go = async (decision) => {
+    if (busy) return;
+    const words = document.getElementById("w")?.value || "";
+    if (decision === "approve" && !confirm(`Approve this film as ${d.approver}?`)) return;
+    busy = true;
+    try { render(await call("POST", { decision, words })); } catch (e) { render(d, e.message); } finally { busy = false; }
+  };
+  document.getElementById("ok")?.addEventListener("click", () => go("approve"));
+  document.getElementById("ch")?.addEventListener("click", () => go("changes"));
+}
+call("GET").then((d) => render(d)).catch((e) => { m.innerHTML = `<p class="err">${esc(e.message)}</p>`; });
+</script>
+</body>
+</html>

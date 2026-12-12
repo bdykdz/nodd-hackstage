@@ -47,6 +47,7 @@ const PRICES = {
 
 let client;
 function getClient() {
+  if (process.env.NODD_NO_CLAUDE) throw new Error("Claude calls are off here (smoke test)."); // tests never spend
   if (!process.env.ANTHROPIC_API_KEY) throw new Error("ANTHROPIC_API_KEY is not set in .env");
   return (client ||= new Anthropic());
 }

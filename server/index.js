@@ -7,6 +7,7 @@ import { handleApi } from "./api.js";
 import "./activations.js";
 import "./craft.js";
 import "./director.js";
+import { approvalFile, exportFile, uploadVideo, videoFile } from "./edits.js";
 import { clipFile } from "./clips.js";
 import { readVerified } from "./media.js";
 import { startWorker } from "./jobs.js";
@@ -31,6 +32,21 @@ async function readBody(req) {
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
 
+function sendFile(req, res, { path: p, mime }, downloadName = null) {
+  const size = fs.statSync(p).size;
+  const extra = downloadName ? { "content-disposition": `attachment; filename="${downloadName}"` } : {};
+  const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || "");
+  if (range) {
+    const start = range[1] ? Number(range[1]) : size - Number(range[2]);
+    const end = range[1] && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
+    if (!(start >= 0 && start <= end)) { res.writeHead(416, { "content-range": `bytes */${size}` }); return res.end(); }
+    res.writeHead(206, { "content-type": mime, "content-range": `bytes ${start}-${end}/${size}`, "accept-ranges": "bytes", "content-length": end - start + 1, "cache-control": "private", ...extra });
+    return fs.createReadStream(p, { start, end }).pipe(res);
+  }
+  res.writeHead(200, { "content-type": mime, "accept-ranges": "bytes", "content-length": size, "cache-control": "private", ...extra });
+  return fs.createReadStream(p).pipe(res);
+}
+
 /**
  * Trust proxy: cloudflared reaches us from 127.0.0.1 and says the browser used https (X-Forwarded-Proto)
  * and which host it asked for. Those headers are believed only from a loopback address.
@@ -52,6 +68,8 @@ const server = http.createServer(async (req, res) => {
       // (Requests with no Origin header, like curl or the smoke test, aren't from a browser page.)
       const origin = req.headers.origin;
       if (req.method !== "GET" && origin && !ALLOWED_ORIGINS.has(origin)) return send(res, 403, { error: `Requests from ${origin} aren't allowed.` });
+      const up = req.method === "POST" && url.pathname.match(/^\/api\/activations\/([^/]+)\/videos$/);
+      if (up) return send(res, 200, await uploadVideo(req, up[1], url.searchParams.get("name"))); // raw bytes, streamed to disk
       const body = ["POST", "PATCH", "PUT"].includes(req.method) ? await readBody(req) : {};
       return send(res, 200, await handleApi(req, url, body));
     }
@@ -61,21 +79,17 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { "content-type": img.mime, "cache-control": "private, max-age=31536000, immutable" });
       return res.end(buf);
     }
+    // films, hash-checked, with byte ranges so the player can seek
     const cm = url.pathname.match(/^\/clips\/(clip_[a-f0-9]+)$/);
-    if (cm) { // films, hash-checked, with byte ranges so the player can seek
-      const { path: p, mime } = clipFile(cm[1]);
-      const size = fs.statSync(p).size;
-      const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || "");
-      if (range) {
-        const start = range[1] ? Number(range[1]) : size - Number(range[2]);
-        const end = range[1] && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
-        if (!(start >= 0 && start <= end)) { res.writeHead(416, { "content-range": `bytes */${size}` }); return res.end(); }
-        res.writeHead(206, { "content-type": mime, "content-range": `bytes ${start}-${end}/${size}`, "accept-ranges": "bytes", "content-length": end - start + 1, "cache-control": "private" });
-        return fs.createReadStream(p, { start, end }).pipe(res);
-      }
-      res.writeHead(200, { "content-type": mime, "accept-ranges": "bytes", "content-length": size, "cache-control": "private" });
-      return fs.createReadStream(p).pipe(res);
-    }
+    if (cm) return sendFile(req, res, clipFile(cm[1]));
+    const vm = url.pathname.match(/^\/videos\/(vid_[a-f0-9]+)$/);
+    if (vm) return sendFile(req, res, videoFile(vm[1]));
+    const xm = url.pathname.match(/^\/exports\/(exp_[a-f0-9]+)$/);
+    if (xm) return sendFile(req, res, exportFile(xm[1]), url.searchParams.has("download") ? `nodd-${xm[1]}.mp4` : null);
+    // the approver's page (a link with a token): the page itself, its film, and the approved copy
+    const am = url.pathname.match(/^\/a\/([a-f0-9]{48})(?:\/(film|approved))?$/);
+    if (am && am[2]) return sendFile(req, res, approvalFile(am[1], am[2]));
+    if (am) return send(res, 200, fs.readFileSync(path.join(PUBLIC, "approve.html")), TYPES[".html"]);
     let file = path.normalize(path.join(PUBLIC, url.pathname === "/" ? "index.html" : url.pathname));
     if (!file.startsWith(PUBLIC) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(PUBLIC, "index.html");
     send(res, 200, fs.readFileSync(file), TYPES[path.extname(file)] || "application/octet-stream");

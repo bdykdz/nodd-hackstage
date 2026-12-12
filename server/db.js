@@ -136,6 +136,29 @@ CREATE TABLE IF NOT EXISTS films(             -- a director's hand-over (@@FILM)
   id TEXT PRIMARY KEY, activation_id TEXT NOT NULL, conversation_id TEXT NOT NULL UNIQUE, treatment_id TEXT, model TEXT NOT NULL,
   film TEXT, raw TEXT NOT NULL, shots TEXT NOT NULL, issues TEXT, created_at TEXT NOT NULL);
 `);
+// Editing (trim, order, join, text on screen, MP4) and the talent's approval with a rights register.
+db.exec(`
+CREATE TABLE IF NOT EXISTS videos(            -- uploaded clips, stored once with their hash
+  id TEXT PRIMARY KEY, activation_id TEXT NOT NULL, name TEXT NOT NULL, file TEXT NOT NULL, sha256 TEXT NOT NULL,
+  bytes INTEGER NOT NULL, probe TEXT, created_at TEXT NOT NULL, deleted_at TEXT);
+CREATE TABLE IF NOT EXISTS edits(
+  id TEXT PRIMARY KEY, activation_id TEXT NOT NULL, name TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS edit_versions(     -- every save is a new version; nothing is overwritten
+  id TEXT PRIMARY KEY, edit_id TEXT NOT NULL, version INTEGER NOT NULL, spec TEXT NOT NULL, note TEXT,
+  source TEXT NOT NULL, approval_id TEXT, created_at TEXT NOT NULL, UNIQUE(edit_id, version));
+CREATE TABLE IF NOT EXISTS exports(           -- every export is a new file (write-once, hashed)
+  id TEXT PRIMARY KEY, edit_id TEXT NOT NULL, version_id TEXT NOT NULL, activation_id TEXT NOT NULL, spec TEXT NOT NULL,
+  labels TEXT NOT NULL, approved_from TEXT, status TEXT NOT NULL, error TEXT, file TEXT, sha256 TEXT, bytes INTEGER,
+  probe TEXT, created_at TEXT NOT NULL, finished_at TEXT);
+CREATE TABLE IF NOT EXISTS approvals(         -- one per talent per export, opened by its token
+  id TEXT PRIMARY KEY, export_id TEXT NOT NULL, activation_id TEXT NOT NULL, talent_id TEXT NOT NULL, approver TEXT NOT NULL,
+  token TEXT NOT NULL UNIQUE, treatment_id TEXT NOT NULL, dna_used TEXT, dna_error TEXT, status TEXT NOT NULL,
+  words TEXT, decided_at TEXT, new_version_id TEXT, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS rights_register(   -- one line per approval, never changed
+  id TEXT PRIMARY KEY, at TEXT NOT NULL, approval_id TEXT NOT NULL UNIQUE, talent_id TEXT NOT NULL, talent_name TEXT,
+  activation_id TEXT NOT NULL, brand TEXT, film TEXT NOT NULL, export_id TEXT NOT NULL, export_sha256 TEXT NOT NULL,
+  date TEXT NOT NULL, approver TEXT NOT NULL, providers TEXT NOT NULL, method TEXT NOT NULL);
+`);
 db.exec("UPDATE images SET tool = CASE source WHEN 'upload' THEN 'upload' ELSE 'codex' END WHERE tool IS NULL");
 db.exec("UPDATE images SET kind = CASE source WHEN 'upload' THEN 'upload' ELSE 'sheet' END WHERE kind IS NULL");
 db.exec("UPDATE image_prompts SET kind = 'free' WHERE kind IS NULL");
