@@ -673,6 +673,17 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
   mus = (await call("GET", `/api/activations/${actId}/music`)).body;
   check("once a video is bought the choice is locked: music in the scene stays in the film", r.status === 409 && /in the film/.test(r.body.error) && /locked/.test(mus.locked) && mus.choice.kind === "scene");
 
+  // --- the producer (docs/craft/producer.md): its calls, and listening against the script
+  const PR = await import(path.join(ROOT, "server/producer.js"));
+  const pc = PR.parseCall("The face is someone else's.\n**@@AGAIN pictures**\nIn tudor-1 the face isn't the face of tudor-sheet.");
+  check("the producer's call: the move, its step, what is told, and why", pc.kind === "AGAIN" && pc.step === "pictures" && pc.words === "In tudor-1 the face isn't the face of tudor-sheet." && pc.why === "The face is someone else's." && PR.parseCall("Fine.\n@@NEXT").kind === "NEXT" && PR.parseCall("nothing") === null);
+  const heardW = [["Mai", 0.86, 1.34], ["o", 1.34, 1.54], ["hora.", 1.54, 1.78], ["Mereu", 2.64, 3.12], ["mai", 3.12, 3.24], ["e", 3.24, 3.3], ["o", 3.3, 3.42], ["horă.", 3.42, 3.64]].map(([word, start, end]) => ({ word, start, end }));
+  const ml = PR.matchLines([{ who: "Tudor", line: "Mai e o horă." }, { who: "Tudor", line: "Mereu mai e o horă." }, { who: "Ana", line: "Ceva ce nu se aude deloc acum." }], heardW);
+  check("listening: a line heard wrong, a line as written (diacritics forgiven), a line not heard, each with where", ml[0].verdict === "came out wrong" && ml[0].heard === "Mai o hora." && ml[0].from === 0.86 && ml[1].verdict === "as written" && ml[1].from === 2.64 && ml[1].to === 3.64 && ml[2].verdict === "not heard" && ml[2].heard === null, JSON.stringify(ml));
+  check("the producer's system prompt is its doc's, exactly", fs.readFileSync(path.join(ROOT, "docs/craft/producer.md"), "utf8").split("## System prompt, exactly\n\n")[1].split("\n\n## The program's part")[0] === P.PRODUCER_SYSTEM);
+  r = await call("GET", `/api/activations/${actId}/producer`);
+  check("the producer's page answers", r.status === 200 && Array.isArray(r.body.runs));
+
   // --- the director (docs/craft/director.md): exact texts, notes, moves
   const DIR = await import(path.join(ROOT, "server/director.js"));
   const ddoc = fs.readFileSync(path.join(ROOT, "docs/craft/director.md"), "utf8");
@@ -713,21 +724,30 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
   check("the allowance is checked", r.status === 400);
   const sm = PX.parseMake(PX.parseMoves("@@MAKE guest\ntool: seedream\nshape: 2:3\n\nA woman of sixty, laughing.")[0]);
   check("@@MAKE can ask for Seedream, with a shape", sm.tool === "seedream" && sm.shape === "2:3" && sm.from.length === 0 && sm.prompt === "A woman of sixty, laughing." && PX.parseMake(pm[0]).tool === "codex");
-  check("the preparer is told how to ask for a Seedream picture, and that it is paid", /tool: seedream/.test((await call("GET", `/api/activations/${actId}/pictures/preview?treatment_id=${mine.id}`)).body.text) && /nothing is bought until they approve it/.test(PX.SEEDREAM_FACT));
-  { // a reply of the preparer asking for a Seedream picture: a real card, not approved; it waits; withdrawn, it is told and goes on
+  const pvw = (await call("GET", `/api/activations/${actId}/pictures/preview?treatment_id=${mine.id}`)).body.text || "";
+  const sheetName = (pvw.match(/the picture “([^”]+-sheet)”/) || [])[1];
+  check("the preparer is told other people aren't drawn: the video model makes them", /OTHER PEOPLE: the owner has decided that people other than the talent are not drawn/.test(pvw) && !/tool: seedream/.test(pvw) && sheetName);
+  { // a reply of the preparer: a Seedream person is refused (nothing waits for a click); Codex from the talent's sheet is refused for Seedance
     const cid = "conv_prep_smoke", at = new Date().toISOString();
     tdb.prepare("INSERT INTO conversations(id,activation_id,kind,extra,system,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)").run(cid, actId, "pictures", JSON.stringify({ treatment_id: mine.id, treatment_version: 1, model: "bytedance/seedance-2.5", limit: 30, allowance: 16 }), "x", "running", at, at);
-    const say = "Deciding.\n@@MAKE guest\ntool: seedream\nshape: 2:3\nA woman of sixty, laughing.\n@@MAKE bad\ntool: seedream\nfrom: tudor-sheet\nX";
+    const say = `Deciding.\n@@MAKE guest\ntool: seedream\nA woman of sixty, laughing.\n@@MAKE suit\nfrom: ${sheetName}\nThe talent in a dark suit.`;
     tdb.prepare("INSERT INTO messages(id,conversation_id,seq,role,content,text,created_at) VALUES(?,?,?,?,?,?,?)").run("msg_prep_s0", cid, 0, "user", JSON.stringify([{ type: "text", text: "go" }]), "go", at);
     tdb.prepare("INSERT INTO messages(id,conversation_id,seq,role,content,text,created_at) VALUES(?,?,?,?,?,?,?)").run("msg_prep_s1", cid, 1, "assistant", JSON.stringify([{ type: "text", text: say }]), say, at);
     tdb.prepare("INSERT INTO jobs(id,kind,activation_id,payload,status,created_at) VALUES(?,?,?,?,?,?)").run("job_prep_smoke", "pictures", actId, JSON.stringify({ conversationId: cid }), "queued", at);
-    let pv; for (let i = 0; i < 40; i++) { await new Promise((res) => setTimeout(res, 300)); pv = (await call("GET", `/api/activations/${actId}/pictures`)).body.conversations.find((c) => c.id === cid); if (pv && pv.status !== "running") break; }
-    const card = pv?.cards?.[0];
-    const told = pv?.messages.at(-1)?.text || "";
-    check("a Seedream @@MAKE becomes a real card, not approved, and the preparer waits for the owner", pv?.status === "waiting" && pv.cards.length === 1 && card.mode === "real" && card.status === "card" && card.model === "bytedance-seed/seedream-5-5" && card.body.aspect_ratio === "2:3" && card.body.prompt === "A woman of sixty, laughing." && /went to the owner as a card/.test(told) && /drawn from the prompt alone, with no “from:”/.test(told), pv?.status + " " + told.slice(0, 400));
-    r = await call("POST", `/api/image-cards/${card.id}/withdraw`);
-    for (let i = 0; i < 40; i++) { await new Promise((res) => setTimeout(res, 300)); pv = (await call("GET", `/api/activations/${actId}/pictures`)).body.conversations.find((c) => c.id === cid); if (!["waiting", "running"].includes(pv.status)) break; }
-    check("withdrawn, nothing is bought; the preparer is told and goes on", r.status === 200 && /didn't approve it/.test(pv.messages.find((m) => m.seq === 3)?.text || "") && pv.versions.find((v) => v.name === "guest")?.error && tone("SELECT COUNT(*) n FROM costs WHERE purpose LIKE ?", `%${card.id}%`).n === 0, JSON.stringify(pv.messages.map((m) => [m.seq, m.role, m.text.slice(0, 80)])));
+    let pv; for (let i = 0; i < 40; i++) { await new Promise((res) => setTimeout(res, 300)); pv = (await call("GET", `/api/activations/${actId}/pictures`)).body.conversations.find((c) => c.id === cid); if (pv && pv.messages.length > 2) break; }
+    const told = pv?.messages.find((m) => m.seq === 2)?.text || "";
+    check("a Seedream person isn't asked for: no card, nothing waits; the preparer is told the video model makes them", pv.cards.length === 0 && pv.status !== "waiting" && /other people aren't drawn for this film/.test(told), told.slice(0, 500));
+    check("for Seedance, a Codex @@MAKE from the talent's sheet is refused, and why", /@@MAKE suit wasn't drawn: it works from “[^”]+-sheet”, the talent's sheet\. Seedance refuses a face redrawn from a picture: the talent goes on their sheet as it is, and their clothes are drawn with no face\./.test(told) && !tone("SELECT 1 FROM jobs WHERE kind='draw' AND json_extract(payload,'$.instruction') LIKE ?", `%${cid}%`), told.slice(0, 600));
+  }
+  { // the director's dry run: a picture Codex drew from the talent's sheet is a problem for Seedance
+    const CL = await import(path.join(ROOT, "server/clips.js"));
+    const at = new Date().toISOString();
+    tdb.prepare("INSERT INTO images(id,talent_id,sha256,file,mime,source,tool,kind,refs,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)").run("img_smoke_sheet0", syn.id, "0", "x.png", "image/png", "generated", "codex", "sheet", "[]", at);
+    tdb.prepare("INSERT INTO images(id,talent_id,sha256,file,mime,source,tool,kind,refs,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)").run("img_smoke_kid1", syn.id, "0", "x.png", "image/png", "generated", "codex", "free", JSON.stringify(["img_smoke_sheet0"]), at);
+    tdb.prepare("INSERT INTO images(id,talent_id,sha256,file,mime,source,tool,kind,refs,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)").run("img_smoke_kid2", syn.id, "0", "x.png", "image/png", "generated", "codex", "free", JSON.stringify(["img_smoke_kid1"]), at);
+    tdb.prepare("INSERT INTO images(id,talent_id,sha256,file,mime,source,tool,kind,refs,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)").run("img_smoke_room", syn.id, "0", "x.png", "image/png", "generated", "codex", "free", "[]", at);
+    const fp = CL.faceProblems("bytedance/seedance-2.5", [{ name: "suit", image_id: "img_smoke_kid2" }, { name: "room", image_id: "img_smoke_room" }], []);
+    check("the dry run flags a picture drawn by Codex from the talent's sheet (at any depth), not a place drawn from nothing", fp.length === 1 && /“suit”.*drawn by Codex from the talent's sheet \(img_smoke_sheet0\)\. Seedance refuses a face redrawn from a picture/.test(fp[0]) && CL.faceProblems("google/gemini-omni-1.2-flash", [{ name: "suit", image_id: "img_smoke_kid2" }]).length === 0, JSON.stringify(fp));
   }
   r = await call("GET", `/api/activations/${actId}/director/preview?treatment_id=${mine.id}`);
   const op = r.body.text || "";

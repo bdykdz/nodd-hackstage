@@ -1,0 +1,550 @@
+// The producer (docs/craft/producer.md). From a beginning you picked, one button runs the rest with the pieces already
+// built and their exact prompts: the treatment author (and its readers), the picture preparer, the director, the edit
+// made by itself, and the voice cards. It writes no creative prompt. After each step a producer (Claude) is shown what
+// came out and makes its call: go on, leave out the pictures, or run a step again when the result is plainly wrong; its
+// words are the "why" of each step and, for a step run again, go as they are to whoever made it.
+// It stops where you decide: (1) the storyboard, (2) the price card, (3) listening; and when only you can answer.
+// It never approves, sends or buys anything.
+import fs from "node:fs";
+import path from "node:path";
+import { execFile } from "node:child_process";
+import { CACHE, ROOT } from "./env.js";
+import { all, db, insert, newId, now, one, update } from "./db.js";
+import { on } from "./api.js";
+import { enqueue, jobView, registerHandler, setLive } from "./jobs.js";
+import { converse, imageBlock } from "./claude.js";
+import { httpError, readVerified } from "./media.js";
+import { today } from "./dates.js";
+import { PRODUCER_SYSTEM } from "./prompts.js";
+import { briefView, latestBrief, talentsOf } from "./activations.js";
+import { addMessage, apiMessages, convView, messagesOf, newConversation, startTreatment, touch } from "./craft.js";
+import { addFilmPicture, filmOf, startDirector } from "./director.js";
+import { findPicture, givenImageId, givenPictures, startPictures, steerPictures, versionsOf } from "./pictures.js";
+import { clipView } from "./clips.js";
+import { filmClips, sameWords, startAuto } from "./autoedit.js";
+import { sourcePath } from "./edits.js";
+import { readingCard } from "./voice.js";
+import { assertPictureAllowed, loadTalent } from "./talents.js";
+
+db.exec(`CREATE TABLE IF NOT EXISTS producer_runs(
+  id TEXT PRIMARY KEY, activation_id TEXT NOT NULL, idea_id TEXT, status TEXT NOT NULL, stop TEXT, phase TEXT NOT NULL,
+  options TEXT, state TEXT, conversation_id TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS producer_steps(
+  id TEXT PRIMARY KEY, run_id TEXT NOT NULL, at TEXT NOT NULL, step TEXT NOT NULL, action TEXT NOT NULL, why TEXT, detail TEXT);`);
+
+const MAX_AGAIN = 2;
+const STT = { pkgs: path.join(CACHE, "stt"), models: path.join(CACHE, "stt-models") };
+const live = (table, id) => { const r = one(`SELECT * FROM ${table} WHERE id=?`, id); if (!r) throw httpError(404, "Not found."); return r; };
+const runOf = (id) => { const r = live("producer_runs", id); return { ...r, options: JSON.parse(r.options || "{}"), state: JSON.parse(r.state || "{}") }; };
+const save = (run, f = {}) => { update("producer_runs", run.id, { state: JSON.stringify(run.state), updated_at: now(), ...f }); Object.assign(run, f); };
+const log = (run, step, action, why = null, detail = null) => insert("producer_steps", { id: newId("pst"), run_id: run.id, at: now(), step, action, why, detail: detail ? JSON.stringify(detail) : null });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const required = (aid) => (briefView(latestBrief(aid))?.required || []).map((r) => String(r.text ?? r)).filter(Boolean);
+const lastAssistant = (convId) => [...messagesOf(convId)].reverse().find((m) => m.role === "assistant");
+const convCost = (ids) => ids.length ? one(`SELECT COALESCE(SUM(usd),0) usd FROM costs WHERE conversation_id IN (${ids.map(() => "?").join(",")})`, ...ids).usd : 0;
+
+// ---------- reading the producer's call ----------
+export function parseCall(text) {
+  const ls = String(text || "").split("\n");
+  let at = -1, m = null;
+  ls.forEach((l, i) => { const x = l.match(/^[ \t*`]*@@(NEXT|SKIP|AGAIN|ASK)\b[ \t*`:]*(.*?)[ \t*`]*$/); if (x) { at = i; m = x; } });
+  if (!m) return null;
+  return { kind: m[1], step: (m[2] || "").trim().toLowerCase().split(/\s+/)[0] || null, words: ls.slice(at + 1).join("\n").trim(), why: ls.slice(0, at).join("\n").trim() };
+}
+/** One call to the producer: what came out of a step, and which calls it may make. */
+async function decide(run, job, blocks, allowed) {
+  let conv = run.conversation_id ? one("SELECT * FROM conversations WHERE id=?", run.conversation_id) : null;
+  if (!conv) {
+    conv = newConversation({ activation_id: run.activation_id, kind: "producer", system: PRODUCER_SYSTEM, extra: { run: run.id } });
+    save(run, { conversation_id: conv.id });
+  }
+  const msgs = messagesOf(conv.id);
+  // After a restart: a call already made for this step is read again, not asked again.
+  if (!(msgs.at(-1)?.role === "user" && msgs.at(-1)?.note === run.phase)) addMessage(conv.id, "user", [{ type: "text", text: `Today's date is ${today()}.` }, ...blocks,
+    { type: "text", text: `You may answer with: ${allowed.join(", ")}.` }], { note: run.phase });
+  for (let tries = 0; tries < 2; tries++) {
+    setLive(job.id, `the producer looks at ${run.phase.replace("decide:", "")}`);
+    const r = await converse({ system: PRODUCER_SYSTEM, messages: apiMessages(conv.id), purpose: "producer", jobId: job.id, activationId: run.activation_id, conversationId: conv.id, effort: "medium" });
+    addMessage(conv.id, "assistant", r.msg.content, { text: r.text });
+    const c = parseCall(r.text);
+    const ok = c && allowed.some((a) => a.split(" ")[0] === `@@${c.kind}` && (!a.includes(" ") || a.split(" ")[1] === c.step));
+    if (ok && !(c.kind === "AGAIN" && !c.words) && !(c.kind === "ASK" && !c.words)) return c;
+    addMessage(conv.id, "user", `End with one of: ${allowed.join(", ")}, on a line of its own${allowed.some((a) => a.startsWith("@@AGAIN") || a.startsWith("@@ASK")) ? " (after @@AGAIN or @@ASK, say on the next lines what is wrong, or what you ask)" : ""}.`, { note: run.phase });
+  }
+  return { kind: "ASK", words: "The producer didn't make a call I could read. Please look and go on by hand.", why: "" };
+}
+
+// ---------- waiting on a step's conversation ----------
+async function waitConv(run, job, convId, label) {
+  let idle = 0;
+  for (;;) {
+    const c = one("SELECT * FROM conversations WHERE id=?", convId);
+    if (c.status !== "running") return c;
+    if (paused(run)) return null;
+    const j = one("SELECT * FROM jobs WHERE status IN ('queued','running') AND json_extract(payload,'$.conversationId')=? ORDER BY created_at DESC LIMIT 1", convId);
+    idle = j ? 0 : idle + 1;
+    if (idle >= 3) return { ...c, status: "failed" }; // nothing is working on it any more
+    setLive(job.id, `${label}${j ? ` (${jobView(j).live || j.status})` : ""}`);
+    await sleep(3000);
+  }
+}
+const paused = (run) => one("SELECT status FROM producer_runs WHERE id=?", run.id).status !== "running";
+/** A step's conversation stopped on something only you can answer: the run waits for you. */
+function stopFor(run, step, conv, what) {
+  run.state.asking = { step, conversation: conv.id, kind: conv.kind, status: conv.status, what };
+  log(run, step, "stopped", what);
+  save(run, { status: "stopped", stop: "answer" });
+}
+const againCount = (run, step) => (run.state.again?.[step] || 0);
+
+// ---------- what each call is shown ----------
+function treatmentBlocks(run) {
+  const t = live("treatments", run.state.treatment_id);
+  const req = required(run.activation_id);
+  const readers = all("SELECT * FROM conversations WHERE kind IN ('critic','viewer') AND json_extract(extra,'$.sent_to')=? ORDER BY created_at", run.state.treatment_conv);
+  const words = (c) => lastAssistant(c.id)?.text || "";
+  const answer = lastAssistant(run.state.treatment_conv)?.text.split(/^[ \t]*@@TREATMENT.*$/m)[0].trim();
+  return [
+    { type: "text", text: `STEP DONE: the treatment. The author wrote treatment v${t.version}${t.parent_id ? ", answering its readers" : ""}.` },
+    { type: "text", text: `REQUIRED, exactly as the client wrote them, and whether each is in the treatment word for word:\n${req.map((r) => `- «${r}»: ${sameWords(t.text).includes(sameWords(r)) ? "in it" : "NOT in it"}`).join("\n") || "(none)"}` },
+    { type: "text", text: `THE TREATMENT v${t.version}:\n\n${t.text}` },
+    ...readers.map((c) => ({ type: "text", text: `${c.kind === "critic" ? "THE CRITIC" : "THE COLD VIEWER"} said:\n\n${words(c)}` })),
+    ...(answer ? [{ type: "text", text: `THE AUTHOR, before handing over this version:\n\n${answer}` }] : []),
+    { type: "text", text: "NEXT STEP: pictures. The picture preparer decides which pictures would help the director, draws them and hands them over. It can be left out (@@SKIP pictures): the director then has only the talent's sheet." },
+  ];
+}
+function picturesBlocks(run) {
+  const conv = live("conversations", run.state.prep_conv);
+  const pkg = JSON.parse(conv.extra || "{}").package;
+  const out = [{ type: "text", text: `STEP DONE: pictures. The video model is ${JSON.parse(conv.extra).model}. For a film made with Seedance, a face drawn by Codex (or edited from a picture) is refused: the talent goes on their own Seedream sheet as it is, and any other person with a face must be a text-only Seedream picture.` }];
+  for (const g of givenPictures(run.activation_id).filter((x) => x.talent)) {
+    assertPictureAllowed(g.talent, "anthropic");
+    const { img, buf } = readVerified(g.image_id);
+    out.push({ type: "text", text: `“${g.name}”: ${g.what}.` }, { ...imageBlock(buf, img.mime), _ref: { image: img.id, talent: g.talent.id } });
+  }
+  for (const v of versionsOf(conv.id)) {
+    if (!v.image_id) { out.push({ type: "text", text: `“${v.name}”: ${v.error || "not made"}.` }); continue; }
+    const img = live("images", v.image_id);
+    const owner = loadTalent(img.talent_id);
+    assertPictureAllowed(owner, "anthropic");
+    const { buf } = readVerified(img);
+    out.push({ type: "text", text: `“${v.label}”, made by ${img.tool === "seedream" ? "Seedream from text alone" : `Codex${JSON.parse(v.from_names || "[]").length ? ` from ${JSON.parse(v.from_names).join(", ")}` : ""}`}:` }, { ...imageBlock(buf, img.mime), _ref: { image: img.id, talent: owner.id } });
+  }
+  out.push({ type: "text", text: `THE PREPARER'S HAND-OVER:\n${JSON.stringify(pkg ? { assets: pkg.assets.map((a) => ({ for: a.for, file: a.label || a.file || null })), notes: pkg.notes } : null, null, 2)}` });
+  out.push({ type: "text", text: "NEXT STEP: the director gets the talent's sheet and the pictures in the hand-over, in its order, each with what it is for. (Then the owner sees them side by side, unless they switched that stop off.)" });
+  return out;
+}
+function directorBlocks(run) {
+  const f = live("films", run.state.film_id);
+  const film = JSON.parse(f.film || "{}");
+  const shots = JSON.parse(f.shots);
+  const cards = all("SELECT * FROM clips WHERE film_id=? ORDER BY created_at", f.id).map(clipView);
+  const req = required(run.activation_id);
+  const inPrompts = (r) => shots.some((s) => sameWords(s.spec.prompt).includes(sameWords(r)));
+  const inGraphics = (r) => (film.graphics || []).some((g) => sameWords(g).includes(sameWords(r)));
+  return [
+    { type: "text", text: `STEP DONE: the director handed over ${shots.length} request(s) to ${f.model}.` },
+    ...shots.map((s) => { const c = cards.filter((x) => x.shot_name === s.name).at(-1);
+      return { type: "text", text: `REQUEST “${s.name}”: ${s.spec.duration} s, ${s.spec.resolution}, ${s.spec.aspect_ratio}, sound ${s.spec.sound ? "on" : "off"}; pictures in order: ${s.spec.pictures.map((p, i) => `${i + 1}. ${p.name}`).join(", ") || "none"}.${s.problems.length ? `\nIT CAN'T BE CARDED: ${s.problems.join("; ")}` : ""}${s.card_error ? `\nNO CARD: ${s.card_error}` : ""}${c ? `\nIts card: estimate $${c.estimate_usd?.toFixed?.(2)}, at most $${c.max_usd?.toFixed?.(2)}.` : ""}\n\nTHE PROMPT:\n${s.spec.prompt}` }; }),
+    { type: "text", text: `SCRIPT:\n${(film.script || []).map((x) => `- ${x.who}: ${x.line}`).join("\n") || "(none)"}\n\nGRAPHICS:\n${(film.graphics || []).map((g) => `- ${g}`).join("\n") || "(none)"}\n\nDOUBTS:\n${typeof film.doubts === "string" ? film.doubts : JSON.stringify(film.doubts ?? null)}` },
+    { type: "text", text: `WHAT THE DRY RUN TOLD THE DIRECTOR (once):\n${JSON.parse(f.issues || "[]").map((x) => `- ${x}`).join("\n") || "(nothing)"}` },
+    { type: "text", text: `REQUIRED, exactly as the client wrote them, and where each is:\n${req.map((r) => `- «${r}»: ${[inPrompts(r) ? "in a prompt" : null, inGraphics(r) ? "in the graphics (laid on in editing)" : null].filter(Boolean).join(", ") || "NOWHERE"}`).join("\n") || "(none)"}` },
+    { type: "text", text: "NEXT STEP: the price card. The owner sees everything on one page and decides; nothing is bought by you." },
+  ];
+}
+
+// ---------- the film's pictures, from the preparer's hand-over (or the sheet alone) ----------
+function setFilmPictures(run) {
+  const a = live("activations", run.activation_id);
+  const old = all("SELECT * FROM film_pictures WHERE activation_id=? AND deleted_at IS NULL", a.id);
+  for (const p of old) update("film_pictures", p.id, { deleted_at: now() }); // kept; earlier requests still name them
+  const added = [];
+  const sheets = givenPictures(a.id).filter((g) => g.talent);
+  const conv = run.state.prep_conv ? live("conversations", run.state.prep_conv) : null;
+  const pkg = conv ? JSON.parse(conv.extra || "{}").package : null;
+  const fromPkg = (pkg?.assets || []).filter((x) => x.label);
+  for (const g of sheets) {
+    const asset = fromPkg.find((x) => x.label.toLowerCase() === g.name.toLowerCase());
+    added.push(addFilmPicture(a, { image_id: g.image_id, name: g.name, note: asset?.for || g.what, avatar: g === sheets[0], prep_id: conv?.id }));
+  }
+  for (const x of fromPkg) {
+    if (sheets.some((g) => g.name.toLowerCase() === x.label.toLowerCase())) continue;
+    const f = findPicture(conv, x.label);
+    if (!f) continue;
+    const name = f.version ? f.version.name : f.label;
+    if (added.some((p) => p.name.toLowerCase() === name.toLowerCase())) continue;
+    added.push(addFilmPicture(a, { image_id: f.given ? givenImageId(conv, f.given) : f.version.image_id, name, note: x.for || "", prep_id: conv.id }));
+  }
+  return { removed: old.length, added: added.map((p) => ({ id: p.id, name: p.name, image_id: p.image_id, note: p.note })) };
+}
+
+// ---------- listening: what the film says, against the script ----------
+const norm = (s, loose) => { let x = String(s).normalize("NFC").toLowerCase().replace(/[şţ]/g, (c) => ({ "ş": "ș", "ţ": "ț" })[c]); if (loose) x = x.normalize("NFD").replace(/\p{M}/gu, ""); return x.replace(/[^\p{L}\p{N}]+/gu, " ").trim(); };
+function lev(a, b) {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return d[a.length][b.length];
+}
+const like = (a, b) => (Math.max(a.length, b.length) ? 1 - lev(a, b) / Math.max(a.length, b.length) : 1);
+/** Each script line: where it was heard (the best stretch of heard words), what was heard, and whether it came out as written. */
+export function matchLines(lines, words) {
+  // The lines in the script's order, each on its own stretch of heard words, none overlapping; chosen together so the
+  // total likeness is highest (a line may be left unheard). A stretch counts only if it is at least half alike.
+  const wants = lines.map((L) => norm(L.line, true));
+  const heardOf = (i, k) => norm(words.slice(i, i + k).map((w) => w.word).join(" "), true);
+  const memo = new Map();
+  const best = (li, pos) => {
+    if (li === lines.length) return { total: 0, picks: [] };
+    const key = `${li}:${pos}`;
+    if (memo.has(key)) return memo.get(key);
+    const skip = best(li + 1, pos);
+    let out = { total: skip.total, picks: [null, ...skip.picks] };
+    const n = wants[li].split(" ").filter(Boolean).length;
+    for (let i = pos; i < words.length; i++) for (let k = Math.max(1, n - 2); k <= n + 2 && i + k <= words.length; k++) {
+      const sc = like(wants[li], heardOf(i, k));
+      if (sc < 0.5) continue;
+      const rest = best(li + 1, i + k);
+      if (sc + rest.total > out.total + 1e-9) out = { total: sc + rest.total, picks: [{ i, k, sc }, ...rest.picks] };
+    }
+    memo.set(key, out);
+    return out;
+  };
+  const picks = best(0, 0).picks;
+  return lines.map((L, li) => {
+    const p = picks[li];
+    if (!p) return { ...L, verdict: "not heard", heard: null, from: null, to: null, likeness: 0 };
+    const ws = words.slice(p.i, p.i + p.k);
+    return { ...L, verdict: p.sc === 1 ? "as written" : "came out wrong", heard: ws.map((w) => w.word).join(" "), from: ws[0].start, to: ws.at(-1).end, likeness: Math.round(p.sc * 100) / 100 };
+  });
+}
+function listen(file, language) {
+  return new Promise((res, rej) => execFile("python3", ["-I", path.join(ROOT, "server/listen.py"), STT.pkgs, STT.models, file, language], { maxBuffer: 64 << 20, timeout: 15 * 60000 },
+    (e, out, err) => (e ? rej(new Error(`listening failed: ${String(err || e.message).split("\n").filter(Boolean).at(-1)}`)) : res(JSON.parse(out)))));
+}
+
+// ---------- the run ----------
+registerHandler("producer", async ({ runId }, job) => {
+  const run = runOf(runId);
+  try { return await produce(run, job); }
+  catch (e) { log(run, run.phase, "failed", e.message); save(run, { status: "failed" }); throw e; }
+});
+async function produce(run, job) {
+  const a = live("activations", run.activation_id);
+  for (;;) {
+    if (paused(run)) return { paused: true };
+    const S = run.state;
+    switch (run.phase) {
+      case "treatment": {
+        if (!S.treatment_conv) {
+          const r = startTreatment(a, run.idea_id ? live("ideas", run.idea_id) : null);
+          S.treatment_conv = r.conversation; save(run);
+          log(run, "treatment", "run", null, { conversation: r.conversation });
+        }
+        const c = await waitConv(run, job, S.treatment_conv, "the author is writing");
+        if (!c) return { paused: true };
+        if (c.status === "questions" || c.status === "unfinished") { stopFor(run, "treatment", c, c.status === "questions" ? "The author asks something only you can answer." : "The author stopped after twelve replies; tell it to go on."); return { stopped: "answer" }; }
+        if (c.status !== "done") throw new Error(`The treatment step ${c.status}.`);
+        const t = one("SELECT * FROM treatments WHERE conversation_id=? ORDER BY version DESC LIMIT 1", S.treatment_conv);
+        S.treatment_id = t.id; save(run);
+        log(run, "treatment", "done", null, { treatment: t.id, version: t.version, usd: convCost(all("SELECT id FROM conversations WHERE id=? OR parent_id=? OR json_extract(extra,'$.sent_to')=?", S.treatment_conv, S.treatment_conv, S.treatment_conv).map((x) => x.id)) });
+        save(run, { phase: "decide:treatment" });
+        break;
+      }
+      case "decide:treatment": {
+        const allowed = ["@@NEXT", "@@SKIP pictures", ...(againCount(run, "treatment") < MAX_AGAIN ? ["@@AGAIN treatment"] : []), "@@ASK"];
+        const c = await decide(run, job, treatmentBlocks(run), allowed);
+        if (c.kind === "ASK") { S.asking = { step: "producer", what: c.words }; log(run, "treatment", "asks you", c.why, { question: c.words }); save(run, { status: "stopped", stop: "answer" }); return { stopped: "answer" }; }
+        if (c.kind === "AGAIN") {
+          S.again = { ...S.again, treatment: againCount(run, "treatment") + 1 };
+          const seq = addMessage(S.treatment_conv, "user", c.words, { note: "producer" });
+          touch(S.treatment_conv, "running");
+          enqueue("treatment", null, { conversationId: S.treatment_conv, fromSeq: seq, parentId: S.treatment_id }, a.id);
+          log(run, "treatment", "again", c.why, { told: c.words });
+          save(run, { phase: "treatment" });
+          break;
+        }
+        if (c.kind === "SKIP") { log(run, "pictures", "skipped", c.why); S.skipped = [...(S.skipped || []), "pictures"]; save(run, { phase: "set pictures" }); break; }
+        log(run, "treatment", "go on", c.why);
+        save(run, { phase: "pictures" });
+        break;
+      }
+      case "pictures": {
+        if (!S.prep_conv) {
+          const r = await startPictures(a, { treatment_id: S.treatment_id, allowance: run.options.allowance ?? "" });
+          S.prep_conv = r.conversation; save(run);
+          log(run, "pictures", "run", null, { conversation: r.conversation });
+        }
+        const c = await waitConv(run, job, S.prep_conv, "the picture preparer is working");
+        if (!c) return { paused: true };
+        if (c.status === "waiting") { stopFor(run, "pictures", c, "The picture preparer asked for a paid Seedream picture (a person with a face). Approve its card or withdraw it; it goes on either way."); return { stopped: "answer" }; }
+        if (c.status === "questions" || c.status === "unfinished") { stopFor(run, "pictures", c, c.status === "questions" ? "The picture preparer asks something only you can answer." : "The picture preparer stopped after 24 replies; tell it to go on."); return { stopped: "answer" }; }
+        if (c.status !== "done") throw new Error(`The pictures step ${c.status}.`);
+        log(run, "pictures", "done", null, { versions: versionsOf(c.id).filter((v) => v.label).map((v) => v.label), usd: convCost([c.id]) });
+        save(run, { phase: run.state.redraw ? "storyboard" : "decide:pictures" });
+        if (run.state.redraw) { delete S.redraw; save(run); }
+        break;
+      }
+      case "decide:pictures": {
+        const allowed = ["@@NEXT", ...(againCount(run, "pictures") < MAX_AGAIN ? ["@@AGAIN pictures"] : []), "@@ASK"];
+        const c = await decide(run, job, picturesBlocks(run), allowed);
+        if (c.kind === "ASK") { S.asking = { step: "producer", what: c.words }; log(run, "pictures", "asks you", c.why, { question: c.words }); save(run, { status: "stopped", stop: "answer" }); return { stopped: "answer" }; }
+        if (c.kind === "AGAIN") {
+          S.again = { ...S.again, pictures: againCount(run, "pictures") + 1 };
+          steerPictures(live("conversations", S.prep_conv), c.words);
+          log(run, "pictures", "again", c.why, { told: c.words });
+          save(run, { phase: "pictures" });
+          break;
+        }
+        log(run, "pictures", "go on", c.why);
+        save(run, { phase: "set pictures" });
+        break;
+      }
+      case "set pictures": {
+        const r = setFilmPictures(run);
+        log(run, "pictures", "given to the director", `${r.added.length} picture(s), in this order: ${r.added.map((p) => p.name).join(", ")}${r.removed ? `; the ${r.removed} picture(s) the film had before were taken off (kept)` : ""}.`, r);
+        save(run, { phase: "storyboard" });
+        break;
+      }
+      case "storyboard": {
+        if (run.options.storyboard === false) { log(run, "storyboard", "not stopped", "You switched this stop off for this film."); save(run, { phase: "director" }); break; }
+        log(run, "storyboard", "stopped", "The film's pictures, side by side, in the order the director will get them: the film before it costs anything.");
+        save(run, { status: "stopped", stop: "storyboard" });
+        return { stopped: "storyboard" };
+      }
+      case "director": {
+        if (!S.director_conv) {
+          const r = await startDirector(a, live("treatments", S.treatment_id));
+          S.director_conv = r.conversation; save(run);
+          log(run, "director", "run", null, { conversation: r.conversation });
+        }
+        const c = await waitConv(run, job, S.director_conv, "the director is writing");
+        if (!c) return { paused: true };
+        if (c.status === "questions" || c.status === "unfinished") { stopFor(run, "director", c, c.status === "questions" ? "The director asks something only you can answer." : "The director stopped after sixteen replies; tell it to go on."); return { stopped: "answer" }; }
+        if (c.status !== "done") throw new Error(`The director step ${c.status}.`);
+        const f = one("SELECT * FROM films WHERE conversation_id=? ORDER BY created_at DESC LIMIT 1", c.id);
+        if (!f) throw new Error("The director finished without a film.");
+        S.film_id = f.id; save(run);
+        log(run, "director", "done", null, { film: f.id, usd: convCost([c.id]) });
+        save(run, { phase: "decide:director" });
+        break;
+      }
+      case "decide:director": {
+        const allowed = ["@@NEXT", ...(againCount(run, "director") < MAX_AGAIN ? ["@@AGAIN director"] : []), "@@ASK"];
+        const c = await decide(run, job, directorBlocks(run), allowed);
+        if (c.kind === "ASK") { S.asking = { step: "producer", what: c.words }; log(run, "director", "asks you", c.why, { question: c.words }); save(run, { status: "stopped", stop: "answer" }); return { stopped: "answer" }; }
+        if (c.kind === "AGAIN") {
+          S.again = { ...S.again, director: againCount(run, "director") + 1 };
+          addMessage(S.director_conv, "user", c.words, { note: "producer" });
+          touch(S.director_conv, "running");
+          enqueue("director", null, { conversationId: S.director_conv }, a.id);
+          log(run, "director", "again", c.why, { told: c.words });
+          save(run, { phase: "director" });
+          break;
+        }
+        log(run, "director", "go on", c.why);
+        save(run, { phase: "price" });
+        break;
+      }
+      case "price": {
+        const f = live("films", S.film_id);
+        if (filmClips(f)) { log(run, "price card", "the film came back", null, { clips: filmClips(f).map((p) => ({ clip: p.clip.id, mode: p.clip.mode })) }); save(run, { phase: "edit" }); break; }
+        log(run, "price card", "stopped", "Everything on one page. Nothing is approved or sent by the producer: approve the card yourself (or make a test card). When the film comes back, it goes on by itself.");
+        save(run, { status: "stopped", stop: "price" });
+        return { stopped: "price" };
+      }
+      case "edit": {
+        const f = live("films", S.film_id);
+        const clips = filmClips(f).map((p) => p.clip.id);
+        let j = all("SELECT * FROM jobs WHERE kind='auto_edit' AND json_extract(payload,'$.filmId')=? ORDER BY created_at DESC", f.id).find((x) => JSON.stringify(JSON.parse(x.payload).clips) === JSON.stringify(clips));
+        if (!j) j = startAuto(f, "producer");
+        if (!S.edit_job) { S.edit_job = j.id; save(run); log(run, "edit", "run", "The edit made by itself, from the director's hand-over: the graphics' exact words, the required words, the music you chose, “Generat cu AI”, and words in the picture repaired where they can be.", { job: j.id }); }
+        for (;;) { j = one("SELECT * FROM jobs WHERE id=?", S.edit_job); if (!["queued", "running"].includes(j.status)) break; if (paused(run)) return { paused: true }; setLive(job.id, "the edit is being made"); await sleep(3000); }
+        if (j.status !== "done") throw new Error(`The edit failed: ${j.error}`);
+        const res = JSON.parse(j.result || "{}");
+        S.edit = { version: res.version, export: res.export, problems: res.problems || null }; save(run);
+        if (res.export) for (;;) { const x = one("SELECT * FROM exports WHERE id=?", res.export); if (!["queued", "running"].includes(x.status)) { if (x.status !== "done") throw new Error(`The export failed: ${x.error || x.status}`); break; } if (paused(run)) return { paused: true }; setLive(job.id, "the export is rendering"); await sleep(3000); }
+        log(run, "edit", "done", res.problems ? `Not exported: ${res.problems.join(" ")}` : null, S.edit);
+        save(run, { phase: "listen" });
+        break;
+      }
+      case "listen": {
+        const f = live("films", S.film_id);
+        const film = JSON.parse(f.film || "{}");
+        const parts = filmClips(f);
+        const bl = String(briefView(latestBrief(a.id))?.language || "Romanian").toLowerCase();
+        const lang = /^(ro|rom|român)/.test(bl) ? "ro" : /^(en|eng)/.test(bl) ? "en" : "";
+        const talents = talentsOf(a.id);
+        const heard = [];
+        let offset = 0;
+        for (const p of parts) {
+          setLive(job.id, `listening to “${p.shot.name}” (on this machine)`);
+          const file = sourcePath({ source: "clip", id: p.clip.id });
+          const r = await listen(file, lang);
+          heard.push({ clip: p.clip.id, shot: p.shot.name, offset, ...r });
+          offset += r.seconds;
+        }
+        // Lines are matched within the shot they were heard in (times are the clip's own).
+        const words = heard.flatMap((h) => h.segments.flatMap((s) => s.words.map((w) => ({ ...w, clip: h.clip }))));
+        const lines = (film.script || []).map((x) => ({ who: String(x.who || ""), line: String(x.line || "") })).filter((x) => x.line.trim());
+        const matched = matchLines(lines, words).map((L) => ({ ...L, clip: words.find((w) => w.start === L.from)?.clip || null }));
+        // The voice repair, prepared: a reading card for each of a talent's lines (eleven_v4, three readings), never approved here.
+        const cards = [];
+        const mode = parts.every((p) => p.clip.mode === "test") ? "test" : "real";
+        for (const L of matched) {
+          const t = talents.find((x) => x.name && (norm(x.name, true).split(" ")[0] === norm(L.who, true).split(" ")[0]));
+          if (!t) continue;
+          try { const r = await readingCard(a.id, t, { mode, text: L.line, model_id: "eleven_v4", readings: 3 }); cards.push({ line: L.line, card: r.card.id, mode, max_credits: r.card.credits_max, usd: r.card.display.usd }); }
+          catch (e) { cards.push({ line: L.line, error: e.message }); }
+        }
+        const v = S.edit?.version ? one("SELECT * FROM edit_versions WHERE id=?", S.edit.version) : null;
+        const editLines = v ? JSON.parse(v.summary || "[]") : [];
+        S.listen = { heard, lines: matched, cards, mode, words_on_screen: editLines.filter((l) => /repair|Dropped|Added|Not laid on|wrote wrong|misspel/i.test(l)), edit_summary: editLines };
+        save(run);
+        log(run, "listening", "prepared", `Heard on this machine (${heard[0]?.model || "?"}): ${matched.map((L) => `${L.who}: «${L.line}» — ${L.verdict}${L.heard && L.verdict !== "as written" ? ` (heard «${L.heard}»)` : ""}`).join("; ") || "no lines in the script"}. ${cards.filter((c) => c.card).length} reading card(s) prepared (${mode === "test" ? "test: the local voice, nothing bought" : "not approved: nothing is bought until you click"}).`, { cards });
+        log(run, "listening", "stopped", "Listen before anything is final. The voice cards are ready and not approved; nothing paid has been sent.");
+        save(run, { phase: "listening", status: "stopped", stop: "listening" });
+        return { stopped: "listening" };
+      }
+      default:
+        return { phase: run.phase };
+    }
+  }
+}
+
+// ---------- the price card's watcher: when the film comes back, it goes on by itself ----------
+setInterval(() => {
+  for (const r of all("SELECT * FROM producer_runs WHERE status='stopped' AND stop='price'")) {
+    const run = runOf(r.id);
+    const f = run.state.film_id ? one("SELECT * FROM films WHERE id=?", run.state.film_id) : null;
+    if (f && filmClips(f)) resume(run, "the film came back");
+  }
+  for (const r of all("SELECT * FROM producer_runs WHERE status='stopped' AND stop='answer'")) {
+    const run = runOf(r.id);
+    const ask = run.state.asking;
+    if (ask?.conversation && one("SELECT status FROM conversations WHERE id=?", ask.conversation)?.status !== ask.status) resume(run, "answered");
+  }
+}, 15000).unref();
+function resume(run, why) {
+  if (one("SELECT 1 FROM jobs WHERE kind='producer' AND status IN ('queued','running') AND json_extract(payload,'$.runId')=?", run.id)) return null;
+  if (run.stop === "answer") { delete run.state.asking; }
+  if (run.stop === "storyboard") run.phase = "director";
+  save(run, { status: "running", stop: null, phase: run.phase });
+  log(run, run.phase, "goes on", why);
+  return enqueue("producer", null, { runId: run.id }, run.activation_id);
+}
+
+// ---------- routes ----------
+on("POST", "/api/activations/:id/producer", ({ params, body }) => {
+  const a = live("activations", params.id);
+  const idea = live("ideas", String(body.idea_id));
+  if (idea.activation_id !== a.id) throw httpError(400, "That beginning belongs to another activation.");
+  if (one("SELECT 1 FROM producer_runs WHERE activation_id=? AND status IN ('running','stopped','paused','failed') AND phase NOT IN ('listening','done')", a.id))
+    throw httpError(409, "A producer run for this activation hasn't finished; go on with it, or end it first.");
+  const options = { storyboard: body.storyboard !== false, allowance: body.allowance ?? null };
+  const run = insert("producer_runs", { id: newId("prod"), activation_id: a.id, idea_id: idea.id, status: "running", phase: "treatment", options: JSON.stringify(options), state: "{}", created_at: now(), updated_at: now() });
+  log(runOf(run.id), "start", "run", `From the beginning you picked.${options.storyboard ? "" : " Not stopping at the storyboard (you switched it off)."}`);
+  return { run: run.id, job: jobView(enqueue("producer", null, { runId: run.id }, a.id)) };
+});
+/** Go on: after the storyboard, after you stepped in, or after answering. Stops 2 and 3 can't be skipped. */
+on("POST", "/api/producer/:id/go-on", ({ params }) => {
+  const run = runOf(params.id);
+  if (run.status === "running") throw httpError(409, "It's working.");
+  if (run.stop === "price") throw httpError(409, "The price card is yours: approve a card (or make a test card). When the film comes back it goes on by itself.");
+  if (run.stop === "listening" || run.phase === "done") throw httpError(409, "Listen first; this is the last stop. Say “Done” when you're finished.");
+  if (run.stop === "answer" && run.state.asking?.conversation) {
+    const st = one("SELECT status FROM conversations WHERE id=?", run.state.asking.conversation).status;
+    if (["questions", "unfinished", "waiting"].includes(st)) throw httpError(409, "It's still waiting for your answer there.");
+  }
+  if (run.status === "failed") { log(run, run.phase, "again", "You asked it to go on after the failure."); }
+  return { job: resume(run, "you said go on") ? "started" : "already working" };
+});
+/** Your answer to whoever asked (the author, the preparer, the director, or the producer itself), exactly as typed. */
+on("POST", "/api/producer/:id/answer", async ({ params, body }) => {
+  const run = runOf(params.id);
+  const ask = run.state.asking;
+  if (run.stop !== "answer" || !ask) throw httpError(409, "Nobody is asking.");
+  const text = String(body.text ?? "");
+  if (!text.trim()) throw httpError(400, "Write your answer first.");
+  if (ask.step === "producer") { addMessage(run.conversation_id, "user", `The owner answers:\n${text}`, { note: run.phase }); }
+  else if (ask.kind === "pictures") steerPictures(live("conversations", ask.conversation), text);
+  else {
+    const seq = addMessage(ask.conversation, "user", text, { note: "user" });
+    touch(ask.conversation, "running");
+    enqueue(ask.kind, null, { conversationId: ask.conversation, fromSeq: seq }, run.activation_id);
+  }
+  log(run, ask.step, "you answered", null, { text });
+  return { job: resume(run, "you answered") ? "started" : "already working" };
+});
+/** Step in: the run waits; everything it made is in the usual panels, to go on by hand. */
+on("POST", "/api/producer/:id/pause", ({ params }) => {
+  const run = runOf(params.id);
+  if (!["running", "stopped"].includes(run.status)) throw httpError(409, `It's ${run.status}.`);
+  log(run, run.phase, "you stepped in", "The run waits. Go on by hand in the panels, or press “Go on”.");
+  save(run, { status: "paused" });
+  return { ok: true };
+});
+on("POST", "/api/producer/:id/done", ({ params }) => {
+  const run = runOf(params.id);
+  if (run.stop !== "listening") throw httpError(409, "Only after listening.");
+  log(run, "listening", "done", "You listened.");
+  save(run, { status: "done", stop: null, phase: "done" });
+  return { ok: true };
+});
+/** At the storyboard: another version of the same name takes a picture's place (same name, note and order). */
+on("POST", "/api/producer/:id/storyboard/choose", ({ params, body }) => {
+  const run = runOf(params.id);
+  if (run.stop !== "storyboard" && run.status !== "paused") throw httpError(409, "Only at the storyboard.");
+  const p = live("film_pictures", String(body.picture_id));
+  const conv = live("conversations", run.state.prep_conv);
+  const f = findPicture(conv, String(body.label));
+  if (!f?.version) throw httpError(404, "No such version.");
+  update("film_pictures", p.id, { deleted_at: now() });
+  const n = insert("film_pictures", { id: newId("fpic"), activation_id: p.activation_id, image_id: f.version.image_id, name: p.name, note: p.note, avatar: p.avatar, stand_in: p.stand_in, sort: p.sort, created_at: now(), prep_id: p.prep_id });
+  log(run, "storyboard", "you chose", `“${f.label}” in place of the picture “${p.name}”.`);
+  return n;
+});
+/** At the storyboard: your words go to the preparer as they are; it draws again, and the storyboard comes back. */
+on("POST", "/api/producer/:id/storyboard/redraw", ({ params, body }) => {
+  const run = runOf(params.id);
+  if (run.stop !== "storyboard") throw httpError(409, "Only at the storyboard.");
+  if (!run.state.prep_conv) throw httpError(400, "The pictures step was left out; there's no preparer to ask.");
+  const text = String(body.text ?? "");
+  if (!text.trim()) throw httpError(400, "Say what to redraw, in your words.");
+  steerPictures(live("conversations", run.state.prep_conv), `${body.label ? `About “${body.label}”:\n` : ""}${text}`);
+  log(run, "storyboard", "you asked for a redraw", null, { label: body.label || null, text });
+  run.state.redraw = true;
+  save(run, { status: "running", stop: null, phase: "pictures" });
+  return { job: jobView(enqueue("producer", null, { runId: run.id }, run.activation_id)) };
+});
+on("PATCH", "/api/producer/:id", ({ params, body }) => { // switch stop 1 off (or on) for this film
+  const run = runOf(params.id);
+  if ("storyboard" in body) { run.options.storyboard = !!body.storyboard; update("producer_runs", run.id, { options: JSON.stringify(run.options) }); log(run, "storyboard", body.storyboard ? "stop on" : "stop off", body.storyboard ? "You switched the storyboard stop on." : "You switched the storyboard stop off for this film."); }
+  return { ok: true };
+});
+on("GET", "/api/activations/:id/producer", ({ params }) => {
+  const a = live("activations", params.id);
+  return { runs: all("SELECT * FROM producer_runs WHERE activation_id=? ORDER BY created_at DESC", a.id).map((r) => {
+    const run = runOf(r.id);
+    const S = run.state;
+    const steps = all("SELECT * FROM producer_steps WHERE run_id=? ORDER BY at, rowid", r.id).map((s) => ({ ...s, detail: s.detail ? JSON.parse(s.detail) : null }));
+    const job = one("SELECT * FROM jobs WHERE kind='producer' AND json_extract(payload,'$.runId')=? ORDER BY created_at DESC LIMIT 1", r.id);
+    const convIds = [run.conversation_id, S.treatment_conv, S.prep_conv, S.director_conv].filter(Boolean);
+    const readerIds = S.treatment_conv ? all("SELECT id FROM conversations WHERE json_extract(extra,'$.sent_to')=? OR parent_id=?", S.treatment_conv, S.treatment_conv).map((x) => x.id) : [];
+    const view = { ...run, steps, job: job ? jobView(job) : null, usd: { producer: convCost([run.conversation_id].filter(Boolean)), all_claude: convCost([...convIds, ...readerIds]) },
+      producer_conv: run.conversation_id ? convView(live("conversations", run.conversation_id)) : null };
+    // The storyboard: the film's pictures in the director's order, with what each is for, and the other versions of each name.
+    const pics = all("SELECT * FROM film_pictures WHERE activation_id=? AND deleted_at IS NULL ORDER BY sort, created_at", a.id);
+    const versions = S.prep_conv ? versionsOf(S.prep_conv).filter((v) => v.label) : [];
+    view.storyboard = pics.map((p) => ({ ...p, versions: versions.filter((v) => v.name.toLowerCase() === p.name.toLowerCase()).map((v) => ({ label: v.label, image_id: v.image_id })) }));
+    // The price card's page: the treatment, the readers and the author's answer; the rest (pictures, prompts, script, graphics, doubts, price) is the film.
+    if (S.treatment_id) {
+      const t = one("SELECT * FROM treatments WHERE id=?", S.treatment_id);
+      const readers = all("SELECT * FROM conversations WHERE kind IN ('critic','viewer') AND json_extract(extra,'$.sent_to')=? ORDER BY created_at", S.treatment_conv).map((c) => ({ kind: c.kind, text: lastAssistant(c.id)?.text || "" }));
+      view.treatment = { id: t.id, version: t.version, text: t.text, readers, author: lastAssistant(S.treatment_conv)?.text.split(/^[ \t]*@@TREATMENT.*$/m)[0].trim() || "",
+        earlier: t.parent_id ? one("SELECT version FROM treatments WHERE id=?", t.parent_id)?.version : null };
+    }
+    if (S.edit?.export) view.export = one("SELECT id, status, file, sha256 FROM exports WHERE id=?", S.edit.export);
+    return view;
+  }) };
+});

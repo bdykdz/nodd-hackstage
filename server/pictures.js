@@ -16,7 +16,7 @@ import { PICTURES_SYSTEM } from "./prompts.js";
 import { assertCanCreate, briefView, latestBrief, talentsOf } from "./activations.js";
 import { addMessage, apiMessages, convView, messagesOf, newConversation, touch } from "./craft.js";
 import { addFilmPicture, filmOf, talentForDirector } from "./director.js";
-import { REF_LIMIT, models } from "./clips.js";
+import { REDRAWN_FACE, REF_LIMIT, models, sheetAncestor } from "./clips.js";
 import { cardView, makeImageCard, settledHooks } from "./imagecards.js";
 
 const NOTES_DIR = "docs/craft/picture-notes";
@@ -24,8 +24,10 @@ const AVATAR_NOTES = "docs/craft/avatars.md";
 const MAX_REPLIES = 24;
 const SEEDREAM = "bytedance-seed/seedream-5-5";
 const PENDING = ["card", "approved", "sending"];
-/** How it asks for a paid, text-only Seedream picture (your decision: any other person with a face). */
-export const SEEDREAM_FACT = `A SEEDREAM PICTURE, FOR ANY OTHER PERSON WITH A FACE: @@MAKE draws with Codex. For a person with a face other than the talent, put the line "tool: seedream" right after the @@MAKE line, with no "from:" (Seedream draws here from the prompt alone), and if you like a line "shape: 2:3" (the shape it is drawn in). A Seedream picture costs money, so it goes to the owner as a card with its price, and nothing is bought until they approve it. You'll be shown it under its name when it is made, or told if it isn't.`;
+/** Your decision (2026-12-12, for the test with Tudor alone): people other than the talent aren't drawn and nothing waits for a click;
+ *  the video model makes them from the director's words. (The Seedream card route below stays in the code, unused.) */
+export const OTHER_PEOPLE_FACT = `OTHER PEOPLE: the owner has decided that people other than the talent are not drawn for this film. The video model makes them from the director's words. So draw no other person with a face, and ask for no Seedream picture; say in your hand-over who they are, for the director.`;
+const SEEDREAM_PEOPLE = false;
 export const DEFAULT_ALLOWANCE = 16;
 const live = (table, id) => { const r = one(`SELECT * FROM ${table} WHERE id=?`, id); if (!r) throw httpError(404, "Not found."); return r; };
 const titleOf = (text) => (String(text).split("\n").find((l) => l.trim()) || "").replace(/^[\s#*_]+|[\s#*_]+$/g, "");
@@ -120,7 +122,7 @@ async function openingMessage(a, t, model) {
   blocks.push({ type: "text", text: client.length ? "THE CLIENT'S OWN PICTURES:" : "THE CLIENT'S OWN PICTURES: none." });
   for (const g of client) blocks.push({ type: "text", text: `Picture “${g.name}”: ${g.what}.` }, givenBlock(g));
   blocks.push({ type: "text", text: `THE VIDEO MODEL: ${model}.` });
-  blocks.push({ type: "text", text: SEEDREAM_FACT });
+  blocks.push({ type: "text", text: OTHER_PEOPLE_FACT });
   blocks.push({ type: "text", text: `The craft notes you can open with @@READ:\n${pictureNotes().map((n) => `- ${n.title}`).join("\n")}` });
   return blocks;
 }
@@ -204,6 +206,7 @@ async function prepare({ conversationId }, job) {
         if (givenPictures(conv.activation_id).some((g) => same(g.name, m.name))) return `“${m.name}” is already the name of a picture you were given; choose another.`;
         if (!m.prompt) return `@@MAKE ${m.name} has no prompt.`;
         if (!["codex", "seedream"].includes(m.tool)) return `@@MAKE ${m.name}: the tool is codex (the default) or seedream, not “${m.tool}”.`;
+        if (m.tool === "seedream" && !SEEDREAM_PEOPLE) return `@@MAKE ${m.name} wasn't asked for: the owner has decided that other people aren't drawn for this film; the video model makes them from the director's words. Say who they are in your hand-over.`;
         if (m.tool === "seedream" && m.from.length) return `@@MAKE ${m.name} wasn't asked for: a Seedream picture is drawn from the prompt alone, with no “from:”.`;
         const used = one("SELECT COUNT(*) n FROM prep_pictures WHERE conversation_id=? AND error IS NULL", conv.id).n;
         if (used >= ex0.allowance) return `@@MAKE ${m.name} wasn't drawn: you have made ${used} pictures, the whole allowance of ${ex0.allowance}.`;
@@ -223,6 +226,10 @@ async function prepare({ conversationId }, job) {
       for (const n of m.from) { const f = findPicture(conv, n); if (!f) unknown.push(n); else refs.push({ n, f }); }
       if (unknown.length) { makes.push({ ...m, idx, error: `@@MAKE ${m.name} wasn't drawn: there's no picture called ${unknown.map((x) => `“${x}”`).join(", ")}. The pictures are: ${[...givenPictures(conv.activation_id).map((g) => g.name), ...versionsOf(conv.id).filter((v) => v.label).map((v) => v.label)].map((x) => `“${x}”`).join(", ")}.` }); continue; }
       const ids = refs.map((r) => (r.f.given ? givenImageId(conv, r.f.given) : r.f.version.image_id));
+      if (/seedance/i.test(ex0.model || "")) { // for a film made with Seedance, Codex never redraws the talent from their sheet
+        const sheetRef = refs.find((r) => r.f.given?.talent || (r.f.version && (sheetAncestor(r.f.version.image_id) || one("SELECT 1 FROM talents WHERE avatar_image_id=?", r.f.version.image_id))));
+        if (sheetRef) { makes.push({ ...m, idx, error: `@@MAKE ${m.name} wasn't drawn: it works from “${sheetRef.f.label}”, ${sheetRef.f.given ? "the talent's sheet" : "a picture drawn from the talent's sheet"}. ${REDRAWN_FACE}.` }); continue; }
+      }
       const j = enqueue("draw", lead(conv.activation_id).id, { prompt: m.prompt, refs: ids, tool: "codex", kind: "free", instruction: `The picture preparer's @@MAKE ${m.name} (${conv.id})` }, conv.activation_id);
       insert("prep_pictures", { id: newId("prep"), conversation_id: conv.id, seq: last.seq, idx, name: m.name, from_names: JSON.stringify(refs.map((r) => r.f.label)),
         from_ids: JSON.stringify(ids), prompt: m.prompt, job_id: j.id, created_at: now() });
@@ -368,8 +375,9 @@ function startArgs(a, body) {
   if (!lead(a.id)) throw httpError(400, "Cast a talent first: the pictures are kept with them.");
   return { t, allowance };
 }
-on("POST", "/api/activations/:id/pictures", async ({ params, body }) => {
-  const a = live("activations", params.id);
+on("POST", "/api/activations/:id/pictures", async ({ params, body }) => startPictures(live("activations", params.id), body));
+/** The picture preparer, for a treatment. Also the producer's step. */
+export async function startPictures(a, body) {
   assertCanCreate(a.id);
   const { t, allowance } = startArgs(a, body);
   const m = await videoModel(a);
@@ -379,7 +387,7 @@ on("POST", "/api/activations/:id/pictures", async ({ params, body }) => {
     extra: { treatment_id: t.id, treatment_version: t.version, model: m.id, limit: m.limit, allowance } });
   addMessage(conv.id, "user", content);
   return { conversation: conv.id, job: jobView(enqueue("pictures", null, { conversationId: conv.id }, a.id)) };
-});
+}
 /** What it would be given, without calling it (pictures shown as their names). */
 on("GET", "/api/activations/:id/pictures/preview", async ({ params, query }) => {
   const a = live("activations", params.id);
@@ -389,11 +397,11 @@ on("GET", "/api/activations/:id/pictures/preview", async ({ params, query }) => 
   return { system: picturesSystem(m.limit, allowance), text: blocks.map((x) => (x.type === "text" ? x.text : `[picture ${x._ref?.image || x._ref?.file}]`)).join("\n\n") };
 });
 /** Your words, into the same conversation: an answer to its questions, or steering after it handed over. */
-on("POST", "/api/pictures/:id/reply", ({ params, body }) => {
-  const c = live("conversations", params.id);
+on("POST", "/api/pictures/:id/reply", ({ params, body }) => steerPictures(live("conversations", params.id), body.text));
+export function steerPictures(c, words) {
   if (c.kind !== "pictures") throw httpError(400, "Not a picture preparer conversation.");
   if (c.status === "running") throw httpError(409, "It's still working.");
-  const text = String(body.text ?? "");
+  const text = String(words ?? "");
   if (!text.trim()) throw httpError(400, "Write something first.");
   // A message of Nodd's it hasn't answered yet (pictures shown with its questions or its hand-over) stays before yours;
   // two user turns in a row are read by the API as one.
@@ -402,7 +410,8 @@ on("POST", "/api/pictures/:id/reply", ({ params, body }) => {
   if (ex.package) update("conversations", c.id, { extra: JSON.stringify({ ...ex, package: null, earlier_packages: [...(ex.earlier_packages || []), ex.package] }) });
   touch(c.id, "running");
   return { job: jobView(enqueue("pictures", null, { conversationId: c.id, fromSeq: seq }, c.activation_id)) };
-});
+}
+export { findPicture, givenImageId, versionsOf, givenPictures };
 /** A version, chosen by you, goes to the director: a film picture with its name and the preparer's "for" as the note. */
 on("POST", "/api/pictures/:id/choose", ({ params, body }) => {
   const c = live("conversations", params.id);

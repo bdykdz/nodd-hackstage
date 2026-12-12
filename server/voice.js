@@ -68,7 +68,8 @@ const runP = (cmd, args, input) => new Promise((res, rej) => { const p = execFil
 const fake = { // never leaves the machine: readings are the local Piper voice, isolation is a copy, a "voice" is a made-up id
   async get(p) {
     if (p.startsWith("/v1/user/subscription")) return { tier: "test", character_count: getSetting("voice.fake_count") || 0, character_limit: 100000, status: "active", next_character_count_reset_unix: 0 };
-    if (p.startsWith("/v1/models")) return [{ model_id: "eleven_v3", name: "Eleven v3 (test)", can_do_text_to_speech: true, languages: [{ language_id: "ro" }], model_rates: { character_cost_multiplier: 1 }, maximum_text_length_per_request: 5000 },
+    if (p.startsWith("/v1/models")) return [{ model_id: "eleven_v4", name: "Eleven v4 (test)", can_do_text_to_speech: true, languages: [{ language_id: "ro" }], model_rates: { character_cost_multiplier: 1 }, maximum_text_length_per_request: 5000 },
+      { model_id: "eleven_v3", name: "Eleven v3 (test)", can_do_text_to_speech: true, languages: [{ language_id: "ro" }], model_rates: { character_cost_multiplier: 1 }, maximum_text_length_per_request: 5000 },
       { model_id: "eleven_multilingual_v2", name: "Multilingual v2 (test)", can_do_text_to_speech: true, languages: [{ language_id: "ro" }], model_rates: { character_cost_multiplier: 1 }, maximum_text_length_per_request: 10000 }];
     if (p.startsWith("/v2/voices")) return { voices: [{ voice_id: "test-voice-ro", name: "Test RO voice", category: "premade", labels: { language: "ro", gender: "male" } },
       ...all("SELECT DISTINCT voice_id, voice_name FROM talent_voices WHERE voice_id LIKE 'test-%'").map((v) => ({ voice_id: v.voice_id, name: v.voice_name, category: "cloned", labels: { language: "ro" } }))] };
@@ -260,7 +261,7 @@ on("POST", "/api/activations/:id/voice-cards", async ({ params, body }) => {
 });
 /** Readings for a talent outside any activation (e.g. an audio reference for a video card): kept as audio files. */
 on("POST", "/api/talents/:id/reading-cards", async ({ params, body }) => readingCard(null, loadTalent(params.id), body));
-async function readingCard(aid, talent, body) {
+export async function readingCard(aid, talent, body) {
   const mode = body.mode === "test" ? "test" : "real";
   if (mode === "real" && !key() && !FAKE_ALL) throw httpError(400, "ELEVENLABS_API_KEY isn't set in .env.");
   let text = str(body.text, 2000);
