@@ -1574,7 +1574,7 @@ function voicePanel(A) {
   const F = ui.vform ||= { text: "", speaker: VD.talents[0]?.id || "", voice: "", model: "", readings: 3, test: false };
   const sp = VD.talents.find((t) => t.id === F.speaker);
   const models = V.models || [];
-  const model = F.model || (models.find((m) => m.id === "eleven_v3") || models[0])?.id || "";
+  const model = F.model || (models.find((m) => m.id === "eleven_v4") || models.find((m) => m.id === "eleven_v3") || models[0])?.id || "";
   const roVoices = (V.voices || []).filter((v) => v.language === "ro"), other = (V.voices || []).filter((v) => v.language !== "ro");
   const make = () => act(async () => {
     const r = await api("POST", `/api/activations/${A.id}/voice-cards`, { text: F.text, talent_id: F.speaker || null, voice_id: F.voice, model_id: model, readings: F.readings, mode: F.test ? "test" : "real" });
