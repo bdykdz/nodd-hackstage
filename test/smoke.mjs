@@ -94,6 +94,28 @@ try {
   r = await call("POST", `/api/images/${fresh.image}/edit`, { changes: ["a", "b", "c", "d"] });
   check("more than three changes refused", r.status === 400 && /new picture/.test(r.body.error));
 
+  // --- activations: unusable talent refused; brief kept verbatim; a same-category exclusivity stops it (no model needed)
+  const brand = (await call("POST", "/api/brands", { name: "Test Telecom", category: "telecom" })).body;
+  r = await call("POST", "/api/activations", { brand_id: brand.id, talent_ids: [real.id], brief: "x" });
+  check("activation refuses a talent that isn't ready", r.status === 403);
+  // the synthetic talent was usable before its avatar was tampered; give it a fresh avatar
+  await call("POST", `/api/talents/${syn.id}/avatar`, { image_id: fresh.image });
+  await call("POST", `/api/talents/${syn.id}/exclusivities`, { brand: "Other Telecom", category: "Telecom", until: "2099-12-31" });
+  const briefText = "  Brief with  double spaces,\n„ghilimele” and a trailing space ";
+  r = await call("POST", "/api/activations", { brand_id: brand.id, talent_ids: [syn.id], brief: briefText, required: "Exact line.  Two spaces." });
+  check("activation created", r.status === 200, JSON.stringify(r.body));
+  const actId = r.body.id;
+  let act;
+  for (let i = 0; i < 20; i++) { act = (await call("GET", `/api/activations/${actId}`)).body; if (act.briefs[0].check_status !== "running") break; await new Promise((res) => setTimeout(res, 300)); }
+  check("brief stored exactly as typed", act.briefs[0].text === briefText && act.briefs[0].required[0] === "Exact line.  Two spaces.");
+  check("same-category exclusivity stops the brief", act.briefs[0].check_status === "stopped" && /same category/.test(act.briefs[0].check.stops[0].why), JSON.stringify(act.briefs[0].check));
+  r = await call("POST", `/api/activations/${actId}/ideas`, {});
+  check("no ideas while stopped", r.status === 403);
+  r = await call("POST", `/api/activations/${actId}/treatments`, { text: "my own" });
+  await call("POST", `/api/activations/${actId}/treatments`, { text: "my edit", parent_id: r.body.id });
+  act = (await call("GET", `/api/activations/${actId}`)).body;
+  check("a new treatment version keeps the old one", act.treatments.length === 2 && act.treatments.some((t) => t.text === "my own"));
+
   // --- optional: one real Codex edit with a reference picture
   if (process.argv.includes("--codex")) {
     const src = process.argv[process.argv.indexOf("--codex") + 1];

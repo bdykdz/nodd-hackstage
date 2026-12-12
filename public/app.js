@@ -63,6 +63,10 @@ function ago(iso) {
 function parseHash() {
   const p = location.hash.replace(/^#\/?/, "").split("/");
   if (p[0] === "t" && p[1]) return { route: "talent", id: p[1], tab: p[2] || "who" };
+  if (p[0] === "brands") return { route: "brands" };
+  if (p[0] === "activations" && p[1] === "new") return { route: "newActivation" };
+  if (p[0] === "activations") return { route: "activations" };
+  if (p[0] === "a" && p[1]) return { route: "activation", id: p[1] };
   return { route: "roster" };
 }
 window.addEventListener("hashchange", () => { view = parseHash(); data = null; render(); refresh(); });
@@ -73,6 +77,10 @@ document.getElementById("new-talent").onclick = async () => {
 async function refresh() {
   try {
     if (view.route === "roster") data = { talents: await api("GET", "/api/talents") };
+    else if (view.route === "brands") data = { brands: await api("GET", "/api/brands") };
+    else if (view.route === "activations") data = { activations: await api("GET", "/api/activations") };
+    else if (view.route === "newActivation") data = { brands: await api("GET", "/api/brands"), talents: await api("GET", "/api/talents") };
+    else if (view.route === "activation") data = await api("GET", `/api/activations/${view.id}`);
     else data = await api("GET", `/api/talents/${view.id}`);
   } catch (e) { data = { error: e.message }; }
   render();
@@ -87,7 +95,8 @@ async function refreshCost() {
 }
 function schedulePoll() {
   clearTimeout(pollTimer);
-  const busy = data?.jobs?.some((j) => j.status === "queued" || j.status === "running");
+  const busy = data?.jobs?.some((j) => j.status === "queued" || j.status === "running")
+    || data?.briefs?.[0]?.check_status === "running";
   if (busy) pollTimer = setTimeout(refresh, 2000);
 }
 
@@ -98,7 +107,12 @@ function render() {
   const key = a?.dataset?.key;
   const sel = key && "selectionStart" in a ? [a.selectionStart, a.selectionEnd] : null;
   const scroll = window.scrollY;
-  $app.replaceChildren(view.route === "roster" ? renderRoster() : renderTalent());
+  const pages = { roster: renderRoster, talent: renderTalent, brands: renderBrands, activations: renderActivations, newActivation: renderNewActivation, activation: renderActivation };
+  $app.replaceChildren((pages[view.route] || renderRoster)());
+  document.querySelectorAll(".top nav a").forEach((a) => a.classList.toggle("on",
+    (a.getAttribute("href") === "#/" && (view.route === "roster" || view.route === "talent")) ||
+    (a.getAttribute("href") === "#/activations" && ["activations", "newActivation", "activation"].includes(view.route)) ||
+    (a.getAttribute("href") === "#/brands" && view.route === "brands")));
   if (key) {
     const el = $app.querySelector(`[data-key="${CSS.escape(key)}"]`);
     if (el) { el.focus(); if (sel) try { el.setSelectionRange(...sel); } catch { /* */ } }
@@ -546,6 +560,227 @@ function tabHistory(t) {
       h("table", {}, h("tr", {}, h("th", {}, "When"), h("th", {}, "What"), h("th", {}, "Status")),
         data.jobs.map((j) => h("tr", {}, h("td", { class: "small" }, fmtTime(j.created_at)), h("td", {}, j.kind.replace("_", " ")),
           h("td", { class: "small" }, j.status, j.result?.usd ? ` · ≈ ${usd(j.result.usd)}` : "", j.error ? h("div", { class: "muted" }, j.error) : null))))));
+}
+
+// ---------- brands ----------
+function renderBrands() {
+  if (!data) return h("p", { class: "muted" }, "Loading…");
+  if (data.error) return h("p", { class: "gate" }, data.error);
+  const k = (id, f) => `brand:${id}:${f}`;
+  const form = (b) => {
+    const id = b?.id || "new";
+    const save = () => act(() => (b ? api("PATCH", `/api/brands/${b.id}`, body()) : api("POST", "/api/brands", body()))
+      .then(() => { clear(k(id, "name"), k(id, "category"), k(id, "products"), k(id, "restrictions")); ui[k(id, "open")] = false; }), "Saved");
+    const body = () => ({ name: val(k(id, "name"), b?.name), category: val(k(id, "category"), b?.category), products: val(k(id, "products"), b?.products), restrictions: val(k(id, "restrictions"), b?.restrictions) });
+    return h("div", { class: "stack" },
+      h("div", { class: "row" }, h("div", { class: "grow" }, h("label", {}, "Name"), field(k(id, "name"), b?.name)), h("div", { class: "grow" }, h("label", {}, "Category"), field(k(id, "category"), b?.category, { placeholder: "e.g. telecom, groceries, beer" }))),
+      h("label", {}, "Products"), field(k(id, "products"), b?.products, { area: true, rows: 2 }),
+      h("label", {}, "Restrictions"), field(k(id, "restrictions"), b?.restrictions, { area: true, rows: 3, placeholder: "What the brand never allows" }),
+      h("div", { class: "row" }, h("button", { class: "primary", onclick: save }, b ? "Save" : "Add brand"),
+        b ? h("button", { class: "ghost", onclick: () => { ui[k(id, "open")] = false; render(); } }, "Cancel") : null));
+  };
+  return h("div", {},
+    h("div", { class: "roster-head" }, h("div", {}, h("h1", {}, "Brands"), h("p", { class: "muted" }, `${data.brands.length} brand(s)`))),
+    h("div", { class: "cols" },
+      h("section", { class: "panel" }, h("h2", {}, "Brands"),
+        data.brands.length ? h("table", {}, h("tr", {}, h("th", {}, "Name"), h("th", {}, "Category"), h("th", {}, "Products"), h("th", {}, "Restrictions"), h("th", {})),
+          data.brands.map((b) => ui[k(b.id, "open")] ? h("tr", {}, h("td", { colspan: 5 }, form(b))) : h("tr", {},
+            h("td", {}, h("strong", {}, b.name)), h("td", {}, b.category || "—"), h("td", { class: "small" }, b.products || "—"), h("td", { class: "small" }, b.restrictions || "—"),
+            h("td", {}, h("button", { class: "ghost", onclick: () => { ui[k(b.id, "open")] = true; render(); } }, "Edit"),
+              h("button", { class: "ghost danger", onclick: () => confirm(`Remove ${b.name} from the list? Activations keep their copy.`) && act(() => api("DELETE", `/api/brands/${b.id}`)) }, "Remove")))))
+          : h("p", { class: "muted" }, "No brands yet.")),
+      h("section", { class: "panel" }, h("h2", {}, "Add a brand"), form(null))));
+}
+
+// ---------- activations ----------
+function renderActivations() {
+  if (!data) return h("p", { class: "muted" }, "Loading…");
+  if (data.error) return h("p", { class: "gate" }, data.error);
+  const st = { clear: ["ok", "Check clear"], notices: ["wait", "Check: things to decide"], stopped: ["no", "Stopped by the rules"], running: ["wait", "Checking…"], failed: ["no", "Check failed"] };
+  return h("div", {},
+    h("div", { class: "roster-head" }, h("div", {}, h("h1", {}, "Activations"), h("p", { class: "muted" }, "A brand, one talent (or two for a crossover), a brief.")),
+      h("div", { class: "spacer" }), h("a", { href: "#/activations/new" }, h("button", { class: "primary" }, "New activation"))),
+    data.activations.length ? h("div", { class: "grid" }, data.activations.map((a) => h("a", { class: "actcard", href: `#/a/${a.id}` },
+      h("div", { class: "tname" }, a.brand?.name || "—", " × ", a.talents.map((t) => t.name).join(" & ")),
+      h("div", { class: "tmeta" }, `brief v${a.briefVersion} · ${a.ideas} beginnings · ${a.treatments} treatment version(s)`),
+      a.checkStatus ? h("span", { class: `mark ${st[a.checkStatus]?.[0] === "ok" ? "ok" : "no"}`, style: "align-self:flex-start" }, st[a.checkStatus]?.[1] || a.checkStatus) : null)))
+      : h("div", { class: "empty panel" }, h("h2", {}, "No activations yet"), h("p", {}, "Add a brand, then start one.")));
+}
+function renderNewActivation() {
+  if (!data) return h("p", { class: "muted" }, "Loading…");
+  if (data.error) return h("p", { class: "gate" }, data.error);
+  const sel = (ui.newTalents ||= []);
+  const k = (f) => `newact:${f}`;
+  const create = () => act(async () => {
+    const r = await api("POST", "/api/activations", { brand_id: val(k("brand"), data.brands[0]?.id), talent_ids: sel, brief: val(k("brief")), required: val(k("required")), allowed: val(k("allowed")), not_claimed: val(k("not")) });
+    clear(k("brief"), k("required"), k("allowed"), k("not")); ui.newTalents = [];
+    location.hash = `#/a/${r.id}`;
+  });
+  if (!data.brands.length) return h("div", { class: "panel" }, h("h2", {}, "First add a brand"), h("p", {}, h("a", { href: "#/brands" }, "Brands →")));
+  return h("div", {},
+    h("a", { href: "#/activations", class: "muted small" }, "← Activations"),
+    h("h1", { style: "margin:10px 0 16px" }, "New activation"),
+    h("div", { class: "cols" },
+      h("section", { class: "panel" },
+        h("h2", {}, "Brand"),
+        h("select", { onchange: (e) => { drafts[k("brand")] = e.target.value; } }, data.brands.map((b) => h("option", { value: b.id, selected: val(k("brand"), data.brands[0].id) === b.id }, `${b.name}${b.category ? ` — ${b.category}` : ""}`))),
+        h("h2", { style: "margin-top:18px" }, "Talent"), h("p", { class: "muted small" }, "One, or two for a crossover. A talent that isn’t ready can’t be chosen; the reason is shown."),
+        data.talents.map((t) => {
+          const ok = t.readiness.usable, on = sel.includes(t.id);
+          const why = [...t.readiness.blocked, ...["avatar", "dna", "rules"].filter((x) => !t.readiness[x].ok).map((x) => `${x === "dna" ? "DNA" : x[0].toUpperCase() + x.slice(1)}: ${t.readiness[x].why}`)];
+          return h("label", { class: `pick-talent${ok ? "" : " disabled"}` },
+            h("input", { type: "checkbox", checked: on, disabled: !ok || (!on && sel.length >= 2), onchange: (e) => { e.target.checked ? sel.push(t.id) : sel.splice(sel.indexOf(t.id), 1); render(); } }),
+            t.avatar_image_id ? h("img", { src: `/media/${t.avatar_image_id}` }) : null,
+            h("div", {}, h("strong", {}, t.name || "Untitled"), ok ? null : h("div", { class: "small no", style: "color:var(--no)" }, why.join(" "))));
+        })),
+      h("section", { class: "panel" },
+        h("h2", {}, "The brief"), h("p", { class: "muted small" }, "Paste it exactly as the client sent it; it is passed on verbatim. You can split it into the three lists now or after (Claude can help)."),
+        field(k("brief"), "", { area: true, rows: 10, placeholder: "The brand’s brief…" }),
+        briefListFields(k), h("button", { class: "primary", style: "margin-top:14px", disabled: !sel.length, onclick: create }, "Create activation and check the rules"))));
+}
+function briefListFields(k, b) {
+  return h("div", {},
+    h("label", {}, "REQUIRED — exact wording, one item per line (it must appear exactly so)"), field(k("required"), b ? b.required.join("\n") : "", { area: true, rows: 3 }),
+    h("label", {}, "ALLOWED — may be said, needn’t be"), field(k("allowed"), b ? b.allowed.join("\n") : "", { area: true, rows: 3 }),
+    h("label", {}, "NOT TO BE CLAIMED — limits claims, not imagination"), field(k("not"), b ? b.not_claimed.join("\n") : "", { area: true, rows: 3 }));
+}
+function conflictList(c) {
+  if (!c) return null;
+  const row = (x, cls) => h("div", { class: `conflict ${cls}` }, h("strong", {}, cls === "stop" ? "Stops: " : cls === "notice" ? "Decide: " : ""),
+    x.talent ? `${x.talent} — ` : "", x.rule, ". ", x.why, x.quote ? h("div", {}, "In the brief: ", h("q", {}, x.quote)) : null);
+  return h("div", {}, c.stops.map((x) => row(x, "stop")), c.notices.map((x) => row(x, "notice")), (c.info || []).map((x) => row(x, "info")),
+    !c.stops.length && !c.notices.length ? h("div", { class: "conflict info" }, "No conflict with the talent’s rules.") : null);
+}
+function renderActivation() {
+  if (!data) return h("p", { class: "muted" }, "Loading…");
+  if (data.error) return h("div", {}, h("p", { class: "gate" }, data.error), h("a", { href: "#/activations" }, "← Activations"));
+  const A = data.activation, cur = data.briefs[0];
+  const ready = cur && ["clear", "notices"].includes(cur.check_status) && !data.checkStale && data.talents.every((t) => t.readiness.usable);
+  const why = !cur ? "No brief." : cur.check_status === "stopped" ? "The rule check stopped this brief." : cur.check_status === "running" ? "The rule check is running." : cur.check_status === "failed" ? "The rule check failed." : data.checkStale ? "Something changed since the check; check again." : !data.talents.every((t) => t.readiness.usable) ? "A talent is no longer ready." : "";
+  return h("div", {},
+    h("a", { href: "#/activations", class: "muted small" }, "← Activations"),
+    h("div", { class: "thead", style: "margin-top:10px" },
+      h("div", { class: "row" }, data.talents.map((t) => h("a", { href: `#/t/${t.id}/who`, class: "face" }, face(t.avatar_image_id, t.name)))),
+      h("div", { class: "title" }, h("h1", {}, A.brand?.name, " × ", data.talents.map((t) => t.name).join(" & ")),
+        h("div", { class: "muted" }, [A.brand?.category, data.talents.length > 1 ? "crossover" : null].filter(Boolean).join(" · "), ` · Claude on this activation ≈ ${usd(data.costs.usd)}`))),
+    briefPanel(cur),
+    checkPanel(cur),
+    h("div", { class: "cols", style: "margin-top:16px" }, wishesPanel(), filesPanel()),
+    ideasPanel(ready, why),
+    treatmentsPanel(ready, why));
+}
+function briefPanel(cur) {
+  const k = (f) => `brief:${data.activation.id}:${f}`;
+  const editing = ui[k("edit")];
+  const shown = data.briefs.find((b) => b.id === ui[k("show")]) || cur;
+  const split = data.jobs.find((j) => j.kind === "split_brief" && j.status === "done" && j.payload.briefId === shown.id);
+  const useSplit = () => { const r = split.result; drafts[k("required")] = r.required.map((x) => x.text).join("\n"); drafts[k("allowed")] = r.allowed.map((x) => x.text).join("\n"); drafts[k("not")] = r.not_claimed.map((x) => x.text).join("\n"); ui[k("edit")] = true; render(); };
+  const save = () => act(() => api("POST", `/api/activations/${data.activation.id}/briefs`, { brief: val(k("brief"), cur.text), required: val(k("required"), cur.required.join("\n")), allowed: val(k("allowed"), cur.allowed.join("\n")), not_claimed: val(k("not"), cur.not_claimed.join("\n")), brand_id: val(k("brand"), data.activation.brand_id) })
+    .then(() => { clear(k("brief"), k("required"), k("allowed"), k("not"), k("brand")); ui[k("edit")] = false; ui[k("show")] = null; }), "Saved as a new version; checking the rules");
+  return h("section", { class: "panel" },
+    h("div", { class: "panel-head" }, h("h2", {}, "Brief"),
+      h("select", { onchange: (e) => { ui[k("show")] = e.target.value; render(); } }, data.briefs.map((b) => h("option", { value: b.id, selected: b.id === shown.id }, `v${b.version}${b.id === cur.id ? " (current)" : ""} · ${fmtTime(b.created_at)}`))),
+      h("div", { class: "spacer" }),
+      editing ? null : h("button", { onclick: () => act(() => api("POST", `/api/briefs/${shown.id}/split`), "Claude is splitting the brief") }, "Ask Claude to split it into the three lists"),
+      editing ? null : h("button", { class: "primary", onclick: () => { ui[k("edit")] = true; render(); } }, "Edit as a new version")),
+    jobLines(["split_brief"]),
+    split && !editing ? h("div", { class: "notice" }, h("strong", {}, "Claude’s split (quoted from the brief; anything not found word for word is marked):"),
+      h("div", { class: "cols", style: "margin-top:8px" }, ...[["REQUIRED", "required"], ["ALLOWED", "allowed"], ["NOT TO BE CLAIMED", "not_claimed"]].map(([l, key]) => h("div", { class: "list-col" }, h("h3", {}, l),
+        h("ul", {}, split.result[key].length ? split.result[key].map((x) => h("li", {}, x.text, x.verbatim ? "" : h("strong", { style: "color:var(--no)" }, " — not word for word in the brief"))) : h("li", { class: "muted" }, "(none)"))))),
+      h("button", { style: "margin-top:8px", onclick: useSplit }, "Use these lists (then save as a new version)")) : null,
+    editing ? h("div", {},
+      h("label", {}, "Brand"), h("select", { onchange: (e) => { drafts[k("brand")] = e.target.value; } }, data.brands.map((b) => h("option", { value: b.id, selected: val(k("brand"), data.activation.brand_id) === b.id }, b.name))),
+      h("label", {}, "The brief, exactly as the client sent it"), field(k("brief"), cur.text, { area: true, rows: 10 }),
+      briefListFields(k, cur),
+      h("div", { class: "row", style: "margin-top:12px" }, h("button", { class: "primary", onclick: save }, "Save as a new version"),
+        h("button", { class: "ghost", onclick: () => { ui[k("edit")] = false; clear(k("brief"), k("required"), k("allowed"), k("not")); render(); } }, "Cancel")))
+    : h("div", { class: "cols" },
+      h("div", {}, h("div", { class: "verbatim" }, shown.text)),
+      h("div", { class: "list-col" }, [["REQUIRED", shown.required], ["ALLOWED", shown.allowed], ["NOT TO BE CLAIMED", shown.not_claimed]].map(([l, xs]) => h("div", {}, h("h3", {}, l),
+        h("ul", {}, xs.length ? xs.map((x) => h("li", { style: "white-space:pre-wrap" }, x)) : h("li", { class: "muted" }, "(none)")))),
+        h("p", { class: "muted small", style: "margin-top:10px" }, `Brand as recorded with this version: ${shown.brand.name}${shown.brand.category ? ` (${shown.brand.category})` : ""}${shown.brand.restrictions ? ` · restrictions: ${shown.brand.restrictions}` : ""}`))));
+}
+function checkPanel(cur) {
+  if (!cur) return null;
+  const label = { running: "Checking the brief against the rules…", clear: "Clear", notices: "Things for you to decide — nothing stops it", stopped: "Stopped", failed: "The check failed", pending: "Waiting" }[cur.check_status];
+  return h("section", { class: "panel" },
+    h("div", { class: "panel-head" }, h("h2", {}, "Rule check"), h("span", { class: `status ${cur.check_status === "stopped" || cur.check_status === "failed" ? "no" : cur.check_status === "clear" ? "ok" : ""}` }, label),
+      h("div", { class: "spacer" }), h("button", { onclick: () => act(() => api("POST", `/api/briefs/${cur.id}/check`), "Checking again") }, "Check again")),
+    h("p", { class: "muted small" }, "Banned topics and brands, and exclusivities, for each talent, against this brief and brand. A banned topic or brand, or an exclusivity with another brand in the same category that hasn’t ended, stops it; anything less is shown and you decide."),
+    data.checkStale ? h("div", { class: "conflict notice" }, "The brief, the brand or a talent’s rules changed since this check (or an end date has passed). Check again before going on.") : null,
+    cur.check_status === "running" ? h("div", { class: "job-line" }, h("span", { class: "spin" }), "Checking") : conflictList(cur.check),
+    cur.check_status === "failed" ? (data.jobs.find((j) => j.kind === "check_brief" && j.status === "failed")?.error || "") : null);
+}
+function wishesPanel() {
+  const k = `wish:${data.activation.id}`;
+  const add = () => act(() => api("POST", `/api/activations/${data.activation.id}/wishes`, { text: val(k) }).then(() => clear(k)));
+  return h("section", { class: "panel" }, h("h2", {}, "Wishes"), h("p", { class: "muted small" }, "In your own words. Every later idea and treatment gets them exactly as typed."),
+    h("ul", { class: "dna-list" }, data.wishes.map((w) => h("li", {}, h("div", { class: "t", style: "white-space:pre-wrap" }, w.text), h("div", { class: "acts" }, h("button", { class: "ghost danger", onclick: () => act(() => api("DELETE", `/api/wishes/${w.id}`)) }, "Remove"))))),
+    field(k, "", { area: true, rows: 2, placeholder: "e.g. I want it to start in silence…" }), h("button", { style: "margin-top:8px", onclick: add }, "Add wish"));
+}
+function filesPanel() {
+  const input = h("input", { type: "file", multiple: true, accept: ".txt,.md,.csv,.pdf,.png,.jpg,.jpeg,.webp", style: "display:none", onchange: async (e) => {
+    for (const f of e.target.files) {
+      const dataUrl = await new Promise((res) => { const r = new FileReader(); r.onload = () => res(r.result); r.readAsDataURL(f); });
+      await act(() => api("POST", `/api/activations/${data.activation.id}/files`, { name: f.name, dataUrl }), `Uploaded ${f.name}`);
+    }
+  } });
+  return h("section", { class: "panel" }, h("h2", {}, "Files"), h("p", { class: "muted small" }, "Text, PDF or pictures. Ideas and treatments read them; each is stored once with its hash."),
+    h("ul", { class: "dna-list" }, data.files.map((f) => h("li", {}, h("div", { class: "t" }, f.name, h("span", { class: "muted small" }, ` · ${Math.round(f.bytes / 1024)} KB · sha256 ${f.sha256.slice(0, 12)}…`)),
+      h("div", { class: "acts" }, h("button", { class: "ghost danger", onclick: () => act(() => api("DELETE", `/api/files/${f.id}`)) }, "Remove"))))),
+    input, h("button", { onclick: () => input.click() }, "Upload a file"));
+}
+function ideasPanel(ready, why) {
+  const k = (f) => `ideas:${data.activation.id}:${f}`;
+  const runs = [];
+  for (const i of data.ideas) { let r = runs.find((x) => x.id === i.run_id); if (!r) runs.push(r = { id: i.run_id, at: i.created_at, items: [] }); r.items.push(i); }
+  runs.forEach((r) => r.items.sort((a, b) => a.sort - b.sort)); // shuffled once, when they arrived
+  const pending = data.jobs.filter((j) => j.kind === "ideas" && (j.status === "queued" || j.status === "running")).length;
+  return h("section", { class: "panel", style: "margin-top:16px" },
+    h("div", { class: "panel-head" }, h("h2", {}, "Beginnings"), h("span", { class: "muted small" }, "Unfinished, unlike each other, from several independent calls, shuffled. No favourites; you stop at one.")),
+    h("div", { class: "row" },
+      h("label", { class: "inline" }, "Calls", h("select", { onchange: (e) => { drafts[k("calls")] = e.target.value; } }, [2, 3, 4, 5, 6].map((n) => h("option", { value: n, selected: String(n) === val(k("calls"), "4") }, n)))),
+      h("label", { class: "inline" }, "Beginnings per call", h("select", { onchange: (e) => { drafts[k("per")] = e.target.value; } }, [3, 4, 5, 6].map((n) => h("option", { value: n, selected: String(n) === val(k("per"), "4") }, n)))),
+      h("button", { class: "accent", disabled: !ready, title: why, onclick: () => act(() => api("POST", `/api/activations/${data.activation.id}/ideas`, { calls: Number(val(k("calls"), "4")), per: Number(val(k("per"), "4")) }), "Asking for beginnings") }, "Ask for beginnings"),
+      ready ? null : h("span", { class: "muted small" }, why)),
+    pending ? h("div", { class: "job-line" }, h("span", { class: "spin" }), `${pending} call(s) still writing — cards appear when each one finishes`) : null,
+    jobLines(["ideas"], (j) => j.status === "failed"),
+    runs.map((r, n) => h("div", { style: "margin-top:16px" },
+      h("div", { class: "muted small", style: "margin-bottom:6px" }, `${fmtTime(r.at)} · ${r.items.length} beginnings`),
+      n === 0 || ui[k(`open:${r.id}`)] ? h("div", { class: "idea-grid" }, r.items.map((i) => h("div", { class: "idea" },
+        h("div", { class: "text" }, i.text),
+        i.dna_used.length ? h("div", { class: "dna" }, "Uses: ", i.dna_used.map((d) => h("span", {}, d))) : null,
+        h("button", { style: "align-self:flex-start;margin-top:auto", disabled: !ready, title: why, onclick: () => act(() => api("POST", `/api/activations/${data.activation.id}/treatments/generate`, { idea_id: i.id }), "Writing the treatment") }, "Turn into a treatment"))))
+        : h("button", { class: "ghost", onclick: () => { ui[k(`open:${r.id}`)] = true; render(); } }, "Show these"))));
+}
+function treatmentsPanel(ready, why) {
+  const k = (f) => `trt:${data.activation.id}:${f}`;
+  const ts = data.treatments;
+  const shown = ts.find((t) => t.id === ui[k("show")]) || ts[0];
+  const required = data.briefs[0]?.required || [];
+  const editing = ui[k("edit")]; // "new" or a treatment id
+  const save = () => act(() => api("POST", `/api/activations/${data.activation.id}/treatments`, { text: val(k("text"), editing === "new" ? "" : shown?.text), parent_id: editing === "new" ? null : shown?.id })
+    .then((r) => { clear(k("text")); ui[k("edit")] = null; ui[k("show")] = r.id; }), "Saved as a new version");
+  const ideaOf = (t) => data.ideas.find((i) => i.id === t.idea_id);
+  return h("section", { class: "panel", style: "margin-top:16px" },
+    h("div", { class: "panel-head" }, h("h2", {}, "Treatment"), h("span", { class: "muted small" }, "The ad written so that someone could film it. Every save is a new version."), h("div", { class: "spacer" }),
+      h("button", { class: "accent", disabled: !ready, title: why, onclick: () => act(() => api("POST", `/api/activations/${data.activation.id}/treatments/generate`, {}), "Writing a treatment") }, "Write one straight from the brief"),
+      h("button", { onclick: () => { ui[k("edit")] = "new"; clear(k("text")); render(); } }, "Write my own")),
+    jobLines(["treatment"]),
+    ts.length ? h("div", { class: "row", style: "margin-bottom:10px" }, h("span", { class: "muted small" }, "Version"),
+      h("select", { onchange: (e) => { ui[k("show")] = e.target.value; ui[k("edit")] = null; render(); } }, ts.map((t) => h("option", { value: t.id, selected: t.id === shown?.id },
+        `v${t.version} · ${t.source === "me" ? (t.parent_id ? `your edit of v${(ts.find((x) => x.id === t.parent_id) || {}).version}` : "written by you") : (t.idea_id ? "Claude, from a beginning" : "Claude, from the brief")} · ${fmtTime(t.created_at)}`)))) : null,
+    editing ? h("div", {},
+      editing !== "new" ? h("p", { class: "muted small" }, `Editing v${shown.version}; saving makes a new version and keeps v${shown.version}.`) : null,
+      field(k("text"), editing === "new" ? "" : shown?.text, { area: true, rows: 22 }),
+      h("div", { class: "row", style: "margin-top:8px" }, h("button", { class: "primary", onclick: save }, "Save as a new version"), h("button", { class: "ghost", onclick: () => { ui[k("edit")] = null; clear(k("text")); render(); } }, "Cancel")))
+    : shown ? h("div", {},
+      ideaOf(shown) ? h("details", { style: "margin-bottom:8px" }, h("summary", {}, "From the beginning"), h("div", { class: "verbatim" }, ideaOf(shown).text)) : null,
+      required.length ? h("div", { class: "small", style: "margin-bottom:8px" }, "Required wording in this text: ",
+        required.map((r) => h("span", { class: shown.text.includes(r) ? "req-ok" : "req-no", style: "margin-right:12px" }, `${shown.text.includes(r) ? "✓" : "✗ missing"} “${r}”`))) : null,
+      h("div", { class: "treatment-text" }, shown.text),
+      h("div", { class: "row", style: "margin-top:8px" }, h("button", { onclick: () => { ui[k("edit")] = shown.id; clear(k("text")); render(); } }, "Edit as a new version")))
+    : h("p", { class: "muted" }, "No treatment yet."));
 }
 
 // ---------- boot ----------

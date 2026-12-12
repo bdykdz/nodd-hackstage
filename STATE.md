@@ -1,6 +1,6 @@
 # Nodd: state
 
-_Last updated 2026-12-12 · piece 1: talents · piece 2: avatar craft_
+_Last updated 2026-12-12 · piece 1: talents · piece 2: avatar craft · piece 3: activations_
 
 **How films are made:** [docs/way.md](docs/way.md) (the user's text; one line changed at their request: every Claude call goes through the Anthropic API, OpenRouter is for video only). It wins over later prompts unless the user says otherwise.
 **Craft notes:** [docs/craft/avatars.md](docs/craft/avatars.md) (unchanged). Models open them through an `open_notes` tool; they are never pasted into instructions.
@@ -10,7 +10,7 @@ _Last updated 2026-12-12 · piece 1: talents · piece 2: avatar craft_
 ```bash
 npm install          # once; the only dependency is @anthropic-ai/sdk
 npm start            # http://127.0.0.1:4317  (PORT / HOST to change)
-node test/smoke.mjs  # 22 checks on a throwaway data folder; --codex <png> adds a real Codex edit (24)
+node test/smoke.mjs  # 28 checks on a throwaway data folder; --codex <png> adds a real Codex edit (30)
 ```
 
 Keys live in `.env` (git-ignored): `ANTHROPIC_API_KEY` (set), `OPENROUTER_API_KEY` and `ELEVENLABS_API_KEY` (empty, not used yet).
@@ -53,6 +53,24 @@ They never reach the page or Codex. All data is in `data/` (SQLite `nodd.db` and
 - **Records:** each version keeps its prompt, references, hash, kind (face / sheet / picture / uploaded) and the tool that drew it.
 - **Tool choice:** per draw or edit, Codex, Nano Banana or "whichever is free". "Whichever is free" tries Codex first; if Codex is out of quota it uses Nano Banana and says so on the picture. With a named tool, an out-of-quota or unavailable error says so and the failed tile offers "Retry with the other one".
 
+## Activations (piece 3)
+
+- **Brands:** name, category, products, restrictions (Brands page). Each brief version keeps a snapshot of the brand as it was.
+- **New activation:** a brand plus one talent, or two for a crossover. Only usable talents can be ticked; the others show why.
+- **Brief:** pasted and stored **exactly as typed**, with REQUIRED / ALLOWED / NOT TO BE CLAIMED, one item per line, also exactly as typed. "Ask Claude to split" proposes the three lists quoted from the brief; anything not found word for word in the brief is marked. Every save is a new brief version.
+- **Rule check:** runs on every brief version.
+  - **Plain comparisons:** a banned brand name, or an unended exclusivity in the same category with another brand, **stops** it. An exclusivity with no category is shown for you to decide. Ended and same-brand exclusivities are shown as information.
+  - **Claude (effort medium):** reads the brief for banned topics and brands, and for exclusivities in the same market under another name. "Conflict" stops it; "possible" is shown for you to decide.
+  - **Staleness:** the check goes stale if the brief, the brand, the rules or the date change; ideas and treatments then wait for "Check again".
+- **Beginnings:** N independent Claude calls (default 4 × 4), shuffled once when they arrive, shown as cards. Each card may list the DNA lines it uses. There are no titles, rankings or favourites.
+- **Treatment:** in Romanian. Either from a picked beginning, or straight from the brief. You can also write your own, or edit any version; every save is a new version. Each treatment shows whether every REQUIRED item appears in it word for word.
+- **What the models get:** the talent(s) (life, confirmed DNA, dated rules, and the avatar picture when consent allows), the brand, the verbatim brief and the three lists, with REQUIRED stated as required, plus your wishes and uploaded files (txt/md/csv inline, PDF as a document, pictures as images; each file is hash-checked).
+- **Tested** on a copy of the database, with Tudor's DNA confirmed and rules set in the copy only:
+  - a telecom brand was stopped by a telecom exclusivity;
+  - a betting contest hidden in the brief was stopped as a banned topic;
+  - a food brief came out clear, then gave 16 beginnings and a treatment containing both required items.
+  - The run cost about $0.43 of Claude.
+
 ## Image tools and what they cost
 
 - **Codex CLI 0.177.1, signed in with ChatGPT.** No extra cost; it uses the plan's limits. It runs `codex exec --json --skip-git-repo-check -s read-only` from an empty folder under `.cache/codex-runs/`, with no `OPENAI_*` or other API keys in its environment and stdin closed. References are passed as `-i`. The output is read from `~/.codex/generated_images/<thread_id>/` and copied into `data/media/`. About 2 minutes per picture, 1536×1024.
@@ -60,6 +78,10 @@ They never reach the page or Codex. All data is in `data/` (SQLite `nodd.db` and
 - **No paid image service is used**, so nothing in piece 1 needs a purchase click.
 
 ## What's shaky
+
+- **The critic and the cold viewer** (docs/way.md, step 3) aren't built; this piece didn't ask for them.
+- **Word files (.docx) can't be uploaded yet**; text, PDF and pictures can.
+- **Category comparison is literal** ("telecom" = "Telecom"). Different words for the same market rely on Claude's reading, which shows them as "possible" or "conflict".
 
 - **Nano Banana is built but has never drawn a picture** (agy is not signed in here).
 
