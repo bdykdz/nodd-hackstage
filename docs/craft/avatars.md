@@ -1,0 +1,64 @@
+# Building an avatar
+
+## Who, before what they look like
+A list of features gives a type. A life gives somebody. Ask for, or write, a few lines of life before any picture: age, what they do all day, what they own, what they'd never wear, how others see them. For example: "36, at a notary's counter, calls people all day by the name on their card; short, so heels every day; one good coat in its fifth winter; a hair clip half fallen out by evening." Clothes and acting follow from that.
+Left alone, models return to the same few faces, and an added "oddity" (bent nose, ears that stick out, a scar) becomes a type of its own after a few people. Don't ask for oddities by habit. A handsome face, a plain one, a painted or masked one may be who the film needs.
+When a model proposes talents for a brand or audience, ask for two or three, each as a short life, and let me choose.
+
+## Candidates
+Draw two candidates of the face first, from the life. I pick by eye. Then build the sheet from the picked one.
+
+## The sheet: the default avatar picture
+One landscape picture, three views of the same person, plain mid-grey. Prompt, exactly:
+
+Horizontal 3:2 character reference sheet on one plain, even, mid-grey background with no dividing lines, soft flat overcast light. Three views of the SAME [man/woman], left to right: (1) a large head-and-shoulders view, head turned about thirty degrees, both eyes visible; (2) [his/her] whole figure from the front, [shoes/boots] included, head bowed so that the hair falls forward and hides the face; (3) [his/her] whole figure from behind. The face is readable only in view 1. Both whole figures are complete inside the picture, with space around them. [If drawn from a picked face: The [man/woman] in the reference picture: keep [his/her] face, [the exact features that make it this face], and exactly [hair, paint, marks].]
+
+[Who they are, in two or three sentences: their life, and why they dress as they do. Then the clothes, each piece with its material, its wear and who made it. Then build, height and silhouette in one image ("the silhouette of a bear standing up").]
+
+A real photograph from a feature-film costume fitting: natural skin, natural cloth, clean smooth tones, no oversharpening. Do not beautify [him/her] or make [him/her] more symmetrical or younger. No text, no logo.
+
+Why it is built this way:
+- Only one readable face. Two small faces that differ slightly get averaged by the video model into a third face.
+- The front figure has its face hidden, so it shows clothes and build without competing with the face.
+- The back view matters: cameras go behind people, and a coat's back is otherwise invented.
+- Mid-grey leaks less into the film than a white studio does.
+- "Costume fitting" gives a real photograph of real cloth, not a fashion shot or a render.
+
+## Supporting people
+For small parts, two people can share one sheet: each shown ONCE, whole figure from the front, large, well apart, nothing else. Prompt ending, exactly: "Show the two [men/women] once each, and nothing else ... The close-up views are left out: exactly two [people] in the picture." If a person appears twice on a picture, the video model may put an extra person in the film.
+When a new person must belong with existing ones, draw from the existing sheets and say: "It shows NEW people; the people in the reference pictures are NOT in it, they only show [the clothes and craft they share]."
+
+## Fix by editing, not by redrawing
+A nearly right picture is edited. Name everything that stays, then the one change. Prompt shape, exactly:
+
+Edit this character sheet. Keep everything exactly as it is: [faces, clothes, hair, background, layout, everything else visible]. Change only one thing: [the change, precisely, in every view where it appears]. [What must be nowhere: "No bones anywhere."]
+
+Two numbered changes also work; beyond three it is a new picture. Edits hold the rest of the picture every time. Pictures made from an uncorrected picture stay wrong, so fix first, then derive.
+To change only the close-up: "Change only the large head-and-shoulders view on the left: [what]." To steer an expression, use positive words: "eyes a little wider and softer, the gentle eyes of a shy man; mouth closed, not smiling."
+
+## Look before keeping
+Open every result at full size, versions side by side. What gets a picture rejected:
+- a second readable face (tools often sneak a profile into the whole-figure views);
+- the close-up in different clothes from the figures;
+- hands near the face;
+- a smile or a look into the lens that wasn't asked for;
+- a colour that steals the one colour that must matter in the film;
+- a detail that turned into a cartoon.
+
+Leave small things alone (slightly warm hair, speckled skin): every extra pass risks something else.
+Crunchy texture in a still shows in video. If it's there, redraw with "clean smooth tones, no oversharpening, no added grit or noise".
+
+## Extra pictures, only if needed
+The face from another angle, the hands, the thing they always carry. A prop drawn under someone's arm comes out crooked, so a prop that matters gets its own picture, alone on grey, with its real size stated.
+
+## In a new film
+The talent's identity is fixed; clothes, mood and place belong to each film. Redraw them from their FIRST sheet, never from a copy of a copy, which drifts:
+"The same [person] as in the picture, exactly the same face: [the features that make it them]. Change the rest: [this film's clothes, place, light, mood]." Then make this film's sheet from that, with the same sheet prompt. If the old sheet is sent to the video model instead, its clothes and grey wall come into the film.
+
+## Codex as the image tool
+Run from an empty folder, with no OpenAI API key in the environment:
+codex exec --json --skip-git-repo-check -s read-only -i ref1.png -i ref2.png "Use your built-in image generation tool exactly once, with this prompt, verbatim: <prompt>"
+The picture lands in ~/.codex/generated_images/<thread_id from the JSON>/. Keep the prompt, the references and the result together, with a hash. Run several at once in the background; each takes about a minute.
+
+## Nano Banana as a second image tool
+The agy CLI (Antigravity) is installed and signed in here; through it Google's Nano Banana image model draws within the subscription. Offer it next to Codex, so that drawing doesn't stop when Codex's limit runs out: I choose per picture, or say "use whichever is free". Find the exact command with `agy --help`, check with `agy usage` that a picture costs nothing extra before the first one, and if it would cost money it falls under the click rule like any paid image service. Same rules as Codex: the prompt verbatim, the same reference pictures, one picture per call, kept with its prompt, references and hash, and the tool recorded on each version. If one tool refuses or is out of quota, say so and offer the other; don't switch silently.

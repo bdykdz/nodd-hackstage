@@ -12,7 +12,7 @@
 9. The talent's approver sees it; nothing is published from the app.
 
 ## Models
-- Ideas, treatment, direction, picture decisions, sound decisions: the strongest Claude model that can see pictures (Opus), through OpenRouter. Let it run; tell me roughly what it cost.
+- Ideas, treatment, direction, picture decisions, sound decisions: the strongest Claude model that can see pictures (Opus), through the Anthropic API; the OpenRouter balance is kept for video.
 - Pictures: Codex CLI's built-in image tool, signed in with ChatGPT, at no extra cost.
 - Video: Seedance 2.5 through OpenRouter. Gemini Omni 1.2 Flash only as a cheap test, if I ask.
 - Voices: ElevenLabs, Romanian voices from the shared library (GET /v1/shared-voices?language=ro), used by id, never cloned or designed without consent.
