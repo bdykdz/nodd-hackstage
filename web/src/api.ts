@@ -60,7 +60,7 @@ export type ChatItem = { who: "you" | "nodd"; text: string; at: string; on?: num
 export type ScriptEdit = { key: string; status: string; live: string | null; versions: (Version & { text: string })[]; approved: { id: string; n: number } | null; chat: ChatItem[] };
 
 // ---------- the roster (2.01–2.03) ----------
-export type RosterRow = { id: string; name: string; handle: string | null; photo: string | null; niches: string | null; audience: string | null; followers: string | null; brands: string[]; ready: boolean };
+export type RosterRow = { id: string; name: string; handle: string | null; photo: string | null; twin: string | null; niches: string | null; audience: string | null; followers: string | null; brands: string[]; ready: boolean };
 export type StyleLine = { id: string; text: string; proposed: boolean; by: "nodd" | "you" };
 export type CreatorPage = RosterRow & {
   joined: string; origin: "real" | "synthetic" | null; proposed: number;

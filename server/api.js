@@ -285,6 +285,18 @@ on("POST", "/api/talents/:id/avatar", ({ params, body }) => {
   return { ok: true };
 });
 
+on("POST", "/api/talents/:id/profile-photo", ({ params, body }) => { // the face shown in lists; the twin stays the avatar
+  const t = loadTalent(params.id);
+  assertUnlocked(t);
+  const img = live("images", body.image_id);
+  if (img.talent_id !== t.id) throw httpError(400, "That picture belongs to another talent.");
+  const c = checkImage(img);
+  if (!c.ok) throw httpError(409, c.reason);
+  update("talents", t.id, { profile_image_id: img.id, updated_at: now() });
+  logEvent(t.id, "profile_photo.chosen", { image: img.id, previous: t.profile_image_id || null });
+  return { ok: true };
+});
+
 // ---- DNA ----
 on("POST", "/api/talents/:id/dna", ({ params, body }) => {
   const t = loadTalent(params.id);
@@ -318,8 +330,10 @@ on("POST", "/api/talents/:id/dna/propose", ({ params, body }) => {
   assertOrigin(t); assertUnlocked(t);
   if (!t.life && !t.avatar_image_id) throw httpError(400, "Write their life (or choose a picture) first; the proposal starts from it.");
   const sections = (body.sections?.length ? body.sections : Object.keys(SECTIONS)).filter((s) => SECTIONS[s]);
-  if (t.avatar_image_id) assertPictureAllowed(t, "anthropic");
-  return { job: jobView(enqueue("propose_dna", t.id, { sections })) };
+  // a real person whose consent doesn't name Anthropic: the proposal is made from text only (their picture isn't sent)
+  const noPicture = !t.avatar_image_id || (t.origin === "real" && !consentsOf(t.id).some((c) => c.active && c.providers.includes("anthropic")));
+  if (!noPicture) assertPictureAllowed(t, "anthropic");
+  return { job: jobView(enqueue("propose_dna", t.id, { sections, noPicture })) };
 });
 
 // ---- Rules ----

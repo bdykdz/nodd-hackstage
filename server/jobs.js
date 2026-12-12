@@ -203,9 +203,9 @@ const HANDLERS = {
   },
 
   // Proposed DNA lines; the user confirms, corrects or deletes each one.
-  async propose_dna({ sections }, job) {
+  async propose_dna({ sections, noPicture }, job) {
     const t = loadTalent(job.talent_id);
-    const pics = t.avatar_image_id ? talentPictures(t, [t.avatar_image_id]) : [];
+    const pics = t.avatar_image_id && !noPicture ? talentPictures(t, [t.avatar_image_id]) : [];
     const existing = all("SELECT * FROM dna WHERE talent_id=?", t.id);
     const props = {};
     for (const s of sections) props[s] = { type: "array", items: { type: "string" } };

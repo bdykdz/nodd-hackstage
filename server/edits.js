@@ -796,7 +796,8 @@ export function providersFor(t) {
     if (JSON.parse(m.content).some((b) => b.type === "nodd_ref" && (b.talent === t.id || ids.has(b.image)))) convs.add(m.conversation_id);
   }
   const jobs = all("SELECT kind, payload FROM jobs WHERE talent_id=? AND status='done' AND kind IN ('face_prompt','sheet_fill','propose_dna')", t.id)
-    .filter((j) => j.kind !== "face_prompt" || (JSON.parse(j.payload).refs || []).length);
+    .filter((j) => j.kind !== "face_prompt" || (JSON.parse(j.payload).refs || []).length)
+    .filter((j) => j.kind !== "propose_dna" || !JSON.parse(j.payload).noPicture);
   if (convs.size || jobs.length) out.push({ provider: "anthropic", evidence: [convs.size ? `${convs.size} conversation(s) with their picture` : null, jobs.length ? `${jobs.length} picture-reading job(s)` : null].filter(Boolean).join("; ") });
   const codex = imgs.filter((i) => i.tool === "codex").length, agy = imgs.filter((i) => i.tool === "agy").length;
   if (codex) out.push({ provider: "openai", evidence: `${codex} picture(s) drawn by Codex` });

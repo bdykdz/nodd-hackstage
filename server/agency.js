@@ -4,7 +4,7 @@ import { all, db, getSetting, insert, newId, now, one } from "./db.js";
 import { askJSON } from "./claude.js";
 import { latestBrief, newBrief, startCheck } from "./activations.js";
 import { enqueue, jobView } from "./jobs.js";
-import { readiness, loadTalent } from "./talents.js";
+import { readiness, loadTalent, facePhoto } from "./talents.js";
 import "./match.js";
 import { campaignApi, scriptsOf } from "./agency-campaign.js";
 import { rosterApi } from "./agency-roster.js";
@@ -22,7 +22,7 @@ const STAGES = ["Brief", "Match", "Scripts", "Videos", "Export", "Done"];
 function campaignOf(a) {
   const brand = one("SELECT name FROM brands WHERE id=?", a.brand_id);
   const brief = one("SELECT id FROM briefs WHERE activation_id=? ORDER BY version DESC LIMIT 1", a.id);
-  const talent = one("SELECT t.id, t.name, t.avatar_image_id FROM activation_talents x JOIN talents t ON t.id=x.talent_id WHERE x.activation_id=? ORDER BY x.position LIMIT 1", a.id);
+  const talent = one("SELECT t.id, t.name, t.avatar_image_id, t.profile_image_id FROM activation_talents x JOIN talents t ON t.id=x.talent_id WHERE x.activation_id=? ORDER BY x.position LIMIT 1", a.id);
   const scripts = one("SELECT status FROM script_runs WHERE activation_id=? ORDER BY created_at DESC LIMIT 1", a.id);
   // task: what the agency has to do next, as the Review tab says it (only when the campaign waits on them)
   let stage, detail, status, task = null;
@@ -44,7 +44,7 @@ function campaignOf(a) {
   else [stage, detail, status, task] = ["Scripts", T("st.noScripts"), "review", T("task.write")];
   return {
     id: a.id, name: a.title ? `${brand?.name} · ${a.title}` : brand?.name || "", title: a.title || null, brand: brand?.name || "",
-    creator: talent ? { id: talent.id, name: talent.name, photo: talent.avatar_image_id ? `/media/${talent.avatar_image_id}` : null } : null,
+    creator: talent ? { id: talent.id, name: talent.name, photo: facePhoto(talent) } : null,
     stage, detail, status, task, due: a.due || null, created_at: a.created_at,
   };
 }
@@ -72,7 +72,7 @@ export async function agencyApi(req, res, url, body, send) {
   }
   if (M === "POST" && p === "/brief/read") { send(res, 200, await readBrief(body?.text, L)); return true; }
   if (M === "GET" && p === "/creators") {
-    send(res, 200, { creators: all("SELECT id, name, handle, avatar_image_id FROM talents WHERE withdrawn_at IS NULL ORDER BY name").map((t) => ({ id: t.id, name: t.name || "", handle: t.handle || null, photo: t.avatar_image_id ? `/media/${t.avatar_image_id}` : null })) });
+    send(res, 200, { creators: all("SELECT id, name, handle, avatar_image_id, profile_image_id FROM talents WHERE withdrawn_at IS NULL ORDER BY name").map((t) => ({ id: t.id, name: t.name || "", handle: t.handle || null, photo: facePhoto(t) })) });
     return true;
   }
   if (p === "/roster" || p.startsWith("/roster/")) { const out = rosterApi(M, p, body); if (out !== undefined) { send(res, 200, out); return true; } }
@@ -162,12 +162,12 @@ function briefFacts(a) {
 /** 4.01–4.08: the campaign with its creator, the brief and its rule check, and the scripts. */
 function campaignView(a, L) {
   const b = latestBrief(a.id);
-  const t = one("SELECT t.id, t.name, t.handle, t.avatar_image_id FROM activation_talents x JOIN talents t ON t.id=x.talent_id WHERE x.activation_id=? ORDER BY x.position LIMIT 1", a.id);
+  const t = one("SELECT t.id, t.name, t.handle, t.avatar_image_id, t.profile_image_id FROM activation_talents x JOIN talents t ON t.id=x.talent_id WHERE x.activation_id=? ORDER BY x.position LIMIT 1", a.id);
   const check = b && { status: b.check_status, ...(b.check_result ? JSON.parse(b.check_result) : {}) };
   const scripts = scriptsOf(a, L);
   return {
     campaign: campaignOf(a), brief: briefFacts(a), check,
-    creator: t ? { id: t.id, name: t.name, handle: t.handle || null, photo: t.avatar_image_id ? `/media/${t.avatar_image_id}` : null } : null,
+    creator: t ? { id: t.id, name: t.name, handle: t.handle || null, photo: facePhoto(t) } : null,
     scripts, videos: videosOf(a, scripts, t?.name?.split(" ")[0] || ""), cap: getSetting("video.cap_usd"),
     exported: JSON.parse(one("SELECT exports FROM campaign_exports WHERE activation_id=? ORDER BY created_at DESC LIMIT 1", a.id)?.exports || "null"),
   };

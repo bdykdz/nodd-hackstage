@@ -6,15 +6,15 @@
 // its own. A changed line is a new line in its place (the old one is kept, marked removed): nothing is overwritten.
 import { all, insert, newId, now, one, update } from "./db.js";
 import { E } from "./i18n.js";
-import { SECTIONS, consentsOf, loadTalent, readiness } from "./talents.js";
+import { SECTIONS, consentsOf, loadTalent, readiness, facePhoto } from "./talents.js";
 
-const photo = (t) => (t.avatar_image_id ? `/media/${t.avatar_image_id}` : null);
+const photo = facePhoto;
 const pastOf = (t) => all(`SELECT a.id, a.title, b.name brand FROM activation_talents x JOIN activations a ON a.id=x.activation_id
   LEFT JOIN brands b ON b.id=a.brand_id WHERE x.talent_id=? ORDER BY a.created_at DESC`, t.id);
 
 function rowOf(t) {
   const r = readiness(t);
-  return { id: t.id, name: t.name || "", handle: t.handle || null, photo: photo(t), niches: t.category || null, audience: null, followers: null,
+  return { id: t.id, name: t.name || "", handle: t.handle || null, photo: photo(t), twin: t.avatar_image_id ? `/media/${t.avatar_image_id}` : null, niches: t.category || null, audience: null, followers: null,
     brands: [...new Set(pastOf(t).map((a) => a.brand).filter(Boolean))], ready: r.usable };
 }
 

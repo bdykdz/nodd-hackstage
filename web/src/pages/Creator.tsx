@@ -102,8 +102,8 @@ export function Creator() {
             )}
             <div className="nd-card flex flex-col gap-4 p-6">
               <span className="label">{t("creator.twin")}</span>
-              {d.photo ? <div className="flex flex-col gap-2">
-                <img src={d.photo} alt="" className="block h-[280px] w-[210px] object-cover" style={{ objectPosition: "center 25%", borderRadius: "var(--radius-m) var(--radius-m) var(--radius-m) var(--radius-tail)" }} />
+              {d.twin ? <div className="flex flex-col gap-2">
+                <img src={d.twin} alt="" className="block h-[280px] w-full max-w-[498px] object-contain bg-surface-sunk" style={{ borderRadius: "var(--radius-m) var(--radius-m) var(--radius-m) var(--radius-tail)" }} />
                 <span className="caption text-ink-muted">{t("camp.twin", { name: first(d.name) })}</span></div>
                 : <span className="body-s text-ink-muted">{t("creator.noTwin")}</span>}
               <span className="caption text-ink-muted">{t("creator.looksLater")}</span>

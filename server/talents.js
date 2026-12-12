@@ -36,6 +36,9 @@ export function loadTalent(id) {
   return t;
 }
 
+/** The creator's face for lists: their profile photo if they have one, else the twin's picture. */
+export const facePhoto = (t) => { const id = t.profile_image_id || t.avatar_image_id; return id ? `/media/${id}` : null; };
+
 export function consentsOf(id) {
   return all("SELECT * FROM consents WHERE talent_id=? ORDER BY created_at", id).map((c) => ({
     ...c,
