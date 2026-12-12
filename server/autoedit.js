@@ -48,7 +48,7 @@ export function filmClips(f) {
   if (Array.isArray(order) && order.length) out.sort((a, b) => order.indexOf(a.shot.name) - order.indexOf(b.shot.name));
   return out;
 }
-function startAuto(f, trigger) {
+export function startAuto(f, trigger) {
   const parts = filmClips(f);
   if (!parts) return null;
   const clips = parts.map((p) => p.clip.id);

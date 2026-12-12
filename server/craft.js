@@ -109,10 +109,10 @@ registerHandler("beginnings", async ({ runId, briefId, start }, job) => {
 });
 
 // ---------- 2. The treatment ----------
-on("POST", "/api/activations/:id/treatments/generate", ({ params, body }) => {
-  const a = live("activations", params.id);
+on("POST", "/api/activations/:id/treatments/generate", ({ params, body }) => startTreatment(live("activations", params.id), body.idea_id ? live("ideas", body.idea_id) : null));
+/** The treatment author, from a beginning (or straight from the brief). Also the producer's first step. */
+export function startTreatment(a, idea) {
   const { brief } = assertCanCreate(a.id);
-  const idea = body.idea_id ? live("ideas", body.idea_id) : null;
   if (idea && idea.activation_id !== a.id) throw httpError(400, "That idea belongs to another activation.");
   const conv = newConversation({ activation_id: a.id, kind: "treatment", brief_id: brief.id, idea_id: idea?.id || null, system: TREATMENT_SYSTEM });
   const content = briefAndTalent(brief);
@@ -120,7 +120,7 @@ on("POST", "/api/activations/:id/treatments/generate", ({ params, body }) => {
   if (idea) content.push({ type: "text", text: `${THE_ONE_TO_MAKE}\n\n${STOPPED_AT}\n\n${idea.text}` });
   addMessage(conv.id, "user", content);
   return { conversation: conv.id, job: jobView(enqueue("treatment", null, { conversationId: conv.id, fromSeq: 0 }, a.id)) };
-});
+}
 
 /** The user's answer (to @@QUESTIONS, or to go on after the reply limit) goes back into the same conversation. */
 on("POST", "/api/conversations/:id/reply", ({ params, body }) => {

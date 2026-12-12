@@ -175,10 +175,10 @@ async function openingMessage(a, t, film, m) {
   return blocks;
 }
 
-on("POST", "/api/activations/:id/director", async ({ params, body }) => {
-  const a = live("activations", params.id);
+on("POST", "/api/activations/:id/director", async ({ params, body }) => startDirector(live("activations", params.id), live("treatments", String(body.treatment_id))));
+/** The director, for a treatment. Also the producer's step. */
+export async function startDirector(a, t) {
   assertCanCreate(a.id);
-  const t = live("treatments", String(body.treatment_id));
   if (t.activation_id !== a.id) throw httpError(400, "That treatment belongs to another activation.");
   const film = filmOf(a);
   const m = (await models()).find((x) => x.id === film.model);
@@ -188,7 +188,7 @@ on("POST", "/api/activations/:id/director", async ({ params, body }) => {
     extra: { treatment_id: t.id, treatment_version: t.version, model: m.id, film } });
   addMessage(conv.id, "user", content);
   return { conversation: conv.id, job: jobView(enqueue("director", null, { conversationId: conv.id, fromSeq: 0 }, a.id)) };
-});
+}
 /** What the director would be given, without calling it (pictures shown as their names). */
 on("GET", "/api/activations/:id/director/preview", async ({ params, query }) => {
   const a = live("activations", params.id);
@@ -433,7 +433,7 @@ async function direct({ conversationId, fromSeq = 0 }, job) {
 
 /** The hand-over: stored once, then a card per request (nothing approved, nothing sent). */
 async function handOver(conv, last, film, dry) {
-  let f = one("SELECT * FROM films WHERE conversation_id=?", conv.id);
+  let f = one("SELECT * FROM films WHERE conversation_id=? AND raw=?", conv.id, last.text); // a later @@FILM in the same conversation (asked again) is a new film
   if (!f) {
     const ex = JSON.parse(conv.extra || "{}");
     f = insert("films", { id: newId("film"), activation_id: conv.activation_id, conversation_id: conv.id, treatment_id: ex.treatment_id || null, model: ex.model,

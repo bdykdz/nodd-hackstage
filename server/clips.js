@@ -295,6 +295,21 @@ export async function dryBuild(modelId, spec) {
 // (a face, sheet or crop, or the film's avatar) must be a Seedream picture bought here from text only, an unmodified JPEG.
 // Pictures with no face (places, objects, the product, backs) can still come from Codex.
 const FACE_KINDS = ["face", "sheet", "crop"];
+/** The talent's sheet a picture was drawn from (through its references or parent, at any depth), or null. */
+export function sheetAncestor(imageId, depth = 0) {
+  const img = one("SELECT id, kind, parent_id, refs FROM images WHERE id=?", imageId);
+  if (!img || depth > 12) return null;
+  const up = [img.parent_id, ...(img.refs ? JSON.parse(img.refs) : [])].filter(Boolean);
+  for (const id of up) {
+    const r = one("SELECT id, kind FROM images WHERE id=?", id);
+    if (!r) continue;
+    if (FACE_KINDS.includes(r.kind) || one("SELECT 1 FROM talents WHERE avatar_image_id=?", r.id)) return r.id;
+    const deeper = sheetAncestor(r.id, depth + 1);
+    if (deeper) return deeper;
+  }
+  return null;
+}
+export const REDRAWN_FACE = "Seedance refuses a face redrawn from a picture: the talent goes on their sheet as it is, and their clothes are drawn with no face";
 export function faceProblems(modelId, pictures, avatarIds = []) {
   if (!/seedance/i.test(String(modelId || ""))) return [];
   const out = [];
@@ -302,7 +317,11 @@ export function faceProblems(modelId, pictures, avatarIds = []) {
     const img = one("SELECT id, kind, tool, source, mime, parent_id, refs FROM images WHERE id=?", p.image_id);
     if (!img) continue;
     const face = FACE_KINDS.includes(img.kind) || avatarIds.includes(img.id);
-    if (!face) continue;
+    if (!face) {
+      const sheet = ["codex", "agy"].includes(img.tool) ? sheetAncestor(img.id) : null;
+      if (sheet) out.push(`picture “${p.name || img.id}” (${img.id}) was drawn by ${img.tool === "agy" ? "Nano Banana" : "Codex"} from the talent's sheet (${sheet}). ${REDRAWN_FACE}`);
+      continue;
+    }
     const fromText = !img.parent_id && !(img.refs && JSON.parse(img.refs).length); // 2026-12-12: Seedance refused a Seedream edit of a Seedream sheet
     if (img.tool === "seedream" && img.source === "openrouter" && img.mime === "image/jpeg" && fromText) continue;
     if (img.tool === "seedream") { out.push(`picture “${p.name || img.id}” (${img.id}) is a Seedream edit of another picture; Seedance refused such an edit of Tudor's sheet. Only a Seedream face made from text alone is accepted`); continue; }

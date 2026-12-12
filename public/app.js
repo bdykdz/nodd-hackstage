@@ -83,8 +83,8 @@ async function refresh() {
     else if (view.route === "activations") data = { activations: await api("GET", "/api/activations") };
     else if (view.route === "newActivation") data = { brands: await api("GET", "/api/brands"), talents: await api("GET", "/api/talents") };
     else if (view.route === "activation") {
-      const [a, f, e, v, p] = await Promise.all([api("GET", `/api/activations/${view.id}`), api("GET", `/api/activations/${view.id}/film`), api("GET", `/api/activations/${view.id}/edits`), api("GET", `/api/activations/${view.id}/voice`), api("GET", `/api/activations/${view.id}/pictures`)]);
-      data = { ...a, filmData: f, editData: e, voiceData: v, prepData: p };
+      const [a, f, e, v, p, pr] = await Promise.all([api("GET", `/api/activations/${view.id}`), api("GET", `/api/activations/${view.id}/film`), api("GET", `/api/activations/${view.id}/edits`), api("GET", `/api/activations/${view.id}/voice`), api("GET", `/api/activations/${view.id}/pictures`), api("GET", `/api/activations/${view.id}/producer`)]);
+      data = { ...a, filmData: f, editData: e, voiceData: v, prepData: p, prodData: pr };
       if (!voiceAccount) loadVoiceAccount();
     }
     else { const [t, v] = await Promise.all([api("GET", `/api/talents/${view.id}`), api("GET", `/api/talents/${view.id}/voice`)]); data = { ...t, voiceData: v }; if (view.tab === "rules" && !voiceAccount) loadVoiceAccount(); }
@@ -109,6 +109,7 @@ function schedulePoll() {
     || [...(data?.real || []), ...(data?.test || []), ...(data?.filmData?.films || []).flatMap((f) => f.cards)].some((c) => ["approved", "submitting", "running"].includes(c.status))
     || data?.filmData?.jobs?.some((j) => j.status === "queued" || j.status === "running")
     || data?.prepData?.jobs?.some((j) => j.status === "queued" || j.status === "running")
+    || data?.prodData?.runs?.some((r) => r.status === "running" || r.stop === "price")
     || data?.editData?.jobs?.some((j) => j.status === "queued" || j.status === "running")
     || [...(data?.voiceData?.cards || [])].some((c) => ["approved", "sending"].includes(c.status));
   if (busy) pollTimer = setTimeout(refresh, 2000);
@@ -689,6 +690,7 @@ function renderActivation() {
     checkPanel(cur),
     h("div", { class: "cols", style: "margin-top:16px" }, wishesPanel(), filesPanel()),
     ideasPanel(ready, why),
+    producerPanel(),
     treatmentsPanel(ready, why),
     filmPanel(ready, why),
     editPanel());
@@ -853,9 +855,99 @@ function ideasPanel(ready, why) {
         n === 0 || ui[k(`open:${r.id}`)] ? h("div", { class: "idea-grid" }, r.items.map((i) => h("div", { class: "idea" },
           h("div", { class: "text" }, i.text),
           i.dna_used.length ? h("div", { class: "dna" }, "Uses: ", i.dna_used.map((d) => h("span", {}, d))) : null,
-          h("button", { style: "align-self:flex-start;margin-top:auto", disabled: !ready, title: why, onclick: () => act(() => api("POST", `/api/activations/${data.activation.id}/treatments/generate`, { idea_id: i.id }), "The author is working on it") }, "Make this one"))))
+          h("button", { style: "align-self:flex-start;margin-top:auto", disabled: !ready, title: why, onclick: () => act(() => api("POST", `/api/activations/${data.activation.id}/treatments/generate`, { idea_id: i.id }), "The author is working on it") }, "Make this one"),
+          h("button", { class: "accent", style: "align-self:flex-start", disabled: !ready, title: why || "The producer runs the rest by itself, stopping at the storyboard, the price card and listening. It never buys anything.",
+            onclick: () => act(() => api("POST", `/api/activations/${data.activation.id}/producer`, { idea_id: i.id, storyboard: !ui.prodNoStoryboard }), "The producer is on it") }, "Produce this"))))
           : h("button", { class: "ghost", onclick: () => { ui[k(`open:${r.id}`)] = true; render(); } }, "Show these"));
     }));
+}
+// ---------- the producer (docs/craft/producer.md) ----------
+const PROD_STATUS = { running: "working", stopped: "stopped for you", paused: "you stepped in: waiting", done: "done", failed: "failed" };
+const STOP_NAME = { storyboard: "1 · the storyboard", price: "2 · the price card", listening: "3 · listening", answer: "an answer only you can give" };
+function producerPanel() {
+  const P = data.prodData;
+  if (!P) return null;
+  return h("section", { class: "panel", style: "margin-top:16px" },
+    h("div", { class: "panel-head" }, h("h2", {}, "Producer"), h("span", { class: "muted small" }, "From a beginning (“Produce this”), it runs the rest with the pieces below and their exact prompts. It stops at the storyboard, the price card and listening, and when only you can answer. It never approves, sends or buys anything.")),
+    h("label", { class: "inline small" }, h("input", { type: "checkbox", checked: !!ui.prodNoStoryboard, onchange: (e) => { ui.prodNoStoryboard = e.target.checked; render(); } }), "For the next run: don't stop at the storyboard"),
+    P.runs.length ? P.runs.map((r, i) => producerRun(r, i === 0)) : h("p", { class: "muted" }, "No run yet. Pick a beginning and press “Produce this”."));
+}
+function producerRun(r, first) {
+  const k = (f) => `prod:${r.id}:${f}`;
+  const open = ui[k("open")] ?? first;
+  const F = data.filmData;
+  const film = r.state.film_id ? F.films.find((f) => f.id === r.state.film_id) : null;
+  const ask = r.state.asking;
+  const askConv = ask?.conversation ? [...(data.conversations || []), ...(F.conversations || []), ...(data.prepData?.conversations || [])].find((c) => c.id === ask.conversation) : null;
+  const lastA = askConv ? [...askConv.messages].reverse().find((m) => m.role === "assistant") : null;
+  const question = ask?.step === "producer" ? ask.what : lastA ? lastA.text.split(/^[ \t*`]*@@QUESTIONS.*$/m).pop().trim() : null;
+  const stepRow = (s) => h("div", { class: `prod-step ${s.action.replace(/\s+/g, "-")}` },
+    h("span", { class: "muted small" }, fmtTime(s.at)), " ", h("strong", {}, s.step), " · ", h("span", {}, s.action),
+    s.why ? h("div", { class: "msg-text small" }, s.why) : null,
+    s.detail?.told ? h("div", { class: "small" }, h("em", {}, "Told, as it is: "), s.detail.told) : null,
+    s.detail?.text ? h("div", { class: "small" }, h("em", {}, "Your words: "), s.detail.text) : null,
+    s.detail?.usd != null ? h("span", { class: "muted small" }, ` (Claude ${usd(s.detail.usd)})`) : null);
+  const head = h("div", { class: "conv-head" },
+    h("strong", {}, `Run ${fmtTime(r.created_at)}`),
+    h("span", { class: `status ${r.status === "done" ? "ok" : r.status === "failed" ? "no" : ""}` }, PROD_STATUS[r.status] || r.status, r.stop ? ` · stop ${STOP_NAME[r.stop] || r.stop}` : ""),
+    r.status === "running" && r.job ? h("span", { class: "job-line", style: "margin:0" }, h("span", { class: "spin" }), r.job.live || r.phase) : null,
+    h("span", { class: "muted small" }, `Claude so far ≈ ${usd(r.usd.all_claude)} (the producer's own calls ${usd(r.usd.producer)})`),
+    h("div", { class: "spacer" }),
+    h("label", { class: "inline small" }, h("input", { type: "checkbox", checked: r.options.storyboard !== false, onchange: (e) => act(() => api("PATCH", `/api/producer/${r.id}`, { storyboard: e.target.checked }), "Saved") }), "stop at the storyboard"),
+    ["running", "stopped"].includes(r.status) && r.stop !== "listening" ? h("button", { class: "ghost", onclick: () => act(() => api("POST", `/api/producer/${r.id}/pause`), "It waits; go on by hand or press Go on") }, "Step in") : null,
+    (["paused", "failed"].includes(r.status) || (r.status === "stopped" && r.stop === "storyboard")) ? h("button", { class: "primary", onclick: () => act(() => api("POST", `/api/producer/${r.id}/go-on`), "Going on") }, "Go on") : null,
+    r.stop === "listening" ? h("button", { onclick: () => act(() => api("POST", `/api/producer/${r.id}/done`), "Done") }, "Done: I've listened") : null,
+    h("button", { class: "ghost", onclick: () => { ui[k("open")] = !open; render(); } }, open ? "Hide" : "Show"));
+  if (!open) return h("div", { class: `conv ${r.status}` }, head);
+  return h("div", { class: `conv ${r.status}` }, head,
+    r.stop === "answer" && question != null ? h("div", { class: "notice" }, h("strong", {}, ask.what), h("div", { class: "msg-text" }, question),
+      ask.kind !== "pictures" || askConv?.status !== "waiting" ? [field(k("answer"), "", { area: true, rows: 3, placeholder: "Your answer goes back exactly as typed" }),
+        h("button", { class: "primary", style: "margin-top:6px", onclick: () => act(() => api("POST", `/api/producer/${r.id}/answer`, { text: val(k("answer")) }).then(() => clear(k("answer"))), "Sent") }, "Answer")] : h("p", { class: "small" }, "The card is in the picture preparer's panel (Film → Pictures for the director).")) : null,
+    r.stop === "storyboard" || (r.status === "paused" && r.phase === "storyboard") ? storyboardView(r, k) : null,
+    r.stop === "price" || (r.state.film_id && r.phase === "price") ? priceView(r, film) : null,
+    r.stop === "listening" || r.phase === "done" ? listeningView(r) : null,
+    h("details", { open: r.status === "running" || undefined }, h("summary", {}, `Every step it took (${r.steps.length})`), r.steps.map(stepRow)),
+    r.producer_conv ? h("details", {}, h("summary", { class: "small" }, "The producer's conversation (what it was shown and what it said)"), h("div", { class: "transcript" }, r.producer_conv.messages.map((m) => m.role === "assistant"
+      ? h("div", { class: "msg author" }, h("div", { class: "who" }, "The producer"), markedText(m.text)) : h("details", { class: "msg given" }, h("summary", {}, `Shown${m.pictures ? ` (with ${m.pictures} pictures)` : ""}`), h("div", { class: "msg-text" }, m.text))))) : null);
+}
+function storyboardView(r, k) {
+  return h("div", { class: "notice" }, h("strong", {}, "The storyboard: the film's pictures in the order the director will get them, with what each is for. This is the film before it costs anything."),
+    h("div", { class: "row", style: "flex-wrap:wrap;align-items:flex-start;gap:12px;margin-top:8px" }, r.storyboard.map((p, i) => h("div", { style: "width:240px" },
+      h("img", { src: `/media/${p.image_id}`, style: "width:100%;height:auto", onclick: () => lightbox(`/media/${p.image_id}`) }),
+      h("div", { class: "small" }, h("strong", {}, `${i + 1}. ${p.name}`), p.avatar ? " · the talent's avatar" : "", h("div", {}, p.note || "")),
+      p.versions.length > 1 ? h("div", { class: "row", style: "flex-wrap:wrap;gap:4px" }, p.versions.map((v) => h("div", { style: "width:72px", title: v.label },
+        h("img", { src: `/media/${v.image_id}`, style: `width:100%;height:auto;${v.image_id === p.image_id ? "outline:2px solid var(--accent,#c60)" : "cursor:pointer"}`,
+          onclick: () => v.image_id !== p.image_id && act(() => api("POST", `/api/producer/${r.id}/storyboard/choose`, { picture_id: p.id, label: v.label }), `“${v.label}” chosen`) }),
+        h("div", { class: "small" }, v.label)))) : null,
+      r.state.prep_conv ? h("details", {}, h("summary", { class: "small" }, "Ask for a redraw, in your words"), field(k(`redraw:${p.id}`), "", { area: true, rows: 2 }),
+        h("button", { class: "small", onclick: () => act(() => api("POST", `/api/producer/${r.id}/storyboard/redraw`, { label: p.versions.find((v) => v.image_id === p.image_id)?.label || p.name, text: val(k(`redraw:${p.id}`)) }), "Sent to the picture preparer") }, "Redraw")) : null))),
+    h("button", { class: "primary", style: "margin-top:10px", onclick: () => act(() => api("POST", `/api/producer/${r.id}/go-on`), "Going on to the director") }, "Go on"));
+}
+function priceView(r, film) {
+  const T = r.treatment;
+  return h("div", { class: "notice" }, h("strong", {}, "The price card: everything on one page. The producer never approves or sends anything; when the film comes back it goes on by itself."),
+    T ? h("details", { open: true }, h("summary", {}, `The treatment, v${T.version}`), h("div", { class: "verbatim" }, T.text)) : null,
+    T?.readers?.length ? h("details", {}, h("summary", {}, "What the readers said"), T.readers.map((x) => h("div", {}, h("h4", {}, x.kind === "critic" ? "The critic" : "The cold viewer"), h("div", { class: "msg-text" }, x.text)))) : null,
+    T?.author ? h("details", {}, h("summary", {}, `What the author did${T.earlier ? ` (v${T.earlier} → v${T.version})` : ""}`), h("div", { class: "msg-text" }, T.author)) : null,
+    h("h4", {}, "The pictures, in order"), h("div", { class: "row", style: "flex-wrap:wrap;gap:8px" }, r.storyboard.map((p, i) => h("div", { style: "width:140px" }, h("img", { src: `/media/${p.image_id}`, style: "width:100%;height:auto" }), h("div", { class: "small" }, `${i + 1}. ${p.name}`), h("div", { class: "muted small" }, p.note || "")))),
+    film ? filmView(film, data.filmData) : h("p", { class: "muted" }, "No film yet."));
+}
+function listeningView(r) {
+  const L = r.state.listen;
+  if (!L) return null;
+  const VD = data.voiceData;
+  return h("div", { class: "notice" }, h("strong", {}, "Listen before anything is final. Nothing paid has been sent; the voice cards are ready and not approved."),
+    r.export ? h("video", { src: `/exports/${r.export.id}`, controls: true, style: "max-width:320px;display:block;margin:8px 0" }) : h("p", {}, r.state.edit?.problems ? `Not exported: ${r.state.edit.problems.join(" ")}` : "No export."),
+    h("h4", {}, "The lines, as heard on this machine"),
+    h("table", { class: "small" }, h("tr", {}, ["Who", "The script", "Heard", "Where", ""].map((x) => h("th", {}, x))),
+      L.lines.map((x) => h("tr", {}, h("td", {}, x.who), h("td", {}, x.line), h("td", {}, x.heard || "—"), h("td", {}, x.from != null ? `${x.from.toFixed(2)}–${x.to.toFixed(2)} s` : ""), h("td", { class: x.verdict === "as written" ? "ok" : "no" }, x.verdict)))),
+    L.lines.length ? null : h("p", { class: "muted small" }, "The script has no lines."),
+    h("p", { class: "muted small" }, `Heard: ${L.heard.map((x) => `“${x.shot}”: ${x.segments.map((s) => s.text).join(" ") || "(nothing)"}`).join(" · ")}`),
+    h("h4", {}, "Words on screen, music and the label (the edit made by itself)"), h("ul", { class: "small" }, (L.edit_summary || []).map((l) => h("li", {}, l))),
+    h("h4", {}, "The voice repair, prepared"),
+    L.cards.length ? L.cards.map((c) => c.error ? h("div", { class: "conflict info small" }, `«${c.line}»: no card: ${c.error}`)
+      : (VD?.cards || []).find((x) => x.id === c.card) ? voiceCard(VD.cards.find((x) => x.id === c.card)) : h("div", { class: "small" }, `«${c.line}»: card ${c.card}`)) : h("p", { class: "muted small" }, "No line of the talent's to read."),
+    h("p", { class: "muted small" }, "Once a reading is chosen, lay it on its mouth in Editing → Replace a spoken line; the times above are where each line was heard."));
 }
 function treatmentsPanel(ready, why) {
   const k = (f) => `trt:${data.activation.id}:${f}`;
