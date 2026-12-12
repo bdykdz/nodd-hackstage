@@ -6,6 +6,7 @@ import { one } from "./db.js";
 import { handleApi } from "./api.js";
 import "./activations.js";
 import "./craft.js";
+import { clipFile } from "./clips.js";
 import { readVerified } from "./media.js";
 import { startWorker } from "./jobs.js";
 
@@ -58,6 +59,21 @@ const server = http.createServer(async (req, res) => {
       const { img, buf } = readVerified(m[1]); // refuses a picture whose hash changed
       res.writeHead(200, { "content-type": img.mime, "cache-control": "private, max-age=31536000, immutable" });
       return res.end(buf);
+    }
+    const cm = url.pathname.match(/^\/clips\/(clip_[a-f0-9]+)$/);
+    if (cm) { // films, hash-checked, with byte ranges so the player can seek
+      const { path: p, mime } = clipFile(cm[1]);
+      const size = fs.statSync(p).size;
+      const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || "");
+      if (range) {
+        const start = range[1] ? Number(range[1]) : size - Number(range[2]);
+        const end = range[1] && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
+        if (!(start >= 0 && start <= end)) { res.writeHead(416, { "content-range": `bytes */${size}` }); return res.end(); }
+        res.writeHead(206, { "content-type": mime, "content-range": `bytes ${start}-${end}/${size}`, "accept-ranges": "bytes", "content-length": end - start + 1, "cache-control": "private" });
+        return fs.createReadStream(p, { start, end }).pipe(res);
+      }
+      res.writeHead(200, { "content-type": mime, "accept-ranges": "bytes", "content-length": size, "cache-control": "private" });
+      return fs.createReadStream(p).pipe(res);
     }
     let file = path.normalize(path.join(PUBLIC, url.pathname === "/" ? "index.html" : url.pathname));
     if (!file.startsWith(PUBLIC) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(PUBLIC, "index.html");

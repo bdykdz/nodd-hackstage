@@ -64,6 +64,7 @@ function parseHash() {
   const p = location.hash.replace(/^#\/?/, "").split("/");
   if (p[0] === "t" && p[1]) return { route: "talent", id: p[1], tab: p[2] || "who" };
   if (p[0] === "brands") return { route: "brands" };
+  if (p[0] === "clips") return { route: "clips" };
   if (p[0] === "activations" && p[1] === "new") return { route: "newActivation" };
   if (p[0] === "activations") return { route: "activations" };
   if (p[0] === "a" && p[1]) return { route: "activation", id: p[1] };
@@ -78,6 +79,7 @@ async function refresh() {
   try {
     if (view.route === "roster") data = { talents: await api("GET", "/api/talents") };
     else if (view.route === "brands") data = { brands: await api("GET", "/api/brands") };
+    else if (view.route === "clips") data = await api("GET", "/api/clips");
     else if (view.route === "activations") data = { activations: await api("GET", "/api/activations") };
     else if (view.route === "newActivation") data = { brands: await api("GET", "/api/brands"), talents: await api("GET", "/api/talents") };
     else if (view.route === "activation") data = await api("GET", `/api/activations/${view.id}`);
@@ -96,7 +98,8 @@ async function refreshCost() {
 function schedulePoll() {
   clearTimeout(pollTimer);
   const busy = data?.jobs?.some((j) => j.status === "queued" || j.status === "running")
-    || data?.briefs?.[0]?.check_status === "running";
+    || data?.briefs?.[0]?.check_status === "running"
+    || [...(data?.real || []), ...(data?.test || [])].some((c) => ["approved", "submitting", "running"].includes(c.status));
   if (busy) pollTimer = setTimeout(refresh, 2000);
 }
 
@@ -107,12 +110,13 @@ function render() {
   const key = a?.dataset?.key;
   const sel = key && "selectionStart" in a ? [a.selectionStart, a.selectionEnd] : null;
   const scroll = window.scrollY;
-  const pages = { roster: renderRoster, talent: renderTalent, brands: renderBrands, activations: renderActivations, newActivation: renderNewActivation, activation: renderActivation };
+  const pages = { roster: renderRoster, talent: renderTalent, brands: renderBrands, activations: renderActivations, newActivation: renderNewActivation, activation: renderActivation, clips: renderClips };
   $app.replaceChildren((pages[view.route] || renderRoster)());
   document.querySelectorAll(".top nav a").forEach((a) => a.classList.toggle("on",
     (a.getAttribute("href") === "#/" && (view.route === "roster" || view.route === "talent")) ||
     (a.getAttribute("href") === "#/activations" && ["activations", "newActivation", "activation"].includes(view.route)) ||
-    (a.getAttribute("href") === "#/brands" && view.route === "brands")));
+    (a.getAttribute("href") === "#/brands" && view.route === "brands") ||
+    (a.getAttribute("href") === "#/clips" && view.route === "clips")));
   if (key) {
     const el = $app.querySelector(`[data-key="${CSS.escape(key)}"]`);
     if (el) { el.focus(); if (sel) try { el.setSelectionRange(...sel); } catch { /* */ } }
@@ -870,6 +874,100 @@ function conversationView(c, ts) {
         copy ? h("details", {}, h("summary", { class: "small" }, "What the viewer was shown (the copy of what is seen and heard)"), h("div", { class: "msg-text" }, copy.messages.find((x) => x.role === "assistant")?.text || "")) : null,
         big ? h("details", {}, h("summary", {}, m.text.split("\n")[0].replace(/^#+\s*/, "")), h("div", { class: "msg-text" }, m.text)) : h("div", { class: "msg-text" }, m.text));
     })) : null);
+}
+
+// ---------- clips (OpenRouter video) ----------
+const CLIP_STATUS = {
+  card: "card: nothing sent yet", approved: "approved, about to send (once)", submitting: "sending (once)", running: "bought, being made",
+  completed: "done", unknown: "unclear answer: counted as bought", refused: "refused before a job was made: not billed",
+  refused_face: "the provider refused a face: stopped", failed: "the job failed", not_sent: "not sent", collect_failed: "bought, but not downloaded yet",
+};
+function renderClips() {
+  if (!data) return h("p", { class: "muted" }, "Loading…");
+  if (data.error) return h("p", { class: "gate" }, data.error);
+  const k = (f) => `clipform:${f}`;
+  const models = data.offered;
+  const model = models.find((m) => m.id === val(k("model"), models[0]?.id)) || models[0];
+  const pics = (ui.clipPics ||= []);
+  const test = !!ui.clipTest;
+  const pick = (f, opts, def) => h("select", { onchange: (e) => { drafts[k(f)] = e.target.value; render(); } }, opts.map(([v, l]) => h("option", { value: v, selected: String(val(k(f), def)) === String(v) }, l)));
+  const make = () => act(async () => {
+    const card = await api("POST", "/api/clips/cards", {
+      mode: test ? "test" : "real", model: model.id, prompt: val(k("prompt")), resolution: val(k("res"), model.resolutions[0]), aspect_ratio: val(k("ar"), model.aspect_ratios[0]),
+      duration: Number(val(k("dur"), model.durations[0])), sound: model.sound === "choice" ? val(k("sound"), "true") === "true" : model.sound === "always", pictures: pics, scenario: val(k("scenario"), "ok"),
+    });
+    ui.clipOpen = card.id;
+  }, test ? "Test card ready (nothing is bought)" : "Card ready. Nothing is sent until you approve it");
+  const setCap = () => act(() => api("PUT", "/api/clips/cap", { usd: val("clipcap") }).then(() => clear("clipcap")), "Cap saved");
+  return h("div", {},
+    h("div", { class: "roster-head" }, h("div", {}, h("h1", {}, "Clips"), h("p", { class: "muted" }, "A prompt becomes a video clip through OpenRouter. Nothing is bought without your click on that exact card."))),
+    h("section", { class: "panel" },
+      h("div", { class: "panel-head" }, h("h2", {}, "Spending"), h("div", { class: "spacer" })),
+      h("p", {}, data.cap == null ? h("strong", {}, "No cap set yet. Nothing real can be bought until you set one. ") : `Cap $${data.cap.toFixed(2)} · `,
+        `already spent or held $${data.committed.toFixed(2)} (in the ledger: $${data.spent.toFixed(2)})`,
+        data.keySet ? "" : h("span", { class: "no", style: "color:var(--no)" }, " · OPENROUTER_API_KEY isn't set in .env, so real cards can't be approved.")),
+      h("div", { class: "row" }, h("label", { class: "inline" }, "Total cap, USD", field("clipcap", data.cap != null ? String(data.cap) : "", { type: "number" })), h("button", { onclick: setCap }, "Save cap")),
+      h("p", { class: "muted small" }, "Test runs never count here and never reach the ledger.")),
+    models.length ? h("section", { class: `panel ${test ? "test-mode" : ""}` },
+      h("div", { class: "panel-head" }, h("h2", {}, test ? "New test card (nothing is bought)" : "New card"), h("div", { class: "spacer" }),
+        h("label", { class: "inline" }, h("input", { type: "checkbox", checked: test, onchange: (e) => { ui.clipTest = e.target.checked; render(); } }), "Test mode: a local clip, nothing bought")),
+      h("label", {}, "Prompt (sent exactly as typed)"), field(k("prompt"), "", { area: true, rows: 5 }),
+      h("div", { class: "clip-opts" },
+        h("label", {}, "Model", pick("model", models.map((m) => [m.id, m.id]), models[0].id)),
+        h("label", {}, "Resolution", pick("res", model.resolutions.map((r) => [r, r]), model.resolutions[0])),
+        h("label", {}, "Seconds", pick("dur", model.durations.map((d) => [d, d]), model.durations[0])),
+        h("label", {}, "Shape", pick("ar", model.aspect_ratios.map((a) => [a, a]), model.aspect_ratios[0])),
+        model.sound === "choice" ? h("label", {}, "Sound", pick("sound", [["true", "with sound"], ["false", "silent"]], "true"))
+          : h("label", {}, "Sound", h("div", { class: "small", style: "padding:8px 0" }, model.sound === "always" ? "always (this model can't be silent)" : "none")),
+        test ? h("label", {}, "Test outcome", pick("scenario", [["ok", "film arrives"], ["timeout", "send times out"], ["server_error", "server error on send"], ["no_id", "answer without an id"], ["face", "face refused"], ["job_failed", "job fails"]], "ok")) : null),
+      h("p", { class: "muted small" }, model.id.includes("seedance") ? "Seedance refuses pictures that may show a real person; if it does, I stop and tell you." : "Gemini Omni always makes sound."),
+      h("details", { style: "margin-top:8px" }, h("summary", {}, `Pictures (${pics.length}): references, first or last frame`),
+        h("p", { class: "muted small" }, "A talent's picture is sent only if their consent allows OpenRouter; synthetic talents are invented."),
+        data.talents.filter((t) => t.images.length).map((t) => h("div", { style: "margin:8px 0" }, h("strong", {}, t.name || "Untitled"), h("div", { class: "row", style: "flex-wrap:wrap" },
+          t.images.map((im) => { const sel = pics.find((p) => p.image_id === im.id);
+            return h("div", { class: `clip-pic ${sel ? "on" : ""}` }, h("img", { src: `/media/${im.id}` }),
+              h("select", { onchange: (e) => { const i = pics.findIndex((p) => p.image_id === im.id); if (i >= 0) pics.splice(i, 1); if (e.target.value) pics.push({ image_id: im.id, role: e.target.value }); render(); } },
+                [["", "not sent"], ["reference", "reference"], ...model.frames.map((f) => [f, f.replace("_", " ")])].map(([v, l]) => h("option", { value: v, selected: (sel?.role || "") === v }, l)))); }))))),
+      h("button", { class: "primary", style: "margin-top:12px", onclick: make }, test ? "Make a test card" : "Make the card (nothing is sent yet)"))
+      : h("p", { class: "gate" }, data.modelError || "OpenRouter's model list is unavailable."),
+    h("h2", { style: "margin:22px 0 8px" }, "Real"),
+    data.real.length ? data.real.map(clipCard) : h("p", { class: "muted" }, "No real cards yet."),
+    h("h2", { style: "margin:22px 0 8px" }, "Test runs"), h("p", { class: "muted small" }, "Kept apart: never in the cap, never in the ledger."),
+    data.test.length ? data.test.map(clipCard) : h("p", { class: "muted" }, "No test runs yet."));
+}
+function clipCard(c) {
+  const testCard = c.mode === "test";
+  const approve = () => act(() => api("POST", `/api/clips/${c.id}/approve`, { card_hash: c.card_hash }), testCard ? "Test running (nothing bought)" : "Approved: sending once");
+  const p = c.probe, rq = c.request;
+  const open = ui.clipOpen === c.id || c.status === "card" || ["approved", "submitting", "running"].includes(c.status);
+  const blocked = !testCard && c.status === "card" && (c.cap?.over || !data.keySet);
+  return h("section", { class: `panel clip-card ${testCard ? "test" : "real"} ${c.status}` },
+    h("div", { class: "panel-head" },
+      h("span", { class: `clip-badge ${testCard ? "test" : "real"}` }, testCard ? "TEST — nothing bought" : "REAL"),
+      h("strong", {}, `${rq.model} · ${rq.resolution} · ${rq.duration} s · ${rq.aspect_ratio}${"generate_audio" in rq ? (rq.generate_audio ? " · sound" : " · silent") : " · sound (always)"}`),
+      h("span", { class: `status ${c.status === "completed" ? "ok" : ["unknown", "refused_face", "failed", "refused", "not_sent", "collect_failed"].includes(c.status) ? "no" : ""}` }, CLIP_STATUS[c.status] || c.status),
+      c.job && ["queued", "running"].includes(c.job.status) ? h("span", { class: "job-line", style: "margin:0" }, h("span", { class: "spin" }), c.job.live || "working") : null,
+      h("div", { class: "spacer" }), h("span", { class: "muted small" }, fmtTime(c.created_at)),
+      open ? null : h("button", { class: "ghost", onclick: () => { ui.clipOpen = c.id; render(); } }, "Open")),
+    c.error ? h("div", { class: `conflict ${c.status === "unknown" || c.status === "refused_face" ? "stop" : "notice"}` }, c.error) : null,
+    c.file ? h("div", { class: "clip-film" }, h("video", { src: `/clips/${c.id}`, controls: true, preload: "metadata" }),
+      p ? h("p", { class: "small" }, "What arrived: ", p.error || `${p.seconds} s · ${p.width}×${p.height} · ${p.sound ? "with sound" : "silent"}`,
+        p.error ? "" : h("span", { class: "muted" }, ` (card: ${rq.duration} s · ${c.size.replace("x", "×")} · ${"generate_audio" in rq ? (rq.generate_audio ? "with sound" : "silent") : "with sound"})`)) : null) : null,
+    open ? h("div", {},
+      h("p", { class: "small" }, h("strong", {}, testCard ? "Would send (to the local test transport, never to OpenRouter): " : "Will send, once: "), "POST https://openrouter.ai/api/v1/videos"),
+      h("pre", { class: "clip-json" }, c.display),
+      rq.pictures.length ? h("div", { class: "row", style: "flex-wrap:wrap" }, rq.pictures.map((x) => h("div", { class: "clip-pic on" }, h("img", { src: `/media/${x.image_id}` }), h("div", { class: "small" }, x.role.replace("_", " "))))) : null,
+      h("p", { class: "small" }, "Price at OpenRouter's listed rates: ", c.price_basis, "."),
+      h("p", {}, h("strong", {}, `Maximum: $${c.max_usd.toFixed(2)}`), h("span", { class: "muted small" }, " (listed-rate estimate + 20%, rounded up. OpenRouter can't cap a video job's price and charges its own reported cost, so if the real cost goes above this I'll show it.)"),
+        c.cost_usd != null && !testCard ? h("span", {}, ` · charged: $${c.cost_usd.toFixed(4)}${c.cost_note ? ` (${c.cost_note})` : ""}${c.cost_usd > c.max_usd + 1e-9 ? " — ABOVE THE CARD'S MAXIMUM" : ""}`) : null),
+      testCard ? h("p", { class: "muted small" }, `Test outcome: ${c.scenario}. Not counted against your cap; not in the ledger.`)
+        : c.cap ? h("div", { class: `conflict ${c.cap.over ? "stop" : "info"}` }, c.cap.text) : null,
+      c.status === "card" ? h("div", { class: "row" },
+        h("button", { class: testCard ? "" : "accent", disabled: blocked, onclick: approve }, testCard ? "Run this test (nothing bought)" : `Approve: buy this exact clip, at most $${c.max_usd.toFixed(2)}`),
+        h("span", { class: "muted small" }, blocked ? (!data.keySet ? "OPENROUTER_API_KEY isn't set in .env." : "Over the cap: raise it or make a cheaper card.")
+          : testCard ? "" : "This click approves only this card. Any change means a new card.")) : null,
+      c.status === "collect_failed" ? h("button", { onclick: () => act(() => api("POST", `/api/clips/${c.id}/collect`), "Collecting (reading only, nothing is bought)") }, "Collect again (reads only)") : null,
+      c.log ? h("details", {}, h("summary", { class: "small" }, "Log"), h("pre", { class: "clip-json" }, c.log)) : null) : null);
 }
 
 // ---------- boot ----------

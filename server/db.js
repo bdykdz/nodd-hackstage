@@ -100,6 +100,13 @@ addColumn("ideas", "conversation_id", "TEXT");
 addColumn("treatments", "conversation_id", "TEXT");
 addColumn("costs", "conversation_id", "TEXT");
 db.exec(`
+CREATE TABLE IF NOT EXISTS clips(            -- a card, then (after one click) at most one purchase
+  id TEXT PRIMARY KEY, mode TEXT NOT NULL,   -- 'real' | 'test' (test never touches the cap or the ledger)
+  status TEXT NOT NULL, model TEXT NOT NULL, request TEXT NOT NULL, display TEXT NOT NULL, card_hash TEXT NOT NULL,
+  estimate_usd REAL NOT NULL, max_usd REAL NOT NULL, price_basis TEXT NOT NULL, rates TEXT, size TEXT, scenario TEXT,
+  or_id TEXT, polling_url TEXT, content_url TEXT, cost_usd REAL, cost_note TEXT, ledger_id TEXT, error TEXT,
+  file TEXT, sha256 TEXT, mime TEXT, bytes INTEGER, talent_ids TEXT, log TEXT,
+  created_at TEXT NOT NULL, approved_at TEXT, submitted_at TEXT, finished_at TEXT);
 CREATE TABLE IF NOT EXISTS conversations(
   id TEXT PRIMARY KEY, activation_id TEXT, kind TEXT NOT NULL, parent_id TEXT, parent_seq INTEGER,
   brief_id TEXT, idea_id TEXT, run_id TEXT, extra TEXT, system TEXT, status TEXT NOT NULL,
@@ -109,6 +116,7 @@ CREATE TABLE IF NOT EXISTS messages(
   role TEXT NOT NULL, content TEXT NOT NULL, text TEXT, marker TEXT, note TEXT, created_at TEXT NOT NULL,
   UNIQUE(conversation_id, seq));
 `);
+addColumn("clips", "probe", "TEXT");          // what arrived: seconds, width, height, sound (ffprobe)
 db.exec("UPDATE images SET tool = CASE source WHEN 'upload' THEN 'upload' ELSE 'codex' END WHERE tool IS NULL");
 db.exec("UPDATE images SET kind = CASE source WHEN 'upload' THEN 'upload' ELSE 'sheet' END WHERE kind IS NULL");
 db.exec("UPDATE image_prompts SET kind = 'free' WHERE kind IS NULL");

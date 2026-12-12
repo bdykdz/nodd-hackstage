@@ -1,6 +1,6 @@
 # Nodd: state
 
-_Last updated 2026-12-12 · piece 1: talents · piece 2: avatar craft · piece 3: activations · piece 4: ideas and treatment craft_
+_Last updated 2026-12-12 · piece 1: talents · piece 2: avatar craft · piece 3: activations · piece 4: ideas and treatment craft · piece 5: clips (OpenRouter video)_
 
 **How films are made:** [docs/way.md](docs/way.md) (the user's text; one line changed at their request: every Claude call goes through the Anthropic API, OpenRouter is for video only). It wins over later prompts unless the user says otherwise.
 **Craft notes:** [docs/craft/avatars.md](docs/craft/avatars.md) and [docs/craft/ideas.md](docs/craft/ideas.md) (both unchanged). The prompts marked "exactly" are in `server/prompts.js` word for word; the smoke test checks them against the docs. The craft notes at the end of ideas.md are saved one per file in `docs/craft/notes/`. Models open notes (avatar builder: an `open_notes` tool; treatment author: `@@READ`); notes are never pasted into instructions.
@@ -10,7 +10,7 @@ _Last updated 2026-12-12 · piece 1: talents · piece 2: avatar craft · piece 3
 ```bash
 npm install          # once; the only dependency is @anthropic-ai/sdk
 npm start            # listens on http://127.0.0.1:4317 (PORT / HOST); public at PUBLIC_URL
-node test/smoke.mjs  # 51 checks on a throwaway data folder; --codex <png> adds a real Codex edit (53)
+node test/smoke.mjs  # 64 checks on a throwaway data folder; --codex <png> adds a real Codex edit (66)
 ```
 
 The public address is `PUBLIC_URL` in `.env` (now `https://nodd.bdycot.com`). Keys live in `.env` (git-ignored): `ANTHROPIC_API_KEY` (set), `OPENROUTER_API_KEY` and `ELEVENLABS_API_KEY` (empty, not used yet).
@@ -95,17 +95,34 @@ They never reach the page or Codex. All data is in `data/` (SQLite `nodd.db` and
   - a food brief came out clear, then gave 16 beginnings and a treatment containing both required items.
   - The run cost about $0.43 of Claude.
 
+## Clips (piece 5, OpenRouter video)
+
+- **Clips page:** prompt (sent exactly as typed), model, resolution, seconds, shape, sound, and pictures (reference, first frame or last frame) picked from the talents' galleries.
+- **Models:** `google/gemini-omni-1.2-flash` (3–15 s, 360p/720p/1080p/4K, 16:9 or 9:16, always with sound, $0.0232/s at 360p, $0.0695/s at 720p, $0.1043/s at 1080p, $0.2085/s at 4K) and `bytedance/seedance-2.5` (4–30 s, 480p/720p/1080p, six shapes, sound optional, tokens = width × height × seconds × 24 / 1024 at $10.70 per million, $11.70 at 1080p, so 480p 16:9 is $0.1028/s). Limits and prices are read live from `GET /api/v1/videos/models` when a card is made, and the rates are stored with the card.
+- **The card** shows the exact JSON for `POST https://openrouter.ai/api/v1/videos`. Pictures appear as placeholders with id, size and SHA-256; they are sent as base64 data URLs. It also shows the arithmetic, the **maximum** (listed-rate estimate + 20%, rounded up to the cent) and the cap line. A card never changes; its hash must come back with the click. One click approves it once, and a second click is refused.
+- **Why the 20% margin:** OpenRouter has no price cap for a video job and settles at its own reported cost (`usage.cost`). If the charge goes above a card's maximum, the card says so in capitals.
+- **Cap:** a total in USD that you set. It counts real clips at their charged cost, or at the card's maximum while held or unknown. No cap means nothing real can be approved, and a card that would go over it can't be approved.
+- **Sent at most once, never retried:** the status is saved as "submitting" before anything leaves.
+  - A 4xx refusal is not billed (OpenRouter's docs).
+  - A timeout, a 5xx, an answer without an id, or a restart during sending counts as **bought** at the card's maximum, goes into the ledger, and is never sent again.
+  - Polling and downloading are only reads and resume after a restart (tested: a film being made was collected after a kill; a kill during sending became "counted as bought").
+- **Faces:** a talent's picture is sent only if an active consent names OpenRouter, checked again at the click and at sending, with the hash. A refusal about a real person or face stops with "The provider refused a face"; nothing is worked around (Seedance refuses pictures that may show a real person).
+- **What arrived:** each film is saved write-once with its hash in `data/clips/`, served with byte ranges, and checked with ffprobe (length, pixel size, sound) next to what the card asked for.
+- **Test mode:** a separate fake transport returns `test/fixtures/test-clip.mp4` (made by `test/make-test-clip.sh`). It can play out each outcome: film arrives, send times out, server error, no id, face refused, job fails. Test clips live in `data/test-clips/` and never touch the cap or the ledger.
+
 ## Image tools and what they cost
 
 - **Codex CLI 0.177.1, signed in with ChatGPT.** No extra cost; it uses the plan's limits. It runs `codex exec --json --skip-git-repo-check -s read-only` from an empty folder under `.cache/codex-runs/`, with no `OPENAI_*` or other API keys in its environment and stdin closed. References are passed as `-i`. The output is read from `~/.codex/generated_images/<thread_id>/` and copied into `data/media/`. About 2 minutes per picture, 1536×1024.
 - **agy (Antigravity CLI 1.5.30), for Nano Banana.** Wired in (`server/agy.js`) but **unavailable**: for the `deploy` user, `agy usage` says "Please sign in" and `~/.config/antigravity/` doesn't exist. T3's own Antigravity provider shows a Google login, but the CLI doesn't see it. Once `agy usage` answers, someone must read it, confirm a picture costs nothing extra, and record that (setting `agy.free_verified`). Only then can it be chosen. The draw call (`agy -p … --output-format stream-json`, references copied into an empty folder, the picture picked up from that folder or agy's `brain/`) is **untested**.
-- **No paid image service is used**, so nothing in piece 1 needs a purchase click.
+- **No paid image service is used.** The only purchases are video clips, each approved by your click on its card.
 
 ## What's shaky
 
 - **The author has never asked a reader, or a question, by itself in testing** (three runs, all straight to `@@TREATMENT`). Readers it calls itself are tested only from seeded conversations; readers you call are tested for real.
 - **The Beginnings and Treatment prompts say "In Romanian" / "Write the treatment in Romanian"** whatever the brief's language field says, because they are your exact texts.
 - **The viewer's language varies** (its prompt names none): English once, Romanian once.
+- **No real clip has been bought yet:** `OPENROUTER_API_KEY` is empty and no cap is set. The real send, poll and download path has only run against the test transport.
+- **The test clip doesn't match its card** (it's always 4 s, 640×360). The "What arrived" line shows the difference, which is how a real mismatch would look.
 - **Ideas made in piece 3** (the old 4×4 run on the test copy) keep their "Uses:" DNA lines; new beginnings have none.
 - **Word files (.docx) can't be uploaded yet**; text, PDF and pictures can.
 - **Category comparison is literal** ("telecom" = "Telecom"). Different words for the same market rely on Claude's reading, which shows them as "possible" or "conflict".

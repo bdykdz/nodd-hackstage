@@ -9,7 +9,7 @@ const ROOT = path.resolve(import.meta.dirname, "..");
 const DATA = path.join(ROOT, ".cache", "test-data");
 fs.rmSync(DATA, { recursive: true, force: true });
 const PORT = 4391, B = `http://127.0.0.1:${PORT}`;
-const srv = spawn("node", ["server/index.js"], { cwd: ROOT, env: { ...process.env, PORT, NODD_DATA: DATA }, stdio: ["ignore", "pipe", "inherit"] });
+const srv = spawn("node", ["server/index.js"], { cwd: ROOT, env: { ...process.env, PORT, NODD_DATA: DATA, NODD_VIDEO_MODELS: "test/fixtures/video-models.json", OPENROUTER_API_KEY: "dummy-smoke-never-sent" }, stdio: ["ignore", "pipe", "inherit"] });
 await new Promise((r) => srv.stdout.on("data", (d) => String(d).includes("running") && r()));
 
 const call = async (m, p, body) => {
@@ -163,6 +163,41 @@ try {
   check("only the critic or the cold viewer can be run on a version", r.status === 400);
   r = await call("POST", `/api/treatments/${mine.id}/send`, { note: "x" });
   check("a version written from scratch has no author conversation to send into", r.status === 400 && /from scratch/.test(r.body.error));
+
+  // --- clips: test mode end to end; real cards refused before anything is sent (the cap here never allows a send)
+  const V = await import("../server/clips.js");
+  const vm = JSON.parse(fs.readFileSync(path.join(ROOT, "test/fixtures/video-models.json"))).data;
+  const sd = V.priceOf(vm.find((m) => m.id === "bytedance/seedance-2.5"), { resolution: "480p", aspect_ratio: "16:9", duration: 4, sound: true });
+  check("Seedance price: width × height × seconds × 24 / 1024 tokens", Math.abs(sd.usd - (854 * 480 * 4 * 24 / 1024) * Number(vm.find((m) => m.id === "bytedance/seedance-2.5").pricing_skus.video_tokens)) < 1e-9);
+  const om = V.priceOf(vm.find((m) => m.id === "google/gemini-omni-1.2-flash"), { resolution: "360p", aspect_ratio: "16:9", duration: 3, sound: true });
+  check("Gemini Omni price: per second at the resolution's rate", /duration_seconds_with_audio_360p/.test(om.basis));
+  const omni = { model: "google/gemini-omni-1.2-flash", prompt: "A test.", resolution: "360p", aspect_ratio: "16:9", duration: 3, sound: true };
+  r = await call("POST", "/api/clips/cards", { ...omni, sound: false });
+  check("a model that always makes sound can't be asked for silence", r.status === 400);
+  const realPic = (await call("GET", `/api/talents/${real.id}`)).body.images[0];
+  r = await call("POST", "/api/clips/cards", { ...omni, pictures: [{ image_id: realPic.id, role: "reference" }] });
+  check("a real talent's picture needs consent naming OpenRouter", r.status === 403 && /OpenRouter/.test(r.body.error), r.body?.error);
+  let tc = (await call("POST", "/api/clips/cards", { ...omni, mode: "test", scenario: "ok" })).body;
+  r = await call("POST", `/api/clips/${tc.id}/approve`, { card_hash: tc.card_hash });
+  const r2 = await call("POST", `/api/clips/${tc.id}/approve`, { card_hash: tc.card_hash });
+  check("one click approves a card once", r.status === 200 && r2.status === 409);
+  let clips;
+  for (let i = 0; i < 40; i++) { await new Promise((res) => setTimeout(res, 500)); clips = (await call("GET", "/api/clips")).body; if (clips.test[0].status === "completed") break; }
+  check("test mode ends in a playing film, checked by ffprobe", clips.test[0].status === "completed" && clips.test[0].probe?.seconds > 0, JSON.stringify(clips.test[0].probe));
+  check("test runs never touch the cap or the ledger", clips.committed === 0 && clips.spent === 0);
+  const film = await fetch(`${B}/clips/${tc.id}`, { headers: { range: "bytes=0-99" } });
+  check("the film is served in byte ranges", film.status === 206 && (await film.arrayBuffer()).byteLength === 100);
+  let rc = (await call("POST", "/api/clips/cards", omni)).body;
+  check("a real card shows the cap and the maximum", rc.mode === "real" && rc.status === "card" && rc.max_usd >= rc.estimate_usd && rc.cap.over === true);
+  r = await call("POST", `/api/clips/${rc.id}/approve`, { card_hash: rc.card_hash });
+  check("no buying without a cap", r.status === 409 && /cap/.test(r.body.error));
+  await call("PUT", "/api/clips/cap", { usd: 0.01 });
+  r = await call("POST", `/api/clips/${rc.id}/approve`, { card_hash: rc.card_hash });
+  check("a card over the cap can't be approved", r.status === 409 && /over your cap/.test(r.body.error));
+  r = await call("POST", `/api/clips/${rc.id}/approve`, { card_hash: "something else" });
+  check("approval must name the card that was shown", r.status === 409);
+  clips = (await call("GET", "/api/clips")).body;
+  check("nothing real was sent", clips.real.every((c) => c.status === "card") && clips.spent === 0);
 
   // --- optional: one real Codex edit with a reference picture
   if (process.argv.includes("--codex")) {
