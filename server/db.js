@@ -117,6 +117,25 @@ CREATE TABLE IF NOT EXISTS messages(
   UNIQUE(conversation_id, seq));
 `);
 addColumn("clips", "probe", "TEXT");          // what arrived: seconds, width, height, sound (ffprobe)
+// docs/craft/video-api.md: references only, JPEG q96, an approval code over the exact body, takes, held money.
+for (const [c, t] of [["take", "INTEGER"], ["body_sha256", "TEXT"], ["send_key", "TEXT"], ["approval_code", "TEXT"], ["sent", "TEXT"],
+  ["film_id", "TEXT"], ["shot_name", "TEXT"], ["record_usd", "REAL"], ["record", "TEXT"], ["settled_by", "TEXT"]]) addColumn("clips", c, t);
+// docs/craft/director.md: per-film settings and pictures, the director's requests and its hand-over.
+addColumn("activations", "film", "TEXT");     // JSON {model, seconds, aspect_ratio, resolution, sound, seed, missing}
+db.exec(`
+CREATE TABLE IF NOT EXISTS sent_pictures(     -- the JPEG (q96) a picture is sent as, stored once with its hash
+  image_id TEXT NOT NULL, image_sha256 TEXT NOT NULL, file TEXT NOT NULL, sha256 TEXT NOT NULL, bytes INTEGER NOT NULL,
+  width INTEGER, height INTEGER, created_at TEXT NOT NULL, PRIMARY KEY(image_id, image_sha256));
+CREATE TABLE IF NOT EXISTS film_pictures(     -- pictures chosen for a film: name, the preparer's note, avatar, stand-in
+  id TEXT PRIMARY KEY, activation_id TEXT NOT NULL, image_id TEXT NOT NULL, name TEXT NOT NULL, note TEXT,
+  avatar INTEGER NOT NULL DEFAULT 0, stand_in INTEGER NOT NULL DEFAULT 0, sort REAL NOT NULL, created_at TEXT NOT NULL, deleted_at TEXT);
+CREATE TABLE IF NOT EXISTS shots(             -- each @@SHOOT, as the director wrote it (same name later replaces it)
+  id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, seq INTEGER NOT NULL, name TEXT NOT NULL, settings TEXT NOT NULL,
+  pictures TEXT NOT NULL, prompt TEXT NOT NULL, raw TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(conversation_id, seq, name));
+CREATE TABLE IF NOT EXISTS films(             -- a director's hand-over (@@FILM): its JSON and the requests as they stood
+  id TEXT PRIMARY KEY, activation_id TEXT NOT NULL, conversation_id TEXT NOT NULL UNIQUE, treatment_id TEXT, model TEXT NOT NULL,
+  film TEXT, raw TEXT NOT NULL, shots TEXT NOT NULL, issues TEXT, created_at TEXT NOT NULL);
+`);
 db.exec("UPDATE images SET tool = CASE source WHEN 'upload' THEN 'upload' ELSE 'codex' END WHERE tool IS NULL");
 db.exec("UPDATE images SET kind = CASE source WHEN 'upload' THEN 'upload' ELSE 'sheet' END WHERE kind IS NULL");
 db.exec("UPDATE image_prompts SET kind = 'free' WHERE kind IS NULL");

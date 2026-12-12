@@ -9,7 +9,7 @@ const ROOT = path.resolve(import.meta.dirname, "..");
 const DATA = path.join(ROOT, ".cache", "test-data");
 fs.rmSync(DATA, { recursive: true, force: true });
 const PORT = 4391, B = `http://127.0.0.1:${PORT}`;
-const srv = spawn("node", ["server/index.js"], { cwd: ROOT, env: { ...process.env, PORT, NODD_DATA: DATA, NODD_VIDEO_MODELS: "test/fixtures/video-models.json", OPENROUTER_API_KEY: "dummy-smoke-never-sent" }, stdio: ["ignore", "pipe", "inherit"] });
+const srv = spawn("node", ["server/index.js"], { cwd: ROOT, env: { ...process.env, PORT, NODD_DATA: DATA, NODD_VIDEO_MODELS: "test/fixtures/video-models.json", OPENROUTER_API_KEY: "dummy-smoke-never-sent", NODD_FAKE_OPENROUTER: "1" }, stdio: ["ignore", "pipe", "inherit"] });
 await new Promise((r) => srv.stdout.on("data", (d) => String(d).includes("running") && r()));
 
 const call = async (m, p, body) => {
@@ -171,33 +171,105 @@ try {
   check("Seedance price: width × height × seconds × 24 / 1024 tokens", Math.abs(sd.usd - (854 * 480 * 4 * 24 / 1024) * Number(vm.find((m) => m.id === "bytedance/seedance-2.5").pricing_skus.video_tokens)) < 1e-9);
   const om = V.priceOf(vm.find((m) => m.id === "google/gemini-omni-1.2-flash"), { resolution: "360p", aspect_ratio: "16:9", duration: 3, sound: true });
   check("Gemini Omni price: per second at the resolution's rate", /duration_seconds_with_audio_360p/.test(om.basis));
+  const goodPng = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAMCAIAAADkharWAAAAF0lEQVR4nGOs6FnAQApgIkn1qIYRpAEA30kBvOZM8kUAAAAASUVORK5CYII="; // a valid 16×12 PNG (the 2×2 one above is truncated, which Pillow rightly refuses)
+  const good = (await call("POST", `/api/talents/${syn.id}/images`, { dataUrl: `data:image/png;base64,${goodPng}` })).body;
   const omni = { model: "google/gemini-omni-1.2-flash", prompt: "A test.", resolution: "360p", aspect_ratio: "16:9", duration: 3, sound: true };
+  const wait = async (id, done) => { let c; for (let i = 0; i < 60; i++) { await new Promise((res) => setTimeout(res, 400)); const all = (await call("GET", "/api/clips")).body; c = [...all.real, ...all.test].find((x) => x.id === id); if (done(c)) break; } return c; };
   r = await call("POST", "/api/clips/cards", { ...omni, sound: false });
   check("a model that always makes sound can't be asked for silence", r.status === 400);
+  r = await call("POST", "/api/clips/cards", { ...omni, duration: "" });
+  check("no seconds, no card (seconds set the price)", r.status === 400 && /no seconds/.test(r.body.error));
   const realPic = (await call("GET", `/api/talents/${real.id}`)).body.images[0];
-  r = await call("POST", "/api/clips/cards", { ...omni, pictures: [{ image_id: realPic.id, role: "reference" }] });
+  r = await call("POST", "/api/clips/cards", { ...omni, pictures: [{ image_id: realPic.id }] });
   check("a real talent's picture needs consent naming OpenRouter", r.status === 403 && /OpenRouter/.test(r.body.error), r.body?.error);
-  let tc = (await call("POST", "/api/clips/cards", { ...omni, mode: "test", scenario: "ok" })).body;
-  r = await call("POST", `/api/clips/${tc.id}/approve`, { card_hash: tc.card_hash });
-  const r2 = await call("POST", `/api/clips/${tc.id}/approve`, { card_hash: tc.card_hash });
+  r = await call("POST", "/api/clips/cards", { ...omni, pictures: [{ image_id: fresh.image, role: "first_frame" }] });
+  check("pictures go as references only, never as a frame", r.status === 400 && /references only/.test(r.body.error));
+  r = await call("POST", "/api/clips/cards", { model: "google/gemini-omni-1.2-flash", prompt: "Defaults.", duration: 3 });
+  check("defaults are 720p, 9:16, sound on, no seed", r.status === 200 && r.body.request.resolution === "720p" && r.body.request.aspect_ratio === "9:16" && !("seed" in JSON.parse(r.body.display)), r.body?.error);
+  r = await call("POST", "/api/clips/cards", { ...omni, seed: 7, mode: "test" });
+  check("a seed can be set per card", r.status === 200 && JSON.parse(r.body.display).seed === 7);
+  const pics = [{ image_id: good.image, name: "sheet B" }];
+  let tc = (await call("POST", "/api/clips/cards", { ...omni, mode: "test", scenario: "ok", pictures: pics.slice(0, 1) })).body;
+  const shown = JSON.parse(tc.display);
+  check("the picture is sent as a JPEG reference, named on the card by name, size and sha256",
+    shown.input_references?.length === 1 && !shown.frame_images && /^<sheet B · image\/jpeg q96 · [\d,]+ bytes · sha256 [0-9a-f]{64}>$/.test(shown.input_references[0].image_url.url) && tc.request.pictures[0].jpeg_sha256, tc.display);
+  r = await call("POST", `/api/clips/${tc.id}/approve`, { code: "0".repeat(64) });
+  check("approval must carry the card's code", r.status === 409 && /code/.test(r.body.error));
+  r = await call("POST", `/api/clips/${tc.id}/approve`, { code: tc.approval_code });
+  const r2 = await call("POST", `/api/clips/${tc.id}/approve`, { code: tc.approval_code });
   check("one click approves a card once", r.status === 200 && r2.status === 409);
-  let clips;
-  for (let i = 0; i < 40; i++) { await new Promise((res) => setTimeout(res, 500)); clips = (await call("GET", "/api/clips")).body; if (clips.test[0].status === "completed") break; }
-  check("test mode ends in a playing film, checked by ffprobe", clips.test[0].status === "completed" && clips.test[0].probe?.seconds > 0, JSON.stringify(clips.test[0].probe));
+  let c1 = await wait(tc.id, (c) => c?.status === "completed");
+  check("test mode ends in a playing film, checked by ffprobe", c1.status === "completed" && c1.probe?.seconds > 0, JSON.stringify(c1.probe));
+  const sentRec = JSON.parse(fs.readFileSync(path.join(DATA, "test-clips", `${tc.id}.request.json`), "utf8"));
+  check("what was sent is kept next to the clip, pictures replaced by name, size and sha256", sentRec.body_sha256 === tc.body_sha256 && !JSON.stringify(sentRec).includes("base64,"));
+  let clips = (await call("GET", "/api/clips")).body;
   check("test runs never touch the cap or the ledger", clips.committed === 0 && clips.spent === 0);
   const film = await fetch(`${B}/clips/${tc.id}`, { headers: { range: "bytes=0-99" } });
   check("the film is served in byte ranges", film.status === 206 && (await film.arrayBuffer()).byteLength === 100);
+  r = await call("POST", "/api/clips/cards", { ...omni, mode: "test", scenario: "ok", pictures: pics.slice(0, 1) });
+  check("the same request and take can't be bought twice", r.status === 409 && /take 2/.test(r.body.error), r.body?.error);
+  r = await call("POST", "/api/clips/cards", { ...omni, mode: "test", scenario: "ok", pictures: pics.slice(0, 1), take: 2 });
+  check("a second take needs its own number, and gets its own code", r.status === 200 && r.body.take === 2 && r.body.approval_code !== tc.approval_code);
+  // real cards: here OpenRouter is replaced by the fake transport (NODD_FAKE_OPENROUTER), so nothing leaves the machine
   let rc = (await call("POST", "/api/clips/cards", omni)).body;
   check("a real card shows the cap and the maximum", rc.mode === "real" && rc.status === "card" && rc.max_usd >= rc.estimate_usd && rc.cap.over === true);
-  r = await call("POST", `/api/clips/${rc.id}/approve`, { card_hash: rc.card_hash });
+  r = await call("POST", `/api/clips/${rc.id}/approve`, { code: rc.approval_code });
   check("no buying without a cap", r.status === 409 && /cap/.test(r.body.error));
   await call("PUT", "/api/clips/cap", { usd: 0.01 });
-  r = await call("POST", `/api/clips/${rc.id}/approve`, { card_hash: rc.card_hash });
+  r = await call("POST", `/api/clips/${rc.id}/approve`, { code: rc.approval_code });
   check("a card over the cap can't be approved", r.status === 409 && /over your cap/.test(r.body.error));
-  r = await call("POST", `/api/clips/${rc.id}/approve`, { card_hash: "something else" });
-  check("approval must name the card that was shown", r.status === 409);
+  await call("PUT", "/api/clips/cap", { usd: rc.max_usd * 1.5 });
+  const rc2 = (await call("POST", "/api/clips/cards", { ...omni, prompt: "Another test." })).body;
+  const both = await Promise.all([rc, rc2].map((c) => call("POST", `/api/clips/${c.id}/approve`, { code: c.approval_code })));
+  check("two clicks at once can't both pass the cap", both.filter((x) => x.status === 200).length === 1 && both.some((x) => x.status === 409 && /over your cap/.test(x.body.error)), JSON.stringify(both.map((x) => x.status)));
+  const boughtId = both[0].status === 200 ? rc.id : rc2.id;
   clips = (await call("GET", "/api/clips")).body;
-  check("nothing real was sent", clips.real.every((c) => c.status === "card") && clips.spent === 0);
+  check("an approved clip is written down at its maximum at once", Math.abs(clips.committed - rc.max_usd) < 1e-9);
+  c1 = await wait(boughtId, (c) => c?.status === "completed" && c.cost_usd != null);
+  clips = (await call("GET", "/api/clips")).body;
+  check("then the provider's record replaces the maximum", Math.abs(c1.cost_usd - Number(rc.estimate_usd.toFixed(6))) < 1e-9 && Math.abs(clips.committed - c1.cost_usd) < 1e-9 && /generation record/.test(c1.cost_note), `${c1.cost_usd} ${c1.cost_note}`);
+  await call("PUT", "/api/clips/cap", { usd: 5 });
+  const rf = (await call("POST", "/api/clips/cards", { ...omni, prompt: "Fails.", scenario: "job_failed_unpriced" })).body;
+  await call("POST", `/api/clips/${rf.id}/approve`, { code: rf.approval_code });
+  const cf = await wait(rf.id, (c) => c?.status === "failed" && c.job?.status === "done");
+  check("a failure without a price stays held at its maximum", cf.held === true && cf.cost_usd == null && Math.abs((await call("GET", "/api/clips")).body.committed - (c1.cost_usd + rf.max_usd)) < 1e-9, JSON.stringify({ held: cf.held, cost: cf.cost_usd, st: cf.status }));
+  r = await call("POST", `/api/clips/${rf.id}/settle`, { usd: 0 });
+  check("until I settle it", r.status === 200 && r.body.cost_usd === 0 && !r.body.held && Math.abs((await call("GET", "/api/clips")).body.committed - c1.cost_usd) < 1e-9);
+  const ru = (await call("POST", "/api/clips/cards", { ...omni, prompt: "Unclear.", scenario: "server_error" })).body;
+  await call("POST", `/api/clips/${ru.id}/approve`, { code: ru.approval_code });
+  const cu = await wait(ru.id, (c) => c?.status === "unknown");
+  check("an unclear answer counts as bought: held at the maximum", cu.held === true && /Counted as bought/.test(cu.error));
+  r = await call("POST", `/api/clips/${rc.id === boughtId ? rc2.id : rc.id}/approve`, { code: "something else" });
+  check("approval must name the card that was shown", r.status === 409);
+
+  // --- the director (docs/craft/director.md): exact texts, notes, moves
+  const DIR = await import(path.join(ROOT, "server/director.js"));
+  const ddoc = fs.readFileSync(path.join(ROOT, "docs/craft/director.md"), "utf8");
+  check("the director's system prompt is the doc's, exactly", ddoc.split("## System prompt, exactly\n\n")[1].split("\n\n## The opening message")[0] === P.DIRECTOR_SYSTEM);
+  const dnotes = fs.readdirSync(path.join(ROOT, "docs/craft/director-notes")).map((f) => fs.readFileSync(path.join(ROOT, "docs/craft/director-notes", f), "utf8"));
+  check("each director craft note is saved as written, one per file", dnotes.length === 17 && dnotes.every((n) => ddoc.includes(n.trim())));
+  const reply = "Thinking.\n**@@SHOOT the-one**\nseconds: 12\nshape: 9:16\nresolution: 720p\nsound: on\npictures: sheet B, “avatar”\n\nFirst line of the prompt.\n\n  Indented, kept.\n@@READ Time\n`@@FILM`\n{\"order\": [\"the-one\"]}";
+  const mv = DIR.parseMoves(reply);
+  check("moves: a line matching the pattern, each running to the next", mv.map((x) => x.kind).join(" ") === "SHOOT READ FILM");
+  const sh = DIR.parseShoot(mv[0]);
+  check("@@SHOOT: settings until the first line that isn't one, then the prompt verbatim", sh.name === "the-one" && sh.settings.seconds === 12 && sh.settings.sound === true && sh.settings.pictures.join("|") === "sheet B|avatar" && sh.prompt === "First line of the prompt.\n\n  Indented, kept.");
+  check("@@SHOOT without seconds has none (it's asked, never defaulted)", DIR.parseShoot(DIR.parseMoves("@@SHOOT x\nshape: 9:16\n\nP")[0]).settings.seconds === undefined);
+  r = await call("PUT", `/api/activations/${actId}/film`, { model: "bytedance/seedance-2.5", seconds: 2 });
+  check("per-film settings are checked against the model", r.status === 400);
+  r = await call("PUT", `/api/activations/${actId}/film`, { model: "bytedance/seedance-2.5", seconds: 12, aspect_ratio: "9:16", missing: "a product photo" });
+  check("per-film settings are saved", r.status === 200 && r.body.seconds === 12 && r.body.missing[0] === "a product photo");
+  r = await call("POST", `/api/activations/${actId}/film/pictures`, { image_id: good.image, name: "a, b" });
+  check("a picture's name can't hold a comma", r.status === 400);
+  r = await call("POST", `/api/activations/${actId}/film/pictures`, { image_id: good.image, name: "sheet B", note: "who he is", avatar: true });
+  check("a picture is chosen for the film with a name and a note", r.status === 200 && r.body.avatar === 1);
+  r = await call("POST", `/api/activations/${actId}/film/pictures`, { image_id: good.image, name: "Sheet b" });
+  check("picture names are unique in a film", r.status === 409);
+  r = await call("GET", `/api/activations/${actId}/director/preview?treatment_id=${mine.id}`);
+  const op = r.body.text || "";
+  const at = (s) => op.indexOf(s);
+  check("the opening message is in the doc's order", r.status === 200 && at("Today's date is") === 0 && at("THE TREATMENT: my own\n\nmy own") > 0 && at("THE TREATMENT") < at("REQUIRED") && at("REQUIRED") < at("THE TALENT") && at("THE TALENT") < at("Picture “sheet B”: the talent's avatar for this film")
+    && at("Picture “sheet B”") < at("WANTED AND DOESN'T EXIST:\n- a product photo") && at("WANTED") < at("THE VIDEO MODEL: bytedance/seedance-2.5") && at("THE VIDEO MODEL") < at("The craft notes you can open with @@READ:\n- ") && op.includes("Exact line.  Two spaces.")
+    && op.includes("The owner has fixed the length: 12 seconds.") && op.includes("The owner has fixed the shape: 9:16."), op.slice(0, 3000));
 
   // --- optional: one real Codex edit with a reference picture
   if (process.argv.includes("--codex")) {

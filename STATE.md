@@ -1,6 +1,6 @@
 # Nodd: state
 
-_Last updated 2026-12-12 · piece 1: talents · piece 2: avatar craft · piece 3: activations · piece 4: ideas and treatment craft · piece 5: clips (OpenRouter video)_
+_Last updated 2026-12-12 · piece 1: talents · piece 2: avatar craft · piece 3: activations · piece 4: ideas and treatment craft · piece 5: clips (OpenRouter video) · piece 6: clips to video-api.md, and the director_
 
 **How films are made:** [docs/way.md](docs/way.md) (the user's text; one line changed at their request: every Claude call goes through the Anthropic API, OpenRouter is for video only). It wins over later prompts unless the user says otherwise.
 **Craft notes:** [docs/craft/avatars.md](docs/craft/avatars.md) and [docs/craft/ideas.md](docs/craft/ideas.md) (both unchanged). The prompts marked "exactly" are in `server/prompts.js` word for word; the smoke test checks them against the docs. The craft notes at the end of ideas.md are saved one per file in `docs/craft/notes/`. Models open notes (avatar builder: an `open_notes` tool; treatment author: `@@READ`); notes are never pasted into instructions.
@@ -10,7 +10,7 @@ _Last updated 2026-12-12 · piece 1: talents · piece 2: avatar craft · piece 3
 ```bash
 npm install          # once; the only dependency is @anthropic-ai/sdk
 npm start            # listens on http://127.0.0.1:4317 (PORT / HOST); public at PUBLIC_URL
-node test/smoke.mjs  # 64 checks on a throwaway data folder; --codex <png> adds a real Codex edit (66)
+node test/smoke.mjs  # 89 checks on a throwaway data folder (no Claude, nothing leaves the machine); --codex <png> adds a real Codex edit (91)
 ```
 
 The public address is `PUBLIC_URL` in `.env` (now `https://nodd.bdycot.com`). Keys live in `.env` (git-ignored): `ANTHROPIC_API_KEY` (set), `OPENROUTER_API_KEY` and `ELEVENLABS_API_KEY` (empty, not used yet).
@@ -95,20 +95,34 @@ They never reach the page or Codex. All data is in `data/` (SQLite `nodd.db` and
   - a food brief came out clear, then gave 16 beginnings and a treatment containing both required items.
   - The run cost about $0.43 of Claude.
 
-## Clips (piece 5, OpenRouter video)
+## Clips (OpenRouter video, built to docs/craft/video-api.md)
 
-- **Clips page:** prompt (sent exactly as typed), model, resolution, seconds, shape, sound, and pictures (reference, first frame or last frame) picked from the talents' galleries.
-- **Models:** `google/gemini-omni-1.2-flash` (3–15 s, 360p/720p/1080p/4K, 16:9 or 9:16, always with sound, $0.0232/s at 360p, $0.0695/s at 720p, $0.1043/s at 1080p, $0.2085/s at 4K) and `bytedance/seedance-2.5` (4–30 s, 480p/720p/1080p, six shapes, sound optional, tokens = width × height × seconds × 24 / 1024 at $10.70 per million, $11.70 at 1080p, so 480p 16:9 is $0.1028/s). Limits and prices are read live from `GET /api/v1/videos/models` when a card is made, and the rates are stored with the card.
-- **The card** shows the exact JSON for `POST https://openrouter.ai/api/v1/videos`. Pictures appear as placeholders with id, size and SHA-256; they are sent as base64 data URLs. It also shows the arithmetic, the **maximum** (listed-rate estimate + 20%, rounded up to the cent) and the cap line. A card never changes; its hash must come back with the click. One click approves it once, and a second click is refused.
-- **Why the 20% margin:** OpenRouter has no price cap for a video job and settles at its own reported cost (`usage.cost`). If the charge goes above a card's maximum, the card says so in capitals.
-- **Cap:** a total in USD that you set. It counts real clips at their charged cost, or at the card's maximum while held or unknown. No cap means nothing real can be approved, and a card that would go over it can't be approved.
-- **Sent at most once, never retried:** the status is saved as "submitting" before anything leaves.
-  - A 4xx refusal is not billed (OpenRouter's docs).
-  - A timeout, a 5xx, an answer without an id, or a restart during sending counts as **bought** at the card's maximum, goes into the ledger, and is never sent again.
-  - Polling and downloading are only reads and resume after a restart (tested: a film being made was collected after a kill; a kill during sending became "counted as bought").
-- **Faces:** a talent's picture is sent only if an active consent names OpenRouter, checked again at the click and at sending, with the hash. A refusal about a real person or face stops with "The provider refused a face"; nothing is worked around (Seedance refuses pictures that may show a real person).
-- **What arrived:** each film is saved write-once with its hash in `data/clips/`, served with byte ranges, and checked with ffprobe (length, pixel size, sound) next to what the card asked for.
-- **Test mode:** a separate fake transport returns `test/fixtures/test-clip.mp4` (made by `test/make-test-clip.sh`). It can play out each outcome: film arrives, send times out, server error, no id, face refused, job fails. Test clips live in `data/test-clips/` and never touch the cap or the ledger.
+- **Defaults, not requirements:** 720p, 9:16, sound on, no seed, take 1. docs/way.md now says so (your change). Any card, and any film (its settings on the activation), can change them within the model's limits.
+- **Clips page:** prompt (sent exactly as typed), model, resolution, seconds, shape, sound, seed, take, and reference pictures clicked in the order the model gets them.
+- **Models:** `google/gemini-omni-1.2-flash` (3–15 s, 360p/720p/1080p/4K, 16:9 or 9:16, always with sound, $0.0695/s at 720p, $0.1043/s at 1080p) and `bytedance/seedance-2.5` (4–30 s, 480p/720p/1080p, six shapes, sound on or off, tokens = width × height × seconds × 24 / 1024 at $10.70 per million, $11.70 at 1080p, so 720p 9:16 is $0.2311/s and 15 s cost $3.47). Limits and prices are read live from `GET /api/v1/videos/models` (re-checked 2026-12-12: unchanged since the morning).
+- **Pictures are references only** (`input_references`, in the listed order; never `frame_images`), converted once from PNG to JPEG quality 96 with Pillow (`.cache/py`), stored write-once in `data/media/sent/` with their own hash and refused if changed. Picture limits from video-api.md: Omni 6, Seedance 30. Omni gets no provider option (see "What's shaky").
+- **The card** shows the full prompt, the pictures as thumbnails in order, the settings, the exact JSON body (each picture replaced by its name, size and sha256), the arithmetic, the **maximum** (estimate + 20%, rounded up to the cent), the cap line and the **approval code**: a hash of the address, the model, the exact body (with the real picture bytes), the maximum and the take. The click must bring the code back; before sending, the body is rebuilt and must hash the same.
+- **Takes:** a request is recorded by its body hash and take. The same body and take can't be carded or bought twice; another take needs its own number, card and click.
+- **Under one lock** (`BEGIN IMMEDIATE`): the cap is checked, the card's maximum is written into the ledger as spent, the card becomes approved. Two clicks at once can't both pass the cap (tested).
+- **Sent at most once, never retried.** The exact bytes sent are kept next to the clip as `<clip>.request.json` (pictures replaced by name, size and sha256). A 4xx refusal releases the hold (not billed). A timeout, a 5xx, no id, or a restart while sending: **counted as bought**, held at the maximum, never sent again.
+- **The real price** comes from OpenRouter's generation record (`GET /api/v1/generation?id=…`, free; checked on the first real clip: $0.069516), else from the poll's `usage.cost`. A failure or unclear answer without a price **stays held at its maximum** until the record has a price ("Read OpenRouter's record") or you settle it by hand ("Settle at $…").
+- **Polling** starts at 15 s and grows by half each time, to at most a minute; it resumes after a restart.
+- **Account (free reads):** the Clips page shows the key's usage and limit (`/api/v1/key`) and the account's credits (`/api/v1/credits`).
+- **Faces:** a talent's picture is sent only if an active consent names OpenRouter, checked again at the click and at sending. A refusal about a real person or face stops with "The provider refused a face"; nothing is worked around.
+- **What arrived:** each film is saved write-once with its hash, served with byte ranges, and checked with ffprobe next to what the card asked for.
+- **Test mode:** a separate fake transport returns `test/fixtures/test-clip.mp4` and can play out each outcome (film arrives, timeout, server error, no id, face refused, job fails with a $0 record, job fails with no price anywhere). Test clips never touch the cap or the ledger. The smoke test also routes real cards to the fake transport (only when both `NODD_FAKE_OPENROUTER` and the test model list are set), so the hold, the record and settling are tested without anything leaving the machine.
+- **Bought so far:** one real clip, by your click: Omni 360p 3 s 9:16, $0.069516 (generation record), cap $1.
+
+## The director (docs/craft/director.md)
+
+- **Your doc, unchanged,** in `docs/craft/director.md`; the system prompt is in `server/prompts.js` exactly (the smoke test compares it with the doc). The 17 craft notes are one file each in `docs/craft/director-notes/`, opened by title with `@@READ`, never pasted into instructions.
+- **Film settings (activation page → Film):** video model (default Seedance 2.5), fixed seconds (empty: the director decides; a brief's length counts as fixed), shape, resolution, sound, seed (empty = the defaults), and "wanted and doesn't exist".
+- **Film pictures:** chosen from the activation's talents' pictures, each with a name (no commas), your note on what it is for, one marked as the talent's avatar for this film, and a stand-in mark.
+- **The opening message**, in the doc's order: today's date (the standing rule), the treatment verbatim under its title, REQUIRED exactly, the talent (who they are, and their DNA), each picture as an image with name, note and marks, what doesn't exist, the model's facts (seconds, shapes, resolutions, picture limit, sound, price a second), the note titles, then what you fixed, as facts. A preview route shows it without calling Claude.
+- **The loop:** moves are lines matching your pattern, each running to the next move. `@@SHOOT` settings run until the first line that isn't one; the rest is the prompt, verbatim. `sound: on` becomes true, `seconds: 15` becomes 15. Missing seconds are asked for, never defaulted; unknown picture names are rejected and named. `@@SEE` sends the pictures again; `@@READ` sends a note; `@@QUESTIONS` stops with an answer box. At `@@FILM` every request is built dry and priced, and anything real (a broken limit, a picture missing or not sendable, a fixed length or shape not kept, a script line in no prompt word for word, a required wording in no prompt) is told **once**, in one message, with the prices. If it then hands over unchanged, that is accepted. At most 16 replies.
+- **The hand-over** becomes a film: each request gets a **real card, not approved**. The prompt is editable (an edit makes a new card with a new code), with buttons for another take or a test card. Beside it: script, graphics, changes, after, doubts, and what it was told.
+
+- **First run (2026-12-12, on the test copy `.cache/act-test`, port 4393; in the real data Tudor's DNA is still unconfirmed and his rules unset).** I invented a new brief: Firul, a braided 2 m USB-C cable at 49 lei, required „Firul. Când trebuie să meargă.” and „49 de lei”, no product photo. The treatment author wrote v2 "Tudore, îmi dai și mie puțin?" ($0.30). The director, given 3 sheets, sent only the avatar sheet and wrote one 30 s 720p 9:16 request plus @@FILM. It was told once that "49 de lei" is in no prompt, kept it in graphics and handed over unchanged ($0.29, two replies). The result is one real card, **not approved**: maximum $8.33 (estimate $6.93), over the $1 cap.
 
 ## Image tools and what they cost
 
@@ -118,10 +132,13 @@ They never reach the page or Codex. All data is in `data/` (SQLite `nodd.db` and
 
 ## What's shaky
 
+- **Omni and reference pictures:** video-api.md says to add `provider.options["google-ai-studio"].task = "reference_to_video"`. OpenRouter documents no such value (Omni's task values are generate, edit and extend, and a task that disagrees gives a 400), and its own Omni reference example sends no option. So none is sent. Untested with a real Omni clip with pictures.
+- **Unconfirmed limits:** Omni's limit of 6 pictures and "two characters" aren't in OpenRouter's docs or list. Seedance's page says up to 50 reference assets; we keep your 30.
+- **The director's "required wording in no prompt" check** flags required words the director rightly puts in graphics (as it did in the first run). That is your rule as written; it is told once and then accepted.
+
 - **The author has never asked a reader, or a question, by itself in testing** (three runs, all straight to `@@TREATMENT`). Readers it calls itself are tested only from seeded conversations; readers you call are tested for real.
 - **The Beginnings and Treatment prompts say "In Romanian" / "Write the treatment in Romanian"** whatever the brief's language field says, because they are your exact texts.
 - **The viewer's language varies** (its prompt names none): English once, Romanian once.
-- **No real clip has been bought yet:** `OPENROUTER_API_KEY` is empty and no cap is set. The real send, poll and download path has only run against the test transport.
 - **The test clip doesn't match its card** (it's always 4 s, 640×360). The "What arrived" line shows the difference, which is how a real mismatch would look.
 - **Ideas made in piece 3** (the old 4×4 run on the test copy) keep their "Uses:" DNA lines; new beginnings have none.
 - **Word files (.docx) can't be uploaded yet**; text, PDF and pictures can.

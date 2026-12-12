@@ -79,10 +79,10 @@ async function refresh() {
   try {
     if (view.route === "roster") data = { talents: await api("GET", "/api/talents") };
     else if (view.route === "brands") data = { brands: await api("GET", "/api/brands") };
-    else if (view.route === "clips") data = await api("GET", "/api/clips");
+    else if (view.route === "clips") { data = await api("GET", "/api/clips"); api("GET", "/api/clips/account").then((a) => { account = a; render(); }).catch(() => {}); }
     else if (view.route === "activations") data = { activations: await api("GET", "/api/activations") };
     else if (view.route === "newActivation") data = { brands: await api("GET", "/api/brands"), talents: await api("GET", "/api/talents") };
-    else if (view.route === "activation") data = await api("GET", `/api/activations/${view.id}`);
+    else if (view.route === "activation") { const [a, f] = await Promise.all([api("GET", `/api/activations/${view.id}`), api("GET", `/api/activations/${view.id}/film`)]); data = { ...a, filmData: f }; }
     else data = await api("GET", `/api/talents/${view.id}`);
   } catch (e) { data = { error: e.message }; }
   render();
@@ -95,11 +95,13 @@ async function refreshCost() {
     document.getElementById("cost").textContent = `Claude ≈ ${usd(c.claude.all.usd)} total · ${usd(c.claude.today.usd)} today · ${c.codexPictures} pictures (free)`;
   } catch { /* ignore */ }
 }
+let account = null; // OpenRouter key usage and credits, read when the Clips page opens
 function schedulePoll() {
   clearTimeout(pollTimer);
   const busy = data?.jobs?.some((j) => j.status === "queued" || j.status === "running")
     || data?.briefs?.[0]?.check_status === "running"
-    || [...(data?.real || []), ...(data?.test || [])].some((c) => ["approved", "submitting", "running"].includes(c.status));
+    || [...(data?.real || []), ...(data?.test || []), ...(data?.filmData?.films || []).flatMap((f) => f.cards)].some((c) => ["approved", "submitting", "running"].includes(c.status))
+    || data?.filmData?.jobs?.some((j) => j.status === "queued" || j.status === "running");
   if (busy) pollTimer = setTimeout(refresh, 2000);
 }
 
@@ -676,7 +678,8 @@ function renderActivation() {
     checkPanel(cur),
     h("div", { class: "cols", style: "margin-top:16px" }, wishesPanel(), filesPanel()),
     ideasPanel(ready, why),
-    treatmentsPanel(ready, why));
+    treatmentsPanel(ready, why),
+    filmPanel(ready, why));
 }
 function briefPanel(cur) {
   const k = (f) => `brief:${data.activation.id}:${f}`;
@@ -888,13 +891,16 @@ function renderClips() {
   const k = (f) => `clipform:${f}`;
   const models = data.offered;
   const model = models.find((m) => m.id === val(k("model"), models[0]?.id)) || models[0];
-  const pics = (ui.clipPics ||= []);
+  const pics = (ui.clipPics ||= []); // image ids, in the order the model gets them
   const test = !!ui.clipTest;
   const pick = (f, opts, def) => h("select", { onchange: (e) => { drafts[k(f)] = e.target.value; render(); } }, opts.map(([v, l]) => h("option", { value: v, selected: String(val(k(f), def)) === String(v) }, l)));
+  const defRes = model && model.resolutions.includes("720p") ? "720p" : model?.resolutions[0];
+  const defAr = model && model.aspect_ratios.includes("9:16") ? "9:16" : model?.aspect_ratios[0];
   const make = () => act(async () => {
     const card = await api("POST", "/api/clips/cards", {
-      mode: test ? "test" : "real", model: model.id, prompt: val(k("prompt")), resolution: val(k("res"), model.resolutions[0]), aspect_ratio: val(k("ar"), model.aspect_ratios[0]),
-      duration: Number(val(k("dur"), model.durations[0])), sound: model.sound === "choice" ? val(k("sound"), "true") === "true" : model.sound === "always", pictures: pics, scenario: val(k("scenario"), "ok"),
+      mode: test ? "test" : "real", model: model.id, prompt: val(k("prompt")), resolution: val(k("res"), defRes), aspect_ratio: val(k("ar"), defAr),
+      duration: Number(val(k("dur"), model.durations[0])), sound: model.sound === "choice" ? val(k("sound"), "true") === "true" : model.sound === "always",
+      seed: val(k("seed"), ""), take: Number(val(k("take"), "1")), pictures: pics.map((id) => ({ image_id: id })), scenario: val(k("scenario"), "ok"),
     });
     ui.clipOpen = card.id;
   }, test ? "Test card ready (nothing is bought)" : "Card ready. Nothing is sent until you approve it");
@@ -904,47 +910,52 @@ function renderClips() {
     h("section", { class: "panel" },
       h("div", { class: "panel-head" }, h("h2", {}, "Spending"), h("div", { class: "spacer" })),
       h("p", {}, data.cap == null ? h("strong", {}, "No cap set yet. Nothing real can be bought until you set one. ") : `Cap $${data.cap.toFixed(2)} · `,
-        `already spent or held $${data.committed.toFixed(2)} (in the ledger: $${data.spent.toFixed(2)})`,
+        `spent or held in the ledger $${data.committed.toFixed(2)}`,
         data.keySet ? "" : h("span", { class: "no", style: "color:var(--no)" }, " · OPENROUTER_API_KEY isn't set in .env, so real cards can't be approved.")),
+      account ? h("p", { class: "small" }, account.error ? h("span", { class: "muted" }, `OpenRouter account: ${account.error}`)
+        : `OpenRouter, read just now (free): this key has used $${account.key.usage.toFixed(4)}${account.key.limit != null ? ` of its $${account.key.limit} limit` : ""}; the account has $${account.credits.left.toFixed(2)} of credits left ($${account.credits.used.toFixed(2)} used of $${account.credits.total.toFixed(2)}).`) : null,
       h("div", { class: "row" }, h("label", { class: "inline" }, "Total cap, USD", field("clipcap", data.cap != null ? String(data.cap) : "", { type: "number" })), h("button", { onclick: setCap }, "Save cap")),
-      h("p", { class: "muted small" }, "Test runs never count here and never reach the ledger.")),
+      h("p", { class: "muted small" }, "An approved clip is written down at its card's maximum at once, and replaced by OpenRouter's price when it comes. Test runs never count here and never reach the ledger.")),
     models.length ? h("section", { class: `panel ${test ? "test-mode" : ""}` },
       h("div", { class: "panel-head" }, h("h2", {}, test ? "New test card (nothing is bought)" : "New card"), h("div", { class: "spacer" }),
         h("label", { class: "inline" }, h("input", { type: "checkbox", checked: test, onchange: (e) => { ui.clipTest = e.target.checked; render(); } }), "Test mode: a local clip, nothing bought")),
       h("label", {}, "Prompt (sent exactly as typed)"), field(k("prompt"), "", { area: true, rows: 5 }),
       h("div", { class: "clip-opts" },
         h("label", {}, "Model", pick("model", models.map((m) => [m.id, m.id]), models[0].id)),
-        h("label", {}, "Resolution", pick("res", model.resolutions.map((r) => [r, r]), model.resolutions[0])),
+        h("label", {}, "Resolution", pick("res", model.resolutions.map((r) => [r, r]), defRes)),
         h("label", {}, "Seconds", pick("dur", model.durations.map((d) => [d, d]), model.durations[0])),
-        h("label", {}, "Shape", pick("ar", model.aspect_ratios.map((a) => [a, a]), model.aspect_ratios[0])),
-        model.sound === "choice" ? h("label", {}, "Sound", pick("sound", [["true", "with sound"], ["false", "silent"]], "true"))
-          : h("label", {}, "Sound", h("div", { class: "small", style: "padding:8px 0" }, model.sound === "always" ? "always (this model can't be silent)" : "none")),
-        test ? h("label", {}, "Test outcome", pick("scenario", [["ok", "film arrives"], ["timeout", "send times out"], ["server_error", "server error on send"], ["no_id", "answer without an id"], ["face", "face refused"], ["job_failed", "job fails"]], "ok")) : null),
-      h("p", { class: "muted small" }, model.id.includes("seedance") ? "Seedance refuses pictures that may show a real person; if it does, I stop and tell you." : "Gemini Omni always makes sound."),
-      h("details", { style: "margin-top:8px" }, h("summary", {}, `Pictures (${pics.length}): references, first or last frame`),
-        h("p", { class: "muted small" }, "A talent's picture is sent only if their consent allows OpenRouter; synthetic talents are invented."),
+        h("label", {}, "Shape", pick("ar", model.aspect_ratios.map((a) => [a, a]), defAr)),
+        model.sound === "choice" ? h("label", {}, "Sound", pick("sound", [["true", "on"], ["false", "off"]], "true"))
+          : h("label", {}, "Sound", h("div", { class: "small", style: "padding:8px 0" }, model.sound === "always" ? "always on (this model can't be silent)" : "none")),
+        model.seed ? h("label", {}, "Seed (empty: none)", field(k("seed"), "", { type: "number" })) : null,
+        h("label", {}, "Take", field(k("take"), "1", { type: "number" })),
+        test ? h("label", {}, "Test outcome", pick("scenario", [["ok", "film arrives"], ["timeout", "send times out"], ["server_error", "server error on send"], ["no_id", "answer without an id"], ["face", "face refused"], ["job_failed", "job fails (record: $0)"], ["job_failed_unpriced", "job fails, no price anywhere"]], "ok")) : null),
+      h("p", { class: "muted small" }, `Defaults: 720p, 9:16, sound on, no seed, take 1; change any of them here. ${model.id.includes("seedance") ? "Seedance refuses pictures that may show a real person; if it does, I stop and tell you." : "Gemini Omni always makes sound."}`),
+      h("details", { style: "margin-top:8px" }, h("summary", {}, `Reference pictures (${pics.length} of at most ${model.refLimit}), in the order the model gets them`),
+        h("p", { class: "muted small" }, "Click to add or remove. They go as references only (never a first or last frame), as JPEG quality 96. A talent's picture is sent only if their consent allows OpenRouter."),
         data.talents.filter((t) => t.images.length).map((t) => h("div", { style: "margin:8px 0" }, h("strong", {}, t.name || "Untitled"), h("div", { class: "row", style: "flex-wrap:wrap" },
-          t.images.map((im) => { const sel = pics.find((p) => p.image_id === im.id);
-            return h("div", { class: `clip-pic ${sel ? "on" : ""}` }, h("img", { src: `/media/${im.id}` }),
-              h("select", { onchange: (e) => { const i = pics.findIndex((p) => p.image_id === im.id); if (i >= 0) pics.splice(i, 1); if (e.target.value) pics.push({ image_id: im.id, role: e.target.value }); render(); } },
-                [["", "not sent"], ["reference", "reference"], ...model.frames.map((f) => [f, f.replace("_", " ")])].map(([v, l]) => h("option", { value: v, selected: (sel?.role || "") === v }, l)))); }))))),
+          t.images.map((im) => { const i = pics.indexOf(im.id);
+            return h("div", { class: `clip-pic ${i >= 0 ? "on" : ""}`, onclick: () => { if (i >= 0) pics.splice(i, 1); else pics.push(im.id); render(); } },
+              h("img", { src: `/media/${im.id}` }), h("div", { class: "small" }, i >= 0 ? `${i + 1}` : "not sent")); }))))),
       h("button", { class: "primary", style: "margin-top:12px", onclick: make }, test ? "Make a test card" : "Make the card (nothing is sent yet)"))
       : h("p", { class: "gate" }, data.modelError || "OpenRouter's model list is unavailable."),
     h("h2", { style: "margin:22px 0 8px" }, "Real"),
-    data.real.length ? data.real.map(clipCard) : h("p", { class: "muted" }, "No real cards yet."),
+    data.real.length ? data.real.map((c) => clipCard(c)) : h("p", { class: "muted" }, "No real cards yet."),
     h("h2", { style: "margin:22px 0 8px" }, "Test runs"), h("p", { class: "muted small" }, "Kept apart: never in the cap, never in the ledger."),
-    data.test.length ? data.test.map(clipCard) : h("p", { class: "muted" }, "No test runs yet."));
+    data.test.length ? data.test.map((c) => clipCard(c)) : h("p", { class: "muted" }, "No test runs yet."));
 }
-function clipCard(c) {
+const settingsLine = (rq, c) => `${rq.model} · ${rq.resolution} · ${rq.duration} s · ${rq.aspect_ratio} · ${"generate_audio" in rq ? (rq.generate_audio ? "sound on" : "silent") : "sound on (always)"}${rq.seed != null ? ` · seed ${rq.seed}` : ""}${c.take ? ` · take ${c.take}` : ""}`;
+function clipCard(c, { keySet = data.keySet } = {}) {
   const testCard = c.mode === "test";
-  const approve = () => act(() => api("POST", `/api/clips/${c.id}/approve`, { card_hash: c.card_hash }), testCard ? "Test running (nothing bought)" : "Approved: sending once");
+  const approve = () => act(() => api("POST", `/api/clips/${c.id}/approve`, { code: c.approval_code }), testCard ? "Test running (nothing bought)" : "Approved: sending once");
   const p = c.probe, rq = c.request;
-  const open = ui.clipOpen === c.id || c.status === "card" || ["approved", "submitting", "running"].includes(c.status);
-  const blocked = !testCard && c.status === "card" && (c.cap?.over || !data.keySet);
+  const open = ui.clipOpen === c.id || c.status === "card" || ["approved", "submitting", "running"].includes(c.status) || c.held;
+  const blocked = !testCard && c.status === "card" && (c.cap?.over || !keySet || !c.approval_code);
+  const sk = `settle:${c.id}`;
   return h("section", { class: `panel clip-card ${testCard ? "test" : "real"} ${c.status}` },
     h("div", { class: "panel-head" },
       h("span", { class: `clip-badge ${testCard ? "test" : "real"}` }, testCard ? "TEST — nothing bought" : "REAL"),
-      h("strong", {}, `${rq.model} · ${rq.resolution} · ${rq.duration} s · ${rq.aspect_ratio}${"generate_audio" in rq ? (rq.generate_audio ? " · sound" : " · silent") : " · sound (always)"}`),
+      h("strong", {}, settingsLine(rq, c)),
       h("span", { class: `status ${c.status === "completed" ? "ok" : ["unknown", "refused_face", "failed", "refused", "not_sent", "collect_failed"].includes(c.status) ? "no" : ""}` }, CLIP_STATUS[c.status] || c.status),
       c.job && ["queued", "running"].includes(c.job.status) ? h("span", { class: "job-line", style: "margin:0" }, h("span", { class: "spin" }), c.job.live || "working") : null,
       h("div", { class: "spacer" }), h("span", { class: "muted small" }, fmtTime(c.created_at)),
@@ -955,19 +966,141 @@ function clipCard(c) {
         p.error ? "" : h("span", { class: "muted" }, ` (card: ${rq.duration} s · ${c.size.replace("x", "×")} · ${"generate_audio" in rq ? (rq.generate_audio ? "with sound" : "silent") : "with sound"})`)) : null) : null,
     open ? h("div", {},
       h("p", { class: "small" }, h("strong", {}, testCard ? "Would send (to the local test transport, never to OpenRouter): " : "Will send, once: "), "POST https://openrouter.ai/api/v1/videos"),
-      h("pre", { class: "clip-json" }, c.display),
-      rq.pictures.length ? h("div", { class: "row", style: "flex-wrap:wrap" }, rq.pictures.map((x) => h("div", { class: "clip-pic on" }, h("img", { src: `/media/${x.image_id}` }), h("div", { class: "small" }, x.role.replace("_", " "))))) : null,
+      rq.prompt != null ? h("details", { open: c.status === "card" }, h("summary", {}, "The prompt, in full"), h("div", { class: "treatment-text" }, rq.prompt)) : null,
+      (rq.pictures || []).length ? h("div", { class: "row", style: "flex-wrap:wrap" }, rq.pictures.map((x, i) => h("div", { class: "clip-pic on" }, h("img", { src: `/media/${x.image_id}`, onclick: () => lightbox(`/media/${x.image_id}`) }),
+        h("div", { class: "small" }, x.role ? x.role.replace("_", " ") : `${i + 1}. ${x.name}`)))) : null,
+      h("details", {}, h("summary", { class: "small" }, "The exact body (pictures shown by name, size and sha256)"), h("pre", { class: "clip-json" }, c.display)),
       h("p", { class: "small" }, "Price at OpenRouter's listed rates: ", c.price_basis, "."),
-      h("p", {}, h("strong", {}, `Maximum: $${c.max_usd.toFixed(2)}`), h("span", { class: "muted small" }, " (listed-rate estimate + 20%, rounded up. OpenRouter can't cap a video job's price and charges its own reported cost, so if the real cost goes above this I'll show it.)"),
+      h("p", {}, h("strong", {}, `Maximum: $${c.max_usd.toFixed(2)}`), h("span", { class: "muted small" }, " (listed-rate estimate + 20%, rounded up. OpenRouter can't cap a video job's price; if it charges more, I'll show it.)"),
         c.cost_usd != null && !testCard ? h("span", {}, ` · charged: $${c.cost_usd.toFixed(4)}${c.cost_note ? ` (${c.cost_note})` : ""}${c.cost_usd > c.max_usd + 1e-9 ? " — ABOVE THE CARD'S MAXIMUM" : ""}`) : null),
-      testCard ? h("p", { class: "muted small" }, `Test outcome: ${c.scenario}. Not counted against your cap; not in the ledger.`)
+      c.code ? h("p", { class: "small muted" }, `Approval code ${c.code}… (from the address, the model, the exact body, the maximum and the take; any change gives another code).`) : null,
+      testCard ? h("p", { class: "muted small" }, `Test outcome: ${c.scenario}. Not counted against your cap; not in the ledger.${c.record ? ` Test record: ${c.record.total_cost == null ? "no price" : `$${c.record.total_cost}`}.` : ""}`)
         : c.cap ? h("div", { class: `conflict ${c.cap.over ? "stop" : "info"}` }, c.cap.text) : null,
+      c.held ? h("div", { class: "conflict notice" }, `Held at $${c.max_usd.toFixed(2)} (the card's maximum) in the ledger: ${c.cost_note || "no price yet"}.`,
+        h("div", { class: "row", style: "margin-top:6px" },
+          c.or_id ? h("button", { onclick: () => act(() => api("POST", `/api/clips/${c.id}/record`).then((r) => { if (!r.found) throw new Error("OpenRouter's record has no price for it yet."); }), "Price taken from OpenRouter's record") }, "Read OpenRouter's record (free)") : null,
+          h("label", { class: "inline" }, "Settle at $", field(sk, "", { type: "number" })),
+          h("button", { onclick: () => act(() => api("POST", `/api/clips/${c.id}/settle`, { usd: val(sk) }).then(() => clear(sk)), "Settled") }, "Settle"))) : null,
+      !testCard && c.record ? h("p", { class: "small muted" }, `OpenRouter's generation record: ${c.record.total_cost == null ? "no price" : `$${c.record.total_cost}`}${c.record.provider_name ? ` · ${c.record.provider_name}` : ""} · read ${fmtTime(c.record.read_at)}`) : null,
       c.status === "card" ? h("div", { class: "row" },
         h("button", { class: testCard ? "" : "accent", disabled: blocked, onclick: approve }, testCard ? "Run this test (nothing bought)" : `Approve: buy this exact clip, at most $${c.max_usd.toFixed(2)}`),
-        h("span", { class: "muted small" }, blocked ? (!data.keySet ? "OPENROUTER_API_KEY isn't set in .env." : "Over the cap: raise it or make a cheaper card.")
+        h("span", { class: "muted small" }, !c.approval_code ? "Made before approval codes: make a new card." : blocked ? (!keySet ? "OPENROUTER_API_KEY isn't set in .env." : "Over the cap: raise it or make a cheaper card.")
           : testCard ? "" : "This click approves only this card. Any change means a new card.")) : null,
       c.status === "collect_failed" ? h("button", { onclick: () => act(() => api("POST", `/api/clips/${c.id}/collect`), "Collecting (reading only, nothing is bought)") }, "Collect again (reads only)") : null,
       c.log ? h("details", {}, h("summary", { class: "small" }, "Log"), h("pre", { class: "clip-json" }, c.log)) : null) : null);
+}
+
+// ---------- the film: settings, pictures, the director, its hand-over (docs/craft/director.md) ----------
+function filmPanel(ready, why) {
+  const F = data.filmData;
+  if (!F) return null;
+  const A = data.activation, k = (f) => `film:${A.id}:${f}`;
+  const model = F.offered.find((m) => m.id === val(k("model"), F.film.model)) || F.offered[0];
+  const opt = (f, opts, cur) => h("select", { onchange: (e) => { drafts[k(f)] = e.target.value; render(); } }, opts.map(([v, l]) => h("option", { value: v, selected: String(val(k(f), cur ?? "")) === String(v) }, l)));
+  const save = () => act(() => api("PUT", `/api/activations/${A.id}/film`, {
+    model: val(k("model"), F.film.model), seconds: val(k("seconds"), F.film.seconds ?? ""), aspect_ratio: val(k("ar"), F.film.aspect_ratio ?? ""),
+    resolution: val(k("res"), F.film.resolution ?? ""), sound: val(k("sound"), F.film.sound == null ? "" : String(F.film.sound)), seed: val(k("seed"), F.film.seed ?? ""),
+    missing: val(k("missing"), F.film.missing.join("\n")) }).then(() => clear(...["model", "seconds", "ar", "res", "sound", "seed", "missing"].map(k))), "Saved for this film");
+  const chosen = new Set(F.pictures.map((p) => p.image_id));
+  const add = (im, t) => act(() => api("POST", `/api/activations/${A.id}/film/pictures`, { image_id: im.id, name: `${(t.name || "talent").split(/\s+/)[0]} ${im.kind || "picture"} ${F.pictures.length + 1}`, avatar: !F.pictures.some((p) => p.avatar) }), "Added");
+  const patch = (p, body) => act(() => api("PATCH", `/api/film/pictures/${p.id}`, body), "Saved");
+  const ts = data.treatments;
+  const tv = ts.find((t) => t.id === val(k("treatment"), ts[0]?.id)) || ts[0];
+  const direct = () => act(() => api("POST", `/api/activations/${A.id}/director`, { treatment_id: tv.id }), "The director is reading it");
+  const busy = F.jobs.some((j) => j.status === "queued" || j.status === "running");
+  return h("section", { class: "panel", style: "margin-top:16px" },
+    h("div", { class: "panel-head" }, h("h2", {}, "Film"), h("span", { class: "muted small" }, "The director turns a treatment and pictures into requests to the video model. Nothing is bought here: you get cards.")),
+    h("h3", {}, "Settings for this film"),
+    h("p", { class: "muted small" }, `Empty means the default (${F.defaults.aspect_ratio}, ${F.defaults.resolution}, sound on, no seed); seconds empty means the director decides${data.briefs[0]?.length_s ? ` (the brief says ${data.briefs[0].length_s} s, which the director is told as fixed)` : ""}. What you set here reaches the director as fixed, and its requests use it.`),
+    F.offered.length ? h("div", { class: "clip-opts" },
+      h("label", {}, "Video model", opt("model", F.offered.map((m) => [m.id, m.id]), F.film.model)),
+      h("label", {}, "Seconds, fixed", opt("seconds", [["", "the director decides"], ...model.durations.map((d) => [d, `${d} s`])], F.film.seconds)),
+      h("label", {}, "Shape", opt("ar", [["", `default (${F.defaults.aspect_ratio})`], ...model.aspect_ratios.map((a) => [a, a])], F.film.aspect_ratio)),
+      h("label", {}, "Resolution", opt("res", [["", `default (${F.defaults.resolution})`], ...model.resolutions.map((r) => [r, r])], F.film.resolution)),
+      h("label", {}, "Sound", opt("sound", [["", "default (on)"], ["true", "on"], ...(model.sound === "choice" ? [["false", "off"]] : [])], F.film.sound == null ? "" : String(F.film.sound))),
+      model.seed ? h("label", {}, "Seed (empty: none)", field(k("seed"), F.film.seed ?? "", { type: "number" })) : null) : h("p", { class: "gate" }, F.modelError || "OpenRouter's model list is unavailable."),
+    h("label", { style: "margin-top:10px;display:block" }, "Wanted and doesn't exist (one per line, e.g. a product photo we don't have)"),
+    field(k("missing"), F.film.missing.join("\n"), { area: true, rows: 2 }),
+    h("button", { style: "margin-top:6px", onclick: save }, "Save the settings"),
+    h("h3", { style: "margin-top:18px" }, `Pictures for this film (${F.pictures.length})`),
+    h("p", { class: "muted small" }, "The director sees each with its name and your note, and lists them by name, in the order the model gets them. Mark one as the talent's avatar for this film; mark a stand-in that isn't the client's product."),
+    F.pictures.map((p) => h("div", { class: "film-pic" },
+      h("img", { src: `/media/${p.image_id}`, onclick: () => lightbox(`/media/${p.image_id}`) }),
+      h("div", { class: "film-pic-fields" },
+        h("label", {}, "Name", h("input", { value: p.name, onchange: (e) => patch(p, { name: e.target.value }) })),
+        h("label", {}, "What it is for (your note)", h("textarea", { rows: 2, onchange: (e) => patch(p, { note: e.target.value }) }, p.note || "")),
+        h("div", { class: "row" },
+          h("label", { class: "inline" }, h("input", { type: "radio", name: `avatar:${A.id}`, checked: !!p.avatar, onchange: () => patch(p, { avatar: true }) }), "the talent's avatar for this film"),
+          h("label", { class: "inline" }, h("input", { type: "checkbox", checked: !!p.stand_in, onchange: (e) => patch(p, { stand_in: e.target.checked }) }), "a stand-in"),
+          h("div", { class: "spacer" }),
+          h("button", { class: "ghost", onclick: () => act(() => api("DELETE", `/api/film/pictures/${p.id}`), "Removed from the film") }, "Remove"))))),
+    h("details", {}, h("summary", {}, "Add a picture"),
+      F.talents.map((t) => h("div", { style: "margin:8px 0" }, h("strong", {}, t.name), h("div", { class: "row", style: "flex-wrap:wrap" },
+        t.images.filter((im) => !chosen.has(im.id)).map((im) => h("div", { class: "clip-pic", onclick: () => add(im, t) }, h("img", { src: `/media/${im.id}` }), h("div", { class: "small" }, `+ ${im.kind || "picture"} · ${fmtTime(im.created_at)}`))))))),
+    h("h3", { style: "margin-top:18px" }, "The director"),
+    ts.length ? h("div", { class: "row" }, h("span", { class: "muted small" }, "Treatment"), opt("treatment", ts.map((t) => [t.id, `v${t.version} · ${fmtTime(t.created_at)}`]), ts[0].id),
+      h("button", { class: "accent", disabled: !ready || busy || !F.offered.length, title: why, onclick: direct }, `Direct this treatment for ${F.film.model}`),
+      h("span", { class: "muted small" }, "Claude Opus; usually two or three replies. Nothing is bought.")) : h("p", { class: "muted" }, "No treatment yet."),
+    F.jobs.filter((j) => j.status === "failed" && !ui[`dismiss:${j.id}`]).map((j) => h("div", { class: "conflict stop" }, `The director failed: ${j.error}`, h("button", { class: "ghost", onclick: () => { ui[`dismiss:${j.id}`] = 1; render(); } }, "Dismiss"))),
+    F.conversations.map((c) => directorConv(c, F)),
+    F.films.map((f) => filmView(f, F)));
+}
+const DIR_NOTE = { issues: "Nodd: the requests built dry and priced, and what it should know (said once)", see: "The pictures it asked to see again", read: "The craft note it asked for", nodd: "Nodd", user: "Your answer" };
+function directorConv(c, F) {
+  const k = (f) => `dconv:${c.id}:${f}`;
+  const job = F.jobs.find((j) => j.payload.conversationId === c.id && (j.status === "running" || j.status === "queued"));
+  const open = ui[k("open")] ?? (c.status !== "done");
+  const lastA = [...c.messages].reverse().find((m) => m.role === "assistant");
+  const qs = c.status === "questions" && lastA ? lastA.text.split(/^[ \t*`]*@@QUESTIONS.*$/m).pop().trim() : null;
+  return h("div", { class: `conv ${c.status}` },
+    h("div", { class: "conv-head" }, h("strong", {}, `Director · treatment v${c.extra.treatment_version} · ${c.extra.model}`),
+      h("span", { class: `status ${c.status === "done" ? "ok" : c.status === "failed" ? "no" : ""}` }, { running: "working", questions: "has questions for you", unfinished: "stopped after sixteen replies", done: "handed over", failed: "failed" }[c.status] || c.status),
+      job ? h("span", { class: "job-line", style: "margin:0" }, h("span", { class: "spin" }), job.live || "working") : null,
+      h("span", { class: "muted small" }, `${fmtTime(c.created_at)} · ${c.messages.filter((m) => m.role === "assistant").length} replies · ${usd(c.usd)}`),
+      h("div", { class: "spacer" }), h("button", { class: "ghost", onclick: () => { ui[k("open")] = !open; render(); } }, open ? "Hide the conversation" : "The conversation")),
+    qs != null || c.status === "unfinished" ? h("div", {}, qs ? h("div", { class: "notice" }, h("strong", {}, "The director asks:"), h("div", { class: "msg-text" }, qs)) : null,
+      field(k("answer"), "", { area: true, rows: 3, placeholder: "Your answer goes back into the same conversation, exactly as typed" }),
+      h("button", { class: "primary", style: "margin-top:6px", onclick: () => act(() => api("POST", `/api/director/${c.id}/reply`, { text: val(k("answer")) }).then(() => clear(k("answer"))), "Sent") }, "Answer")) : null,
+    open ? h("div", { class: "transcript" }, c.messages.map((m) => {
+      if (m.seq === 0) return h("details", { class: "msg given" }, h("summary", {}, "What the director was given", m.pictures ? ` (with ${m.pictures} picture${m.pictures > 1 ? "s" : ""})` : ""), h("div", { class: "msg-text" }, m.text));
+      if (m.role === "assistant") return h("div", { class: "msg author" }, h("div", { class: "who" }, `The director · reply ${c.messages.filter((x) => x.role === "assistant" && x.seq <= m.seq).length}`), markedText(m.text));
+      return h("div", { class: `msg nodd ${m.note || ""}` }, h("div", { class: "who" }, DIR_NOTE[m.note] || "Nodd"),
+        m.note === "read" ? h("details", {}, h("summary", {}, m.text.split("\n")[0].replace(/^#+\s*/, "")), h("div", { class: "msg-text" }, m.text)) : h("div", { class: "msg-text" }, m.text || (m.pictures ? `(${m.pictures} picture${m.pictures > 1 ? "s" : ""})` : "")));
+    })) : null);
+}
+function filmView(f, F) {
+  const fj = f.film || {};
+  const list = (xs, fmt) => (Array.isArray(xs) && xs.length ? h("ul", {}, xs.map((x) => h("li", {}, fmt ? fmt(x) : typeof x === "string" ? x : JSON.stringify(x)))) : h("p", { class: "muted small" }, "none"));
+  const side = h("div", { class: "film-side" },
+    h("h4", {}, "Script"), list(fj.script, (x) => h("span", {}, h("strong", {}, x.who || "?"), ": ", x.line)),
+    h("h4", {}, "Graphics (made in editing)"), list(fj.graphics),
+    h("h4", {}, "Changes to the treatment"), list(fj.changes),
+    h("h4", {}, "After (editing)"), fj.after ? h("div", { class: "msg-text" }, typeof fj.after === "string" ? fj.after : JSON.stringify(fj.after, null, 2)) : h("p", { class: "muted small" }, "none"),
+    h("h4", {}, "Doubts"), fj.doubts ? h("div", { class: "msg-text doubts" }, typeof fj.doubts === "string" ? fj.doubts : JSON.stringify(fj.doubts, null, 2)) : h("p", { class: "muted small" }, "none"),
+    f.issues.length ? h("details", {}, h("summary", { class: "small" }, `What I told the director before the hand-over (${f.issues.length})`), list(f.issues)) : null);
+  const reqs = h("div", {}, f.shots.map((r) => {
+    const cards = f.cards.filter((c) => c.shot_name === r.name);
+    const last = cards.at(-1);
+    const pk = `filmprompt:${f.id}:${r.name}`;
+    const prompt = val(pk, last ? last.request.prompt : r.spec.prompt);
+    const edited = last && prompt !== last.request.prompt;
+    const nextTake = Math.max(1, ...cards.filter((c) => !["card", "refused", "refused_face", "not_sent"].includes(c.status)).map((c) => (c.take || 1) + 1));
+    return h("div", { class: "film-req" },
+      h("h3", {}, `Request “${r.name}”`),
+      r.problems.length ? h("div", { class: "conflict stop" }, "No card: ", r.problems.join("; "), ".") : null,
+      r.card_error ? h("div", { class: "conflict stop" }, `No card: ${r.card_error}`) : null,
+      h("p", { class: "small" }, `${r.spec.duration ?? "?"} s · ${r.spec.resolution} · ${r.spec.aspect_ratio} · sound ${r.spec.sound ? "on" : "off"}${r.spec.seed != null ? ` · seed ${r.spec.seed}` : ""} · pictures in order: ${r.spec.pictures.map((p, i) => `${i + 1}. ${p.name}`).join(", ") || "none"}`),
+      h("label", {}, "The prompt (editable; an edit makes a new card, with a new code)"),
+      field(pk, last ? last.request.prompt : r.spec.prompt, { area: true, rows: 14 }),
+      h("div", { class: "row", style: "margin:6px 0 10px" },
+        h("button", { disabled: !edited, onclick: () => act(() => api("POST", `/api/films/${f.id}/cards`, { shot_name: r.name, prompt, take: last?.take || 1 }).then(() => clear(pk)), "New card made. Nothing is sent until you approve it") }, "Make a new card with this prompt"),
+        last && last.status !== "card" ? h("button", { onclick: () => act(() => api("POST", `/api/films/${f.id}/cards`, { shot_name: r.name, prompt, take: nextTake }), `Card for take ${nextTake} made`) }, `Card for take ${nextTake}`) : null,
+        h("button", { class: "ghost", onclick: () => act(() => api("POST", `/api/films/${f.id}/cards`, { shot_name: r.name, prompt, mode: "test" }), "Test card made (nothing is bought)") }, "Test card")),
+      [...cards].reverse().map((c) => clipCard(c, { keySet: F.keySet })));
+  }));
+  return h("div", { class: "film" },
+    h("div", { class: "panel-head" }, h("h3", {}, `Hand-over · ${f.model}`), h("span", { class: "muted small" }, `${fmtTime(f.created_at)} · order: ${(fj.order || f.shots.map((s) => s.name)).join(" → ")}`)),
+    h("div", { class: "film-cols" }, reqs, side));
 }
 
 // ---------- boot ----------

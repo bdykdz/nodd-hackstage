@@ -20,11 +20,11 @@ const MAX_REPLIES = 12; // per run of the loop; at the last one the author is as
 const live = (table, id) => { const r = one(`SELECT * FROM ${table} WHERE id=?`, id); if (!r) throw httpError(404, "Not found."); return r; };
 
 // ---------- stored conversations ----------
-function newConversation(f) {
+export function newConversation(f) {
   return insert("conversations", { id: newId("conv"), status: "running", created_at: now(), updated_at: now(), ...f, extra: JSON.stringify(f.extra || {}) });
 }
-const touch = (id, status) => update("conversations", id, { status, updated_at: now() });
-function addMessage(convId, role, content, { text, marker, note } = {}) {
+export const touch = (id, status) => update("conversations", id, { status, updated_at: now() });
+export function addMessage(convId, role, content, { text, marker, note } = {}) {
   const seq = (one("SELECT MAX(seq) s FROM messages WHERE conversation_id=?", convId).s ?? -1) + 1;
   const blocks = typeof content === "string" ? [{ type: "text", text: content }] : content;
   insert("messages", { id: newId("msg"), conversation_id: convId, seq, role, content: JSON.stringify(pack(blocks)),
@@ -32,7 +32,7 @@ function addMessage(convId, role, content, { text, marker, note } = {}) {
   update("conversations", convId, { updated_at: now() });
   return seq;
 }
-const messagesOf = (convId) => all("SELECT * FROM messages WHERE conversation_id=? ORDER BY seq", convId);
+export const messagesOf = (convId) => all("SELECT * FROM messages WHERE conversation_id=? ORDER BY seq", convId);
 /** Pictures and PDFs are stored as references, and read again (hash and consent checked) whenever they are sent. */
 function pack(blocks) {
   return blocks.map((b) => (b._ref ? { type: "nodd_ref", ...b._ref } : b));
@@ -50,7 +50,7 @@ function unpack(blocks) {
     return fileBlock(f).filter((x) => x._ref).map(({ _ref, ...x }) => x);
   });
 }
-const apiMessages = (convId) => messagesOf(convId).map((m) => ({ role: m.role, content: unpack(JSON.parse(m.content)) }));
+export const apiMessages = (convId) => messagesOf(convId).map((m) => ({ role: m.role, content: unpack(JSON.parse(m.content)) }));
 
 // ---------- what each call is given ----------
 /** "THE BRIEF", an empty line, the brief; then the talent(s); then brand, wishes and files when there are any. */
@@ -303,7 +303,7 @@ on("POST", "/api/treatments/:id/send", ({ params, body }) => {
 });
 
 // ---------- what the activation page sees ----------
-function convView(c) {
+export function convView(c) {
   const msgs = messagesOf(c.id).map((m) => ({ seq: m.seq, role: m.role, text: m.text, marker: m.marker, note: m.note, at: m.created_at,
     pictures: JSON.parse(m.content).filter((x) => x.type === "nodd_ref").length }));
   return { ...c, extra: JSON.parse(c.extra || "{}"), messages: msgs };

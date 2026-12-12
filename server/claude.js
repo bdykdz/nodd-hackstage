@@ -18,17 +18,17 @@ function notesTool(names) {
   };
 }
 /** The craft notes from docs/craft/ideas.md, one file each in docs/craft/notes; asked for by title (@@READ). */
-export function craftNotes() {
-  const dir = path.join(ROOT, "docs/craft/notes");
+export function craftNotes(folder = "docs/craft/notes") {
+  const dir = path.join(ROOT, folder);
   return fs.readdirSync(dir).filter((f) => f.endsWith(".md")).sort().map((f) => {
     const text = fs.readFileSync(path.join(dir, f), "utf8");
     return { file: f, title: text.split("\n")[0].replace(/^#+\s*/, "").trim(), text };
   });
 }
 const loose = (s) => String(s || "").toLowerCase().replace(/[’']/g, "'").replace(/[^a-z0-9']+/g, " ").trim();
-export function craftNoteByTitle(title) {
+export function craftNoteByTitle(title, folder) {
   const want = loose(String(title || "").split("\n").find((l) => l.trim()) || "");
-  const notes = craftNotes();
+  const notes = craftNotes(folder);
   return notes.find((n) => loose(n.title) === want) || notes.find((n) => want && (want.includes(loose(n.title)) || loose(n.title).includes(want))) || null;
 }
 function readNote(name) {

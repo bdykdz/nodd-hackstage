@@ -231,3 +231,15 @@ td { padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top
 .clip-card.real { border-left: 5px solid var(--accent); }
 .panel.test-mode { outline: 2px dashed #3b6ea5; }
 .clip-film video { width: 100%; max-height: 420px; background: #000; border-radius: 8px; margin-top: 8px; }
+/* the film (director) */
+.film-pic { display: grid; grid-template-columns: 140px 1fr; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+.film-pic img { width: 140px; height: 100px; object-fit: cover; border-radius: 6px; cursor: zoom-in; }
+.film-pic-fields { display: flex; flex-direction: column; gap: 6px; }
+.film-pic-fields label { display: flex; flex-direction: column; gap: 3px; font-size: 13px; }
+.film { border-top: 2px solid var(--line); margin-top: 18px; padding-top: 10px; }
+.film-cols { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 18px; }
+.film-side { background: #fbfaf7; border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; align-self: start; position: sticky; top: 10px; }
+.film-side h4 { margin: 12px 0 4px; }
+.film-side .doubts { background: #fff6e0; border-radius: 6px; padding: 6px 8px; }
+.film-req + .film-req { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 8px; }
+@media (max-width: 860px) { .film-cols { grid-template-columns: 1fr; } .film-side { position: static; } }
