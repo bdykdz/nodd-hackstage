@@ -9,6 +9,7 @@ import { api, type VideoPage, type VideoRow } from "../api";
 import { Steps } from "./Bits";
 import { Spinner } from "./Spinner";
 import { ScriptText } from "./ScriptText";
+import { CriticNotes } from "./CriticNotes";
 import { useT } from "../i18n";
 
 const shape = { borderRadius: "var(--radius-m) var(--radius-m) var(--radius-m) var(--radius-tail)" };
@@ -143,6 +144,7 @@ export function VideoPanel({ cid, row, who, photo, cap }: { cid: string; row: Vi
           </div>
         </div>
       )}
+      {v && <CriticNotes cid={cid} v={v} />}
       {act.isError && <span className="body-s text-changes" role="alert">{te(act.error)}</span>}
       {row.conversation && <Link to={`/campaigns/${cid}/scripts/${row.conversation}`} className="body-s inline-flex items-center gap-1.5 self-start text-ink-muted"><PencilSimple />{t("v.openScript", { key: row.key })}</Link>}
     </motion.div>
