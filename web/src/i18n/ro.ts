@@ -236,6 +236,7 @@ export const ro: Dict = {
   "camp.answerThenSend": "Aprobă un scenariu (sau respinge-l) și trimite-l lui {name}: {name} îl aprobă în aplicația creatorului, iar aprobarea face videoclipul.", "camp.sendNow": "Aprobate și netrimise încă. Trimite-le lui {name}: fiecare videoclip se face când {name} îi aprobă scenariul.", "camp.sentAll": "Trimise lui {name}. Fiecare videoclip se face când {name} îi aprobă scenariul.", "camp.sendTo": "Trimite lui {name}", "camp.seeSent": "Vezi ce s-a trimis",
   "camp.videoOnHerYes": "Se face când {name} aprobă scenariul",
   "camp.reject": "Respinge", "camp.rejected": "Respins", "err.rejectSent": "Scenariul a fost deja trimis creatorului, așa că rămâne la el.",
+  "camp.waitHer": "Așteaptă pe {name}", "camp.herChanges": "{name} a cerut schimbări", "camp.herApproved": "Aprobat de {name}", "v.waitsOnHer": "Așteaptă aprobarea lui {name}: videoclipul se face când {name} aprobă scenariul în aplicația creatorului.", "err.waitsOnHer": "Videoclipul se face când creatorul aprobă scenariul în aplicația creatorului.",
   "camp.allAnswered": "Toate au răspuns.",
   "camp.answerAll": { one: "Răspunde la script. Aprobă-l aici sau deschide-l în editor ca să-l schimbi.", few: "Răspunde la toate {n}. Aprobă un script aici sau deschide-l în editor ca să-l schimbi.", other: "Răspunde la toate {n}. Aprobă un script aici sau deschide-l în editor ca să-l schimbi." },
   "camp.videosNext": "Aprobă un script și i se poate face videoclipul.",

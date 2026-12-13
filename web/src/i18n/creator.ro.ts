@@ -184,7 +184,7 @@ export const creatorRo: Dict = {
   "kv.reminded": { one: "un memento", few: "{n} mementouri", other: "{n} de mementouri" }, "kv.note": "Nimic nu expiră: invitația așteaptă până răspunde {first} sau alegi pe altcineva.",
   "kv.remind": "Amintește-i lui {first}", "kv.another": "Alege alt creator", "kv.sees": "Ce vede {first} pe telefon",
   "kv.declined": "{first} a refuzat pe {date}", "kv.leftOut": "Nu mai apare în lista scurtă a acestei campanii.", "kv.back": "Înapoi la lista scurtă",
-  "cs.title": "Răspunsul lui {name}", "cs.ready": "Toate trei sunt aprobate. Trimite-i-le lui {name} împreună.", "cs.notYet": "Aprobă toate trei scenariile, apoi trimite-i-le lui {name} împreună.",
+  "cs.title": "Răspunsul lui {name}", "cs.ready": "Aprobat. Trimite-l lui {name}: aprobarea lui face videoclipul.", "cs.notYet": "Aprobă scenariul, apoi trimite-l lui {name}.",
   "cs.goSend": "Trimite lui {name}", "cs.waiting": "v{n} trimisă lui {name} pe {date} la {time}, se așteaptă", "cs.opened": "deschisă", "cs.notOpened": "nedeschisă încă",
   "cs.both": "v{n} aprobată de amândoi", "cs.bothShort": "Aprobat de amândoi", "cs.videoStarted": "da-ul lui {name} a pornit clipul", "cs.videoNot": "clipul nu a pornit (vezi campania)",
   "cs.asked": "{name} a cerut schimbări la v{n} ({date})", "cs.draft": "Scrie o versiune nouă din cererea creatorului", "cs.sendV": "Trimite v{n} lui {name}",

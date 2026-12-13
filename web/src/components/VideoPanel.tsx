@@ -48,7 +48,9 @@ export function VideoPanel({ cid, row, who, photo, cap }: { cid: string; row: Vi
   const v = q.data;
   const when = (iso: string) => (isToday(iso) ? time(iso) : dayMonth(iso));
 
-  const start = (again: boolean) => (
+  const start = (again: boolean) => row.waitsOnHer ? (
+    <p className="body-s m-0 flex items-center gap-2 text-ink-muted"><Clock />{t("v.waitsOnHer", { name: who })}</p>
+  ) : (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-3">
         <button className={`nd-btn ${again ? "nd-btn--outline" : "nd-btn--primary"}`} disabled={make.isPending} onClick={() => make.mutate(false)}>{make.isPending && make.variables === false ? <Spinner /> : again ? <ArrowClockwise /> : <FilmSlate />}{again ? t("v.makeAgain") : t("v.make")}</button>

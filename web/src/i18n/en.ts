@@ -237,6 +237,7 @@ export const en: Dict = {
   "camp.answerThenSend": "Approve a script (or reject it) and send it to {name}: {name} approves it in the creator app, and that approval makes its video.", "camp.sendNow": "Approved and not sent yet. Send to {name}: each video is made when {name} approves its script.", "camp.sentAll": "Sent to {name}. Each video is made when {name} approves its script.", "camp.sendTo": "Send to {name}", "camp.seeSent": "See what was sent",
   "camp.videoOnHerYes": "Made when {name} approves the script",
   "camp.reject": "Reject", "camp.rejected": "Rejected", "err.rejectSent": "This script was already sent to the creator, so it stays with them.",
+  "camp.waitHer": "Waiting for {name}", "camp.herChanges": "{name} asked for changes", "camp.herApproved": "Approved by {name}", "v.waitsOnHer": "Waiting for {name}'s approval: the video is made when {name} approves the script in the creator app.", "err.waitsOnHer": "This video is made when the creator approves the script in the creator app.",
   "camp.allAnswered": "All answered.",
   "camp.answerAll": "Answer all {n}. Approve a script here, or open it in the editor to change it.",
   "camp.videosNext": "Approve a script and its video can be made.",

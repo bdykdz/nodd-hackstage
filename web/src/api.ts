@@ -61,7 +61,7 @@ export type Consent = { synthetic: true } | { synthetic: false; any: boolean; im
 export type Film = { id: string; url: string; at: string; seconds: number | null; label: boolean; required: { line: string; on: boolean }[]; safe: boolean; sound: boolean | null; stills: string[] };
 export type Video = { id: string; n: number; test: boolean; status: string; phase: string; at: string; steps: Step[]; progress: Progress | null; live: Code | null;
   stop: (Code & { detail?: string | null; more?: string | null; retry?: boolean; answer?: boolean; ended?: boolean }) | null; film: Film | null; approved: boolean };
-export type VideoRow = { key: string; conversation: string; title: string; scriptApproved: { id: string; n: number } | null;
+export type VideoRow = { key: string; conversation: string; title: string; scriptApproved: { id: string; n: number } | null; waitsOnHer?: boolean;
   waiting: { test: boolean; behind: boolean } | null; latest: Video | null; versions: number };
 export type VideoPage = Video & { conversation: string; script: { id: string; text: string } | null;
   pictures: { name: string; url: string }[]; shots: { name: string; status: string; done: boolean; url: string | null; test: boolean }[];

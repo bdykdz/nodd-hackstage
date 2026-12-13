@@ -191,7 +191,7 @@ export const creatorEn: Dict = {
   "kv.remind": "Remind {first}", "kv.another": "Pick another creator", "kv.sees": "What {first} sees on their phone",
   "kv.declined": "{first} declined on {date}", "kv.leftOut": "They're left out of this campaign's shortlist.", "kv.back": "Back to the shortlist",
   // the creator's side of a script (4.08–4.12)
-  "cs.title": "{name}'s answer", "cs.ready": "All three are approved. Send them to {name} together.", "cs.notYet": "Approve all three scripts, then send them to {name} together.",
+  "cs.title": "{name}'s answer", "cs.ready": "Approved. Send it to {name}: their approval makes the video.", "cs.notYet": "Approve this script, then send it to {name}.",
   "cs.goSend": "Send to {name}", "cs.waiting": "v{n} sent to {name} on {date} at {time}, waiting", "cs.opened": "opened", "cs.notOpened": "not opened yet",
   "cs.both": "v{n} approved by both", "cs.bothShort": "Approved by both", "cs.videoStarted": "{name}'s yes started its video", "cs.videoNot": "its video didn't start (see the campaign)",
   "cs.asked": "{name} asked for changes on v{n} ({date})", "cs.draft": "Draft a new version from their request", "cs.sendV": "Send v{n} to {name}",

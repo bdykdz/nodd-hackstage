@@ -58,7 +58,7 @@ export function ScriptEditor() {
               {d.approved ? <span className="nd-status nd-status--approved"><Check weight="bold" />{t("camp.approvedV", { n: d.approved.n })}</span> : <span className="nd-status nd-status--waiting">{t("status.review")}</span>}
               <span className="caption ml-auto text-ink-muted">{t("ed.editor")}</span>
             </div>
-            <CreatorScript id={id} conv={conv} viewing={{ id: v.id, n: v.n }} working={!!working} allApproved={!!camp.data?.scripts?.scripts.filter((x) => x.conversation).every((x) => x.approved)} />
+            <CreatorScript id={id} conv={conv} viewing={{ id: v.id, n: v.n }} working={!!working} allApproved={!!camp.data?.scripts?.scripts.find((x) => x.conversation === conv)?.approved} />
             <div className="flex flex-col gap-2">
               <span className="overline text-ink-muted">{t("ed.versions").toUpperCase()}</span>
               <div className="flex flex-wrap gap-2" role="tablist" aria-label={t("ed.versions")}>

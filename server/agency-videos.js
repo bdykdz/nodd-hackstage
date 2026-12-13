@@ -141,13 +141,21 @@ function spentOf(r, a) {
   return { usd: Math.round((claude + video) * 100) / 100, claude: Math.round(claude * 100) / 100, video: Math.round(video * 100) / 100, held, cap: capUsd(), used: Math.round(committed() * 100) / 100 };
 }
 
+/** A creator who uses the creator app approves each script herself, and only her approval makes its video (the owner,
+ * 2026-12-13: "nothing without her approval"). True while the approved version hasn't been approved by her. */
+function waitsOnHer(a, s) {
+  const t = one("SELECT t.* FROM activation_talents x JOIN talents t ON t.id=x.talent_id WHERE x.activation_id=? ORDER BY x.position LIMIT 1", a.id);
+  if (!(t && t.origin === "real" && t.email && !t.withdrawn_at)) return false;
+  return !s.approved || !one("SELECT 1 FROM creator_answers WHERE activation_id=? AND kind='script' AND target=? AND version_id=? AND answer='approve'", a.id, s.conversation, s.approved.id);
+}
+
 /** The videos of a campaign, per approved script: its versions (each a run), a click waiting in line, and what can be done. */
 export function videosOf(a, scripts, who) {
   return (scripts?.scripts || []).filter((s) => s.conversation && !s.rejected).map((s) => { // a rejected script has no video
     const runs = runsOf(a.id, s.conversation);
     const waiting = one("SELECT id, test, created_at FROM video_requests WHERE activation_id=? AND conversation_id=? AND run_id IS NULL ORDER BY created_at LIMIT 1", a.id, s.conversation);
     const latest = runs.at(-1);
-    return { key: s.key, conversation: s.conversation, title: s.latest?.title || "", scriptApproved: s.approved,
+    return { key: s.key, conversation: s.conversation, title: s.latest?.title || "", scriptApproved: s.approved, waitsOnHer: waitsOnHer(a, s),
       waiting: waiting ? { test: !!waiting.test, behind: busy(a.id) } : null,
       latest: latest ? videoView(latest, who, runs.length) : null, versions: runs.length };
   });
@@ -229,6 +237,7 @@ export function videosApi(a, M, rest, body, ctx) {
     const s = scripts?.scripts.find((x) => x.conversation === m[1]);
     if (!s) throw E(404, "err.noScript", {}, "That isn't one of this campaign's scripts.");
     if (!s.approved) throw E(409, "err.approveFirst", {}, "Approve the script first.");
+    if (body?.by !== "creator" && waitsOnHer(a, s)) throw E(409, "err.waitsOnHer", {}, "This video is made when the creator approves the script in the creator app.");
     if (!one("SELECT 1 FROM activation_talents WHERE activation_id=?", a.id)) throw E(409, "err.pickFirst", {}, "Pick a creator first.");
     if (one("SELECT 1 FROM video_requests WHERE activation_id=? AND conversation_id=? AND run_id IS NULL", a.id, s.conversation)) throw E(409, "err.videoWaiting", {}, "This video is already waiting its turn.");
     const open = runsOf(a.id, s.conversation).find((r) => ["running", "stopped", "paused", "failed"].includes(r.status) && r.phase !== "done");

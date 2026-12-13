@@ -13,7 +13,7 @@ import { Steps, BriefCard, ProgressLine } from "../components/Bits";
 import { ScriptPanel } from "../components/ScriptPanel";
 import { Inline, plain } from "../components/Markdown";
 import { VideoPanel, useVideoState } from "../components/VideoPanel";
-import { useCreatorStatus } from "../components/CreatorScript";
+import { CreatorScript, useCreatorStatus, type SentScript } from "../components/CreatorScript";
 import { useT } from "../i18n";
 
 export const first = (n?: string | null) => (n || "").split(" ")[0];
@@ -117,7 +117,7 @@ export function Campaign() {
                       {d.creator?.photo ? <img src={d.creator.photo} alt="" className="block h-[52px] w-10 object-cover" style={{ objectPosition: "center 30%", borderRadius: "8px 8px 8px 3px" }} /> : <span />}
                       <span className="flex min-w-0 flex-col gap-0.5"><span className="label">{t("camp.script", { key: s.key })}</span>
                         <span className="body-s truncate text-ink-muted">“{plain(s.latest?.title || "")}{s.latest?.line ? ` · ${plain(s.latest.line)}` : ""}”</span></span>
-                      <ScriptStatus s={s} />
+                      <ScriptStatus s={s} her={cst.data?.app ? cst.data.scripts.find((x) => x.conversation === s.conversation) : undefined} who={cst.data?.name} />
                     </button>
                   ))}
                   <div className="flex flex-wrap items-center justify-between gap-3 px-3 pt-3">
@@ -163,7 +163,8 @@ export function Campaign() {
             {vshow ? <VideoPanel key={vshow.key} cid={id} row={vshow} who={who} photo={d.creator?.photo || null} cap={d.cap} />
             : isDone && !sel ? <DonePanel id={id} />
             : sel && sel.latest ? (
-              <ScriptPanel key={sel.key + sel.latest.id} cid={id} s={sel} creator={d.creator} decorate={d.brand ? fileChips(d.brand.files, setOpen) : undefined} approving={approve.isPending} onApprove={() => approve.mutate(sel)} rejecting={reject.isPending} onReject={() => reject.mutate(sel)} error={approve.isError ? te(approve.error) : reject.isError ? te(reject.error) : undefined} />
+              <>{cst.data?.app && !sel.rejected && <CreatorScript id={id} conv={sel.conversation!} viewing={{ id: sel.latest.id, n: sel.latest.n }} working={sel.status === "running"} allApproved={!!sel.approved} />}
+              <ScriptPanel key={sel.key + sel.latest.id} cid={id} s={sel} creator={d.creator} decorate={d.brand ? fileChips(d.brand.files, setOpen) : undefined} approving={approve.isPending} onApprove={() => approve.mutate(sel)} rejecting={reject.isPending} onReject={() => reject.mutate(sel)} error={approve.isError ? te(approve.error) : reject.isError ? te(reject.error) : undefined} /></>
             ) : d.brief && <BriefCard brief={d.brief} />}
           </section>
         </div>
@@ -241,8 +242,13 @@ function Block({ label, right = "", children }: { label: string; right?: string;
   );
 }
 
-export function ScriptStatus({ s }: { s: Script }) {
+export function ScriptStatus({ s, her, who }: { s: Script; her?: SentScript; who?: string }) {
   const { t } = useT();
+  if (her && s.approved && her.treatment_id === s.approved.id && !s.rejected) { // sent to a creator who uses the app: her answer is what counts now
+    if (!her.answer) return <span className="nd-status nd-status--waiting"><Clock weight="bold" />{t("camp.waitHer", { name: who })}</span>;
+    if (her.answer.answer === "changes") return <span className="nd-status nd-status--changes"><Warning weight="bold" />{t("camp.herChanges", { name: who })}</span>;
+    return <span className="nd-status nd-status--approved"><Check weight="bold" />{t("camp.herApproved", { name: who })}</span>;
+  }
   if (s.status === "running") return <span className="nd-status nd-status--waiting"><Spinner />{t("camp.working")}</span>;
   if (s.rejected) return <span className="nd-status nd-status--changes"><Warning weight="bold" />{t("camp.rejected")}</span>;
   if (s.approved && s.latest && s.approved.id === s.latest.id) return <span className="nd-status nd-status--approved"><Check weight="bold" />{t("camp.approved")}</span>;
