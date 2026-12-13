@@ -25,6 +25,7 @@ import { filmClips, graphicLine, graphicWords, sameWords, startAuto } from "./au
 import { sourcePath } from "./edits.js";
 import { approveVoiceCard, readingCard } from "./voice.js";
 import { startLineFix } from "./linefix.js";
+import { heardPlacement, onMouthPlan } from "./onmouth.js";
 import { musicOf } from "./music.js";
 import { assertPictureAllowed, loadTalent } from "./talents.js";
 import { like, matchLines, norm } from "./review-numbers.js";
@@ -467,7 +468,8 @@ async function produce(run, job) {
             const r = await listen(sourcePath({ source: "video", id: t.video }), "ro");
             const ws = r.segments.flatMap((sg) => sg.words);
             const heardText = ws.map((w) => w.word).join(" ");
-            scored.push({ video: t.video, n: t.n, heard: heardText, likeness: like(norm(c.line, true), norm(heardText, true)), from: ws.length ? Math.max(0, ws[0].start - 0.04) : 0, to: ws.length ? Math.min(r.seconds, ws.at(-1).end + 0.08) : r.seconds, seconds: r.seconds });
+            scored.push({ video: t.video, n: t.n, heard: heardText, likeness: like(norm(c.line, true), norm(heardText, true)), from: ws.length ? Math.max(0, ws[0].start - 0.04) : 0, to: ws.length ? Math.min(r.seconds, ws.at(-1).end + 0.08) : r.seconds, seconds: r.seconds,
+              words: ws.map((w) => ({ word: w.word, start: w.start, end: w.end })) }); // kept: the fix cuts a reading at its own pauses
           }
           scored.sort((x, y) => y.likeness - x.likeness || (x.to - x.from) - (y.to - y.from));
           S.picks[c.line] = { ...scored[0], all: scored };
@@ -477,30 +479,39 @@ async function produce(run, job) {
         save(run, { phase: "fix" });
         break;
       }
-      case "fix": { // each line laid on its mouth: the model's line cut out, the reading laid in where it was heard
+      case "fix": { // each line laid on the mouth the film really has (measured), the model's line cut out (server/onmouth.js)
         const f = live("films", S.film_id);
         const parts = filmClips(f);
         const scene = musicOf(a.id).kind === "scene";
         S.fixes = S.fixes || {};
+        S.onmouth = S.onmouth || {};
         for (const p of parts) {
           const lines = (S.listen.lines || []).filter((L) => L.clip === p.clip.id && S.picks?.[L.line]?.video);
-          if (!lines.length || S.fixes[p.clip.id]?.video) continue;
+          if (!lines.length || S.fixes[p.clip.id]?.video || S.fixes[p.clip.id]?.none) continue;
           if (!S.fixes[p.clip.id]?.job) {
             const h = S.listen.heard.find((x) => x.clip === p.clip.id);
             const words = h.segments.flatMap((sg) => sg.words);
-            const body = { clip: { source: "clip", id: p.clip.id }, mode: scene ? "speech" : "fill", lines: lines.map((L) => {
-              const pk = S.picks[L.line], len = pk.to - pk.from;
-              const next = words.find((w) => w.start >= L.to - 0.01 && !(w.start === L.from));
-              const limit = Math.min(h.seconds - 0.02, next ? next.start - 0.04 : h.seconds - 0.02);
-              const from = Math.max(0, L.from - 0.12), at = Math.max(from, L.from - 0.02);
-              let speed = 0, to = Math.max(L.to + 0.15, at + len + 0.05);
-              if (at + len + 0.02 > limit) speed = Math.min(10, Math.ceil((len / Math.max(0.1, limit - at - 0.02) - 1) * 100));
-              to = Math.max(L.to + 0.05, Math.min(h.seconds - 0.01, Math.max(Math.min(to, limit), at + len / (1 + speed / 100) + 0.03)));
-              return { from: Math.round(from * 100) / 100, to: Math.round(to * 100) / 100, recording: { source: "video", id: pk.video, at: Math.round(at * 100) / 100, from: Math.round(pk.from * 100) / 100, to: Math.round(pk.to * 100) / 100, speed_up_percent: speed } };
-            }) };
+            let body, plan = null;
+            try {
+              setLive(job.id, `measuring the mouths of “${p.shot.name}” (on this machine)`);
+              plan = await onMouthPlan({ clip: { file: sourcePath({ source: "clip", id: p.clip.id }), seconds: h.seconds }, lines, words, picks: S.picks,
+                pathOf: (v) => sourcePath({ source: "video", id: v }), listen: (file) => listen(file, "ro"), scene });
+              body = { clip: { source: "clip", id: p.clip.id }, ...plan.body };
+            } catch (e) { // the mouths couldn't be measured: the readings go where the lines were heard, as before
+              log(run, "voice", "mouths not measured", `“${p.shot.name}”: ${e.message} The readings go where the film's lines were heard.`);
+              body = { clip: { source: "clip", id: p.clip.id }, mode: scene ? "speech" : "fill", lines: lines.map((L) => heardPlacement(L, S.picks[L.line], words, h.seconds)) };
+            }
+            S.onmouth[p.clip.id] = plan ? { shot: p.shot.name, windows: plan.windows, fill_at: plan.fill_at, lines: plan.report.map((r) => ({ ...r, shot: p.shot.name })) } : null;
+            if (!body.lines.length) { log(run, "voice", "not laid", `“${p.shot.name}”: no reading could be laid; the model's own voice stays.`, plan); S.fixes[p.clip.id] = { none: true }; save(run); continue; }
             const j = startLineFix(a, body);
             S.fixes[p.clip.id] = { job: j.id, body }; save(run);
-            log(run, "voice", "laid on", `“${p.shot.name}”: ${body.lines.map((x, i) => `«${lines[i].line}» in ${x.from.toFixed(2)}–${x.to.toFixed(2)} s, the reading at ${x.recording.at.toFixed(2)} s${x.recording.speed_up_percent ? ` (+${x.recording.speed_up_percent}%)` : ""}`).join("; ")}; ${scene ? "over the music: only the speech frequencies of the model's line lowered" : "the model's line cut out and filled with the quiet next to it"}.`, body);
+            const said = plan ? plan.report.map((r) => r.kind === "not laid" ? `«${r.part}» NOT LAID: ${r.why}; the model's own voice stays there`
+              : r.window ? `«${r.part}» on the mouth ${r.window[0].toFixed(2)}–${r.window[1].toFixed(2)} s (${r.window_s} s): reading ${r.take.n ?? ""} ${r.take.seconds} s${r.sped_up_percent ? ` +${r.sped_up_percent}%` : ""} at ${r.at.toFixed(2)} s, ends ${r.ends.toFixed(2)} s${r.past_mouth_s > 0 ? `, ${r.past_mouth_s} s past the mouth` : ""}`
+              : `«${r.part}» ${r.kind === "voice-over" ? "a voice-over (no face on screen)" : "no moving mouth found under it"}: reading ${r.take.n ?? ""} at ${r.at.toFixed(2)} s, where the film spoke it`).join("; ")
+              : body.lines.map((x, i) => `«${lines[i]?.line}» in ${x.from.toFixed(2)}–${x.to.toFixed(2)} s, the reading at ${x.recording.at.toFixed(2)} s${x.recording.speed_up_percent ? ` (+${x.recording.speed_up_percent}%)` : ""}`).join("; ");
+            log(run, "voice", "laid on", `“${p.shot.name}”: ${said}. ${scene ? "Over the music: only the speech frequencies of the model's line lowered." : `The model's line cut out and filled with the room's own quiet${plan?.fill_at != null ? ` (from ${plan.fill_at.toFixed(2)} s)` : ""}; each reading as loud as the line it replaces (−1 dB), with a little room.`}`, { body, onmouth: S.onmouth[p.clip.id] });
+            const notLaid = plan ? plan.report.filter((r) => r.kind === "not laid") : [];
+            if (notLaid.length) log(run, "voice", "doesn't fit", `${notLaid.map((r) => `«${r.part}»${r.window ? ` (mouth ${r.window[0].toFixed(2)}–${r.window[1].toFixed(2)} s, ${r.window_s} s; reading ${r.take?.seconds} s)` : ""}: ${r.why}`).join("; ")}. The model's own voice stays there; nothing new was bought.`, { lines: notLaid });
           }
           for (;;) {
             const j = one("SELECT * FROM jobs WHERE id=?", S.fixes[p.clip.id].job);
@@ -531,7 +542,8 @@ async function produce(run, job) {
         S.edit = { version: res.version, export: res.export, problems: res.problems || null }; save(run);
         if (res.export) for (;;) { const x = one("SELECT * FROM exports WHERE id=?", res.export); if (!["queued", "running", "rendering"].includes(x.status)) { if (x.status !== "done") throw new Error(`The export failed: ${x.error || x.status}`); break; } if (paused(run)) return { paused: true }; setLive(job.id, "the export is rendering"); await sleep(3000); }
         if (res.export) reviewFilm(run, res.export);
-        log(run, "done", "the film", res.problems ? `Not exported: ${res.problems.join(" ")}` : "Exported, with “Generat cu AI”.", S.edit);
+        const notLaid = Object.values(S.onmouth || {}).flatMap((x) => x?.lines || []).filter((r) => r.kind === "not laid");
+        log(run, "done", "the film", `${res.problems ? `Not exported: ${res.problems.join(" ")}` : "Exported, with “Generat cu AI”."}${notLaid.length ? ` Not on the mouth: ${notLaid.map((r) => `«${r.part}» (${r.why})`).join("; ")}; the model's own voice stays there.` : ""}`, S.edit);
         save(run, { phase: "done", status: "done", stop: null });
         return { done: true };
       }

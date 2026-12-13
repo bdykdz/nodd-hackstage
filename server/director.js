@@ -14,6 +14,7 @@ import { DIRECTOR_SYSTEM } from "./prompts.js";
 import { assertCanCreate, briefView, latestBrief, talentsOf } from "./activations.js";
 import { addMessage, apiMessages, convView, messagesOf, newConversation, touch } from "./craft.js";
 import { DEFAULTS, OFFERED, providerOf, clipView, dryBuild, faceProblems, jpegFor, limits, makeCard, models, priceOf } from "./clips.js";
+import { paceText, talentPace } from "./pace.js";
 
 const NOTES_DIR = "docs/craft/director-notes";
 const MAX_REPLIES = 16;
@@ -158,6 +159,7 @@ async function openingMessage(a, t, film, m) {
   blocks.push({ type: "text", text: `WANTED AND DOESN'T EXIST:\n${film.missing.length ? film.missing.map((x) => `- ${x}`).join("\n") : "(nothing listed)"}` });
   // 6. The video model's facts.
   blocks.push({ type: "text", text: LINES_FACT });
+  if (talents.length) blocks.push({ type: "text", text: `THE TALENT'S OWN READING VOICE, MEASURED:\n${talents.map((x) => paceText(x, talentPace(x.id))).join("\n")}` });
   blocks.push({ type: "text", text: modelFacts(m, film.aspect_ratio || DEFAULTS.aspect_ratio) });
   // The user's addition: the note "A shape that has worked", in full, right after the model's facts (it stays openable too).
   blocks.push({ type: "text", text: `THE SHAPE TO WRITE IN\n\n${shapeNote()}` });
@@ -481,6 +483,7 @@ async function cardOpening(card, m) {
     blocks.push({ ...imageBlock(buf, img.mime), _ref: { image: img.id, talent: owner?.id } });
   }
   blocks.push({ type: "text", text: LINES_FACT });
+  if (talents.length) blocks.push({ type: "text", text: `THE TALENT'S OWN READING VOICE, MEASURED:\n${talents.map((x) => paceText(x, talentPace(x.id))).join("\n")}` });
   blocks.push({ type: "text", text: modelFacts(m, card.fixed.aspect_ratio) });
   blocks.push({ type: "text", text: `THE SHAPE TO WRITE IN\n\n${shapeNote()}` });
   blocks.push({ type: "text", text: `The craft notes you can open with @@READ:\n${craftNotes(NOTES_DIR).map((n) => `- ${n.title}`).join("\n")}` });

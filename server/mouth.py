@@ -1,7 +1,8 @@
 # The mouth, measured frame by frame (docs/craft/editing.md, "Laying a reading on a mouth": lines go where the mouth
 # opens and closes, never on the old sound or on timings).
 #   python3 -I server/mouth.py <python path> <model.task> job.json  → prints a JSON report
-# job: {"src": video, "from": s, "to": s (optional), "strip": png (optional), "strip_at": [times] (optional)}
+# job: {"src": video, "from": s, "to": s (optional), "strip": png (optional), "strip_at": [times] (optional),
+#       "envelope": true (optional: each row gets voice_db, the film's own speech level at that frame)}
 # Per frame (MediaPipe Face Landmarker, the largest face): lip gap = inner-lip distance (landmarks 13–14) over mouth
 # width (61–291), and the model's own jawOpen blendshape. Windows: frames where the lip gap is over a threshold set from
 # this clip (a third of the way from its closed level to its open level), joined across gaps under 0.25 s, at least 0.15 s.
@@ -70,7 +71,7 @@ if ok.sum() > 5:
                 "peak_gap": round(float(np.nanmax(g[a:b])), 3)} for a, b in merged if (b - a) / fps >= 0.15]
 
 sync, env = None, None
-if J.get("sync") or J.get("strip"):  # how well the sound's speech follows the mouth, on the frames where the face is seen
+if J.get("sync") or J.get("strip") or J.get("envelope"):  # how well the sound's speech follows the mouth, on the frames where the face is seen
     # speech envelope per frame: 300–3400 Hz energy (dB) of the film's own sound, at the frame times
     sr = 16000
     a = np.frombuffer(subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{t0}", "-i", J["src"]] + (["-t", f"{float(J['to']) - t0}"] if J.get("to") is not None else []) +
@@ -97,6 +98,8 @@ if J.get("sync") or J.get("strip"):  # how well the sound's speech follows the m
                     "speech": [round(rng[0] + sp[0] / fps, 2), round(rng[0] + (sp[-1] + 1) / fps, 2)] if len(sp) else None,
                     "mouth": [round(rng[0] + mo[0] / fps, 2), round(rng[0] + (mo[-1] + 1) / fps, 2)] if len(mo) else None})
     sync = out or None
+    if J.get("envelope"):  # the speech level at each frame (dB, 300–3400 Hz of the film's own sound), for finding where its lines are spoken
+        for r, v in zip(rows, env): r["voice_db"] = round(float(v), 1)
 
 if J.get("strip"):
     from PIL import Image, ImageDraw

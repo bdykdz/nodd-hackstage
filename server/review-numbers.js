@@ -121,8 +121,29 @@ export function plannedLines(script, shots) {
     const shot = shots.find((s) => squash(s.spec?.prompt).includes(squash(line))) || shots.find((s) => norm(s.spec?.prompt, true).includes(norm(line, true)));
     const out = { who: x.who || null, line, words: wordCount(line), syllables: syl, needs_s_at_5: r2(syl / 5), shot: shot?.name || null, shot_seconds: shot?.spec?.duration ?? null, window: null, window_s: null, syll_per_s: null };
     if (!shot) return out;
-    // the prompt's own words for its timing: a range of seconds on the line that holds it (or names its first words)
     const head = norm(line, true).split(" ").slice(0, 3).join(" ");
+    // the prompt's own words for its timing: the sentence that quotes the line (or its first words, or calls it "the first
+    // line"…) and says seconds: "the line itself about 2 s", "takes about 1.3 s", "4–6.5 s"
+    const nth = (script || []).filter((x) => String(x?.line || "").trim()).findIndex((x) => String(x.line) === line);
+    const ord = ["first", "second", "third", "fourth", "fifth"][nth];
+    const last = nth === (script || []).filter((x) => String(x?.line || "").trim()).length - 1;
+    const SECS = String.raw`(\d+(?:[.,]\d+)?)\s*(?:s|sec|seconds?)\b`;
+    const sentences = String(shot.spec.prompt).split(/\n+|(?<=[.!?…])\s+(?=[A-Z"“«„…])/);
+    for (const s of sentences) {
+      const n = norm(s, true);
+      const names = squash(s).includes(squash(line)) || (head && n.includes(head)) || (ord && new RegExp(`\\b${ord} line\\b`, "i").test(s)) || (last && nth > 0 && /\blast line\b/i.test(s));
+      if (!names || !new RegExp(SECS, "i").test(s)) continue;
+      const m1 = s.match(new RegExp(String.raw`\b(?:itself|alone)\b[^.;]*?(?:about\s+|around\s+)?${SECS}`, "i"));
+      const m2 = s.match(new RegExp(String.raw`\b(?:takes?|lasts?|runs?|gets?)\s+(?:about\s+|around\s+|roughly\s+)?${SECS}`, "i"));
+      const m3 = s.match(/(\d+(?:[.,]\d+)?)\s*(?:s|sec)?\s*[–—-]\s*(\d+(?:[.,]\d+)?)\s*(?:s\b|sec|second)/i);
+      const m4 = s.match(new RegExp(String.raw`\babout\s+${SECS}`, "i"));
+      const one = m1 || m2 || (m3 && num(m3[2]) > num(m3[1]) ? null : m4);
+      if (one) { out.window = `about ${one[1]} s`; out.window_s = r2(num(one[1])); }
+      else if (m3 && num(m3[2]) > num(m3[1])) { out.window = `${m3[1]}–${m3[2]} s`; out.window_s = r2(num(m3[2]) - num(m3[1])); }
+      else continue;
+      out.syll_per_s = r2(syl / out.window_s);
+      return out;
+    }
     const pl = String(shot.spec.prompt).split("\n");
     const at = pl.findIndex((l) => squash(l).includes(squash(line)) || (head && norm(l, true).includes(head)));
     const near = at < 0 ? [] : [pl[at], ...pl.filter((l, i) => i !== at && head && norm(l, true).includes(head))];

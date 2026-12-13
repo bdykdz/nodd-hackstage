@@ -728,6 +728,21 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
       lt[0].syllables === 5 && lt[0].seconds === 0.9 && lt[0].syll_per_s === 5.56 && lt[0].mouth.verdict === "on the mouth" && lt[0].mouth.face === 1 && lt[1].mouth.verdict === "mouth visible, not moving", JSON.stringify(lt));
     const pl = RN.plannedLines([{ who: "Tudor", line: "Mai e o horă, frate, mereu." }], [{ name: "a", spec: { duration: 8, prompt: "WHAT HAPPENS. He smiles.\nTIME. 2–3 s: he says \"Mai e o horă, frate, mereu.\"" } }]);
     check("before the film, each line's syllables against the window its prompt gives it", pl[0].shot === "a" && pl[0].window_s === 1 && pl[0].syllables === 9 && pl[0].syll_per_s === 9, JSON.stringify(pl));
+    // the lines against their time, at the talent's pace (server/pace.js), and the readings on the measured mouths (server/onmouth.js)
+    const PC = await import(path.join(ROOT, "server/pace.js")), OM = await import(path.join(ROOT, "server/onmouth.js"));
+    const zl = [{ who: "Vlad", line: "Frate. Pe mine sosul iute nu mă atinge." }, { who: "Vlad", line: "Lasă, lasă, că știu eu…" }, { who: "Vlad", line: "…Arde frumos." }];
+    const pl2 = RN.plannedLines(zl, [{ name: "z", spec: { duration: 18, prompt: "He says: \"Frate. Pe mine sosul iute nu mă atinge.\"\n\nTIME. The first line takes about 3.4 s, pause included, and ends by 4 s. The taps and \"Lasă, lasă, că știu eu…\" take 4–6.5 s, the line itself about 2 s. \"…Arde frumos.\" takes about 1.3 s, starting at 14.5 s." } }]);
+    check("before the film: the time a prompt gives each line, in its own words (\"the first line takes about 3.4 s\", \"the line itself about 2 s\", \"takes about 1.3 s\")", pl2.map((p) => p.window_s).join(" ") === "3.4 2 1.3", JSON.stringify(pl2));
+    const fit = PC.linesFit([{ id: "tal_none", name: "Tudor" }], [{ who: "Tudor", line: "Mai e o horă." }], [{ name: "one", spec: { prompt: "TIME. 2–3 s: \"Mai e o horă.\"", duration: 8 } }]);
+    check("each line against its time at the talent's pace: without their readings a default, said as such; 5 syllables in 1 s is tight",
+      fit[0].pace === PC.DEFAULT_PACE && fit[0].pace_measured === false && fit[0].needs_s === 0.91 && fit[0].fit === "tight" && PC.misfits(fit).length === 1 && /is a default/.test(PC.fitText([{ id: "tal_none", name: "Tudor" }], fit)), JSON.stringify(fit));
+    const mrows = Array.from({ length: 96 }, (_, i) => { const t = i / 24, talk = (t >= 0.5 && t < 1) || (t >= 2 && t < 3), chew = t >= 3.4 && t < 3.7;
+      return { t: Math.round(t * 1000) / 1000, face: true, gap: talk || chew ? 0.2 : 0.005, voice_db: talk ? -12 : -50 }; });
+    const mw = OM.mouthWindows({ fps: 24, rows: mrows }).windows;
+    check("the mouth windows: where the lips move while the film's own voice speaks (a mouth moving in silence isn't one)", mw.length === 2 && mw[0].opens === 0.5 && mw[0].closes === 1 && mw[1].opens === 2 && mw[1].closes === 3, JSON.stringify(mw));
+    const lv = { hop: 0.01, seconds: 3, db: Array.from({ length: 300 }, (_, i) => ((i >= 10 && i < 50) || (i >= 80 && i < 280) ? -10 : -60)), peak: -10 };
+    const tp = OM.takePieces(lv, [{ word: "Frate,", start: 0, end: 0.4 }, { word: "pe", start: 0.74, end: 0.88 }, { word: "atinge.", start: 2.4, end: 2.7 }], [1, 2]);
+    check("a reading cut at its own pause into the line's pieces, each trimmed to its sound", tp.length === 2 && tp[0].from === 0.07 && tp[0].to === 0.54 && tp[0].words === "Frate," && tp[1].from === 0.77 && tp[1].to === 2.84 && tp[1].words === "pe atinge.", JSON.stringify(tp));
     const CR = await import(path.join(ROOT, "server/critic.js"));
     const sc = CR.shotChanges([{ name: "a", spec: { prompt: "one two", duration: 8 } }, { name: "b", spec: { prompt: "x", duration: 4 } }], [{ name: "a", spec: { prompt: "one two three", duration: 8 } }, { name: "c", spec: { prompt: "y", duration: 4 } }]);
     check("what changed in a round, per request", sc.map((c) => `${c.name}:${c.what}`).join(" ") === "a:changed c:new b:gone" && sc[0].words_before === 2 && sc[0].words_after === 3);

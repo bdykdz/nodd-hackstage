@@ -24,7 +24,8 @@ import { addMessage, messagesOf, touch } from "./craft.js";
 import { exportFile } from "./edits.js";
 import { assertPictureAllowed } from "./talents.js";
 import { readingCard } from "./voice.js";
-import { lineTable, measure, norm, plannedLines } from "./review-numbers.js";
+import { lineTable, measure, norm } from "./review-numbers.js";
+import { fitText, linesFit, misfits } from "./pace.js";
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS critic_rounds(  -- before the card: each round of the critic on the director's requests
@@ -37,6 +38,7 @@ CREATE TABLE IF NOT EXISTS film_marks(     -- the shelf: the owner's ★ (or ✗
   id TEXT PRIMARY KEY, export_id TEXT NOT NULL, run_id TEXT, activation_id TEXT, mark TEXT NOT NULL, line TEXT, created_at TEXT NOT NULL, deleted_at TEXT);
 `);
 
+try { db.exec("ALTER TABLE critic_rounds ADD COLUMN fit TEXT"); } catch { /* there already */ } // each line against its time, measured for that round
 export const MAX_ROUNDS = 3;
 const RUBRIC_FILE = path.join(ROOT, "docs/craft/critic.md");
 const REVIEWS = path.join(DATA, "reviews");
@@ -110,12 +112,13 @@ function precardBlocks(run, f, rounds) {
   const film = JSON.parse(f.film || "{}");
   const shots = JSON.parse(f.shots || "[]");
   const t = run.state.treatment_id ? one("SELECT text, version FROM treatments WHERE id=?", run.state.treatment_id) : null;
-  const planned = plannedLines(film.script, shots);
+  const talents = talentsOf(run.activation_id);
+  const fit = linesFit(talents, film.script, shots);
   const blocks = [
     ...(t ? [{ type: "text", text: `THE TREATMENT (v${t.version}) the director worked from:\n\n${t.text}` }] : []),
     { type: "text", text: `THE DIRECTOR'S REQUESTS to the video model ${f.model} (round ${rounds.length + 1} of at most ${MAX_ROUNDS}; nothing is made or bought yet):\n\n${shots.map((s) => `REQUEST “${s.name}”: ${s.spec.duration} s, ${s.spec.aspect_ratio}, sound ${s.spec.sound ? "on" : "off"}; pictures: ${s.spec.pictures.map((p) => p.name).join(", ") || "none"}.\n\n${s.spec.prompt}`).join("\n\n---\n\n")}` },
     { type: "text", text: `SCRIPT:\n${(film.script || []).map((x) => `- ${x.who}: ${x.line}`).join("\n") || "(none)"}\n\nGRAPHICS (laid on in editing):\n${(film.graphics || []).map((g) => `- ${typeof g === "string" ? g : JSON.stringify(g)}`).join("\n") || "(none)"}` },
-    { type: "text", text: `EACH SPOKEN LINE, COUNTED (measured here, Romanian vowel groups; a natural reading runs about 5.3–5.5 syllables a second, and the talent's own reading is laid on that mouth afterwards):\n${planned.map((p) => `- ${p.who ? `${p.who}: ` : ""}«${p.line}»: ${p.words} words, ${p.syllables} syllables (at 5 syllables a second it needs ${p.needs_s_at_5} s); in ${p.shot ? `“${p.shot}” (${p.shot_seconds} s)` : "no request word for word"}; ${p.window ? `the prompt gives it ${p.window} (${p.window_s} s): ${p.syll_per_s} syllables a second` : "the prompt gives it no window of its own in seconds"}.`).join("\n") || "(no spoken lines)"}` },
+    { type: "text", text: `EACH SPOKEN LINE, COUNTED and against the time its prompt gives it (measured here, Romanian vowel groups; the talent's own reading is laid on that mouth afterwards):\n${fit.length ? fitText(talents, fit) : "(no spoken lines)"}` },
   ];
   for (const r of rounds) blocks.push({ type: "text", text: `YOUR ROUND ${r.round} (${r.verdict || r.status}):\n${r.notes || r.error || ""}${r.director_said ? `\n\nTHE DIRECTOR, revising after it:\n${r.director_said}` : ""}${r.changes ? `\n\nWHAT CHANGED IN THE REQUESTS: ${changeLine(JSON.parse(r.changes))}` : ""}` });
   return blocks;
@@ -167,29 +170,40 @@ export async function precardRound(run, job, h) {
       row = insert("critic_rounds", { id: newId("crr"), run_id: run.id, film_id: f.id, round: n, status: "done", verdict: r.data.verdict, notes: r.data.observations, usd: r.usd, created_at: now(), updated_at: now() });
     } catch (e) {
       insert("critic_rounds", { id: newId("crr"), run_id: run.id, film_id: f.id, round: n, status: "failed", error: e.message, created_at: now(), updated_at: now() });
-      h.log(run, "critic", "not read", `The critic couldn't read the requests (${e.message}). It goes on to the price card without it; nothing is bought by this.`, { round: n });
+      let off = [];
+      try { off = misfits(linesFit(talentsOf(run.activation_id), JSON.parse(f.film || "{}").script, JSON.parse(f.shots || "[]"))); } catch { /* the numbers only */ }
+      h.log(run, "critic", "not read", `The critic couldn't read the requests (${e.message}). It goes on to the price card without it; nothing is bought by this.${off.length ? ` Measured here: ${off.map((p) => `«${p.line}» needs ${p.needs_s} s at ${p.pace} syllables a second, its prompt gives ${p.window_s} s (${p.fit})`).join("; ")}.` : ""}`, { round: n });
       S.critic.done = true; h.save(run);
       return "decide:director";
     }
   }
-  if (row.verdict === "ready") {
-    h.log(run, "critic", "ready", row.notes, { round: row.round, verdict: row.verdict, usd: row.usd });
+  // each spoken line against the time its prompt gives it, at the talent's measured pace: numbers, not a rule; a line
+  // that doesn't fit goes back to the director as an observation (within these rounds), and the director decides the words
+  const talents = talentsOf(run.activation_id);
+  const fit = linesFit(talents, JSON.parse(f.film || "{}").script, JSON.parse(f.shots || "[]"));
+  const off = misfits(fit);
+  if (!row.fit) { update("critic_rounds", row.id, { fit: JSON.stringify(fit) }); row.fit = JSON.stringify(fit); }
+  const fitLine = off.length ? `${off.length} spoken line(s) may not fit the time their prompt gives them: ${off.map((p) => `«${p.line}» needs ${p.needs_s} s at ${p.pace} syllables a second, the prompt gives ${p.window_s} s (${p.fit})`).join("; ")}.` : null;
+  if (row.verdict === "ready" && !off.length) {
+    h.log(run, "critic", "ready", row.notes, { round: row.round, verdict: row.verdict, usd: row.usd, fit });
     S.critic.done = true; h.save(run);
     return "decide:director";
   }
   if (row.round >= MAX_ROUNDS) {
-    h.log(run, "critic", "last round", `${row.notes}\n\n(Round ${row.round} of ${MAX_ROUNDS}: it would have liked another round; the price card shows these notes.)`, { round: row.round, verdict: row.verdict, usd: row.usd });
+    h.log(run, "critic", "last round", `${row.notes}${fitLine ? `\n\n${fitLine}` : ""}\n\n(Round ${row.round} of ${MAX_ROUNDS}: ${row.verdict === "ready" ? "the lines still don't fit; " : "it would have liked another round; "}the price card shows these notes.)`, { round: row.round, verdict: row.verdict, usd: row.usd, fit });
     S.critic.done = true; h.save(run);
     return "decide:director";
   }
   const words = [`A critic read your requests against the owner's rubric for critics (docs/craft/critic.md), the client's brief and the talent (round ${row.round} of at most ${MAX_ROUNDS}). These are observations, what a viewer would feel, not orders; you decide what to change, if anything.`,
     "", row.notes, "",
+    ...(off.length ? ["THE SPOKEN LINES AGAINST THE TIME YOUR PROMPTS GIVE THEM, measured here (numbers, not a rule: you decide the words; if you change a line, keep what it means):", fitText(talents, fit), "",
+      "A line that doesn't fit its mouth runs past it, or is sped up beyond what sounds natural. Make the line fit its time, or give it the time it needs; it's yours to choose.", ""] : []),
     "If you change something, send the changed @@SHOOT(s) and @@FILM again; before the moves, say in a few lines what you changed and why (and what you kept, and why). If you keep it as it is, say why and send @@FILM again."].join("\n");
   addMessage(S.director_conv, "user", words, { note: "critic" });
   touch(S.director_conv, "running");
   enqueue("director", null, { conversationId: S.director_conv }, run.activation_id);
   S.critic.pending = row.id; h.save(run);
-  h.log(run, "critic", "another round", row.notes, { round: row.round, verdict: row.verdict, usd: row.usd });
+  h.log(run, "critic", row.verdict === "ready" ? "lines don't fit" : "another round", fitLine ? `${row.notes}\n\n${fitLine} Sent to the director with the numbers.` : row.notes, { round: row.round, verdict: row.verdict, usd: row.usd, fit });
   return "director";
 }
 /** What the producer is shown with the director's step: the critic's rounds. */
@@ -332,9 +346,11 @@ export function reviewView(rv) {
 }
 /** What a video's page shows of the critic: the rounds before the card, the latest review, the owner's mark. */
 export function criticView(runId, exportId = null) {
-  const rounds = roundsOf(runId).map((r) => ({ round: r.round, status: r.status, verdict: r.verdict, notes: r.notes, error: r.error, director_said: r.director_said, changes: r.changes ? JSON.parse(r.changes) : null, at: r.created_at }));
+  const rounds = roundsOf(runId).map((r) => ({ round: r.round, status: r.status, verdict: r.verdict, notes: r.notes, error: r.error, director_said: r.director_said, changes: r.changes ? JSON.parse(r.changes) : null, fit: r.fit ? JSON.parse(r.fit) : null, at: r.created_at }));
+  const st = one("SELECT state FROM producer_runs WHERE id=?", runId);
+  const onmouth = st ? Object.values(JSON.parse(st.state || "{}").onmouth || {}).flatMap((x) => x.lines || []) : [];
   const job = exportId && one("SELECT status FROM jobs WHERE kind='film_review' AND json_extract(payload,'$.exportId')=? ORDER BY created_at DESC LIMIT 1", exportId);
-  return { rounds, review: exportId ? reviewView(reviewOf(exportId)) : null, reviewing: job ? ["queued", "running"].includes(job.status) : false, mark: exportId ? markOf(exportId) : null };
+  return { rounds, onmouth, review: exportId ? reviewView(reviewOf(exportId)) : null, reviewing: job ? ["queued", "running"].includes(job.status) : false, mark: exportId ? markOf(exportId) : null };
 }
 
 // ---------- routes (the owner's pages; the agency's are in agency-videos.js) ----------

@@ -98,7 +98,7 @@ on("POST", "/api/voice-first/approve", async ({ body }) => {
 const MP = { pkgs: path.join(CACHE, "mp"), model: path.join(CACHE, "mp-models", "face_landmarker.task"), libs: path.join(CACHE, "mp-libs", "usr", "lib", "x86_64-linux-gnu") };
 export async function measureMouth(file, opts = {}) {
   const job = path.join(CACHE, `mouth-${process.pid}-${Date.now()}.json`);
-  fs.writeFileSync(job, JSON.stringify({ src: file, rows: !!opts.rows, ...(opts.threshold ? { threshold: opts.threshold } : {}), ...(opts.ranges ? { sync: opts.ranges } : {}), ...(opts.strip ? { strip: opts.strip, strip_at: opts.strip_at } : {}) }));
+  fs.writeFileSync(job, JSON.stringify({ src: file, rows: !!opts.rows, ...(opts.threshold ? { threshold: opts.threshold } : {}), ...(opts.ranges ? { sync: opts.ranges } : {}), ...(opts.strip ? { strip: opts.strip, strip_at: opts.strip_at } : {}), ...(opts.envelope ? { envelope: true } : {}) }));
   try {
     const out = await run("python3", ["-I", path.join(ROOT, "server/mouth.py"), MP.pkgs, MP.model, job], { env: { ...process.env, LD_LIBRARY_PATH: MP.libs } });
     return JSON.parse(out);

@@ -57,6 +57,19 @@ export function CriticNotes({ cid, v }: { cid: string; v: VideoPage }) {
               </span></div>
             </div>
           )}
+          {!!c.onmouth?.length && (
+            <details className="body-s"><summary className="cursor-pointer">{t("cr.onmouth")}</summary>
+              <div className="mt-2 overflow-x-auto"><table className="caption w-full border-collapse text-left">
+                <thead><tr className="text-ink-muted"><th className="pr-3">{t("cr.col.line")}</th><th className="pr-3">{t("cr.col.window")}</th><th className="pr-3">{t("cr.col.take")}</th><th className="pr-3">{t("cr.col.at")}</th><th>{t("cr.col.result")}</th></tr></thead>
+                <tbody>{c.onmouth.map((l, i) => (
+                  <tr key={i} className="border-t border-line align-top"><td className="py-1 pr-3">“{l.part}”</td>
+                    <td className="pr-3">{l.window ? `${l.window[0]}–${l.window[1]}` : "—"}</td>
+                    <td className="pr-3">{l.take ? `${l.take.seconds}${l.sped_up_percent ? ` ${t("cr.om.faster", { n: l.sped_up_percent })}` : ""}` : "—"}</td>
+                    <td className="pr-3">{l.at != null && l.kind !== "not laid" ? `${l.at}–${l.ends}` : "—"}</td>
+                    <td className={l.kind === "on the mouth" || l.kind === "voice-over" ? "" : "text-changes"}>{t(`cr.om.${l.kind.replace(/[^a-z]+/g, "_")}`, { s: l.past_mouth_s ?? 0, why: l.why ?? "" })}</td></tr>))}</tbody>
+              </table></div>
+            </details>
+          )}
           {!!rv?.numbers?.lines.length && (
             <details className="body-s"><summary className="cursor-pointer">{t("cr.lines", { s: rv.numbers.step })}</summary>
               <div className="mt-2 overflow-x-auto"><table className="caption w-full border-collapse text-left">

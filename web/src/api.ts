@@ -77,7 +77,10 @@ export type FilmReview = { id: string; status: string; at: string; error: string
   numbers: { seconds: number; frames: number; step: number; model: string | null; lines: ReviewLine[] } | null;
   critic: { works: string; reads_as_ai: string; off_brief: string; proposal: { kind: "post fix" | "new reading" | "new prompt"; what: string; line: string } } | null;
   prepared: { kind: string; card?: string; film?: string; director_conv?: string; error?: string; note?: string } | null };
-export type Critic = { rounds: CriticRound[]; review: FilmReview | null; reviewing: boolean; mark: { mark: "star" | "reject"; line: string | null; at: string } | null };
+/** One piece of a spoken line laid by the producer (server/onmouth.js): the mouth window measured on the film against the reading put on it. */
+export type OnMouthLine = { who: string | null; line: string; part: string; kind: "on the mouth" | "past the mouth" | "voice-over" | "no mouth found" | "not laid"; why?: string;
+  window: [number, number] | null; window_s?: number; take?: { n: number | null; video: string; from: number; to: number; seconds: number }; at?: number; ends?: number; sped_up_percent?: number; past_mouth_s?: number | null };
+export type Critic = { rounds: CriticRound[]; onmouth?: OnMouthLine[]; review: FilmReview | null; reviewing: boolean; mark: { mark: "star" | "reject"; line: string | null; at: string } | null };
 export type ExportPage = { videos: { key: string; title: string; run: string; n: number; test: boolean; film: Film }[];
   done: { at: string; exports: string[] } | null; log: (Code & { at: string })[] };
 export type ChatItem = { who: "you" | "nodd"; text: string; at: string; on?: number | null; version?: number | null; questions?: string | null };
