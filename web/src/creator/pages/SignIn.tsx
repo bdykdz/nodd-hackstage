@@ -11,6 +11,7 @@ import { Spinner } from "../../components/Spinner";
 import { Bottom, LangSwitch, Logo, Screen } from "../bits";
 import { InviteCard } from "./Invite";
 import { installKind, needsInstall } from "../platform";
+import { DemoNote } from "../../components/DemoNote";
 
 type St = { email?: string; invite?: { by: string; agency: string | null }; autoSend?: boolean; from?: string } | null;
 const send = (email: string) => capi<{ sent: boolean; wait: number }>("POST", "/sign-in/code", { email, lang: getLang() });
@@ -30,7 +31,10 @@ function SignInSteps() {
     once.current = true;
     send(st.email).then(() => setSentAt(Date.now())).catch((e) => { if (e instanceof ApiError && e.status === 429) setSentAt(Date.now() - (60 - Number(e.vars?.s || 60)) * 1000); });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  return email == null ? <EmailStep onSent={(e) => { setEmail(e); setSentAt(Date.now()); }} /> : <CodeStep email={email} invite={st.invite} sentAt={sentAt} onResent={() => setSentAt(Date.now())} from={st.from} />;
+  return <>
+    <div className="fixed inset-x-6 bottom-28 z-50"><DemoNote app="creator" /></div>
+    {email == null ? <EmailStep onSent={(e) => { setEmail(e); setSentAt(Date.now()); }} /> : <CodeStep email={email} invite={st.invite} sentAt={sentAt} onResent={() => setSentAt(Date.now())} from={st.from} />}
+  </>;
 }
 
 function EmailStep({ onSent }: { onSent: (email: string) => void }) {

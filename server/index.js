@@ -93,6 +93,9 @@ const server = http.createServer(async (req, res) => {
       const origin = req.headers.origin;
       if (req.method !== "GET" && origin && !ALLOWED_ORIGINS.has(origin)) return send(res, 403, { error: `Requests from ${origin} aren't allowed.` });
       if (url.pathname.startsWith("/api/auth/")) return authHandler(req, res); // Better Auth reads its own body
+      // the jury demo (NODD_DEMO=1): the sign-in pages show how to get in
+      if (req.method === "GET" && url.pathname === "/api/demo") return send(res, 200, process.env.NODD_DEMO === "1" && process.env.NODD_DEMO_CODE
+        ? { demo: true, code: process.env.NODD_DEMO_CODE, creators: ["alex@demo.nodd", "andrei@demo.nodd"] } : { demo: false });
       // live updates (server/live.js): the agency's stream, and hers (only her own talent and campaigns)
       if (req.method === "GET" && url.pathname === "/api/events") return await liveStream(req, res, "agency");
       if (req.method === "GET" && url.pathname === "/api/creator/events") return await liveStream(req, res, "creator");

@@ -8,6 +8,7 @@ import { Envelope, Warning } from "@phosphor-icons/react";
 import { authClient } from "../auth";
 import { Spinner } from "../components/Spinner";
 import { LangPicker } from "../components/LangPicker";
+import { DemoNote } from "../components/DemoNote";
 import { getLang, useT } from "../i18n";
 
 const fade = { initial: { opacity: 0, y: 8 }, animate: { opacity: 1, y: 0 }, exit: { opacity: 0 }, transition: { duration: 0.2 } };
@@ -19,6 +20,7 @@ export function SignIn() {
       <div className="absolute top-6 right-6"><LangPicker signedIn={false} /></div>
       <div className="nd-card flex w-full max-w-[440px] flex-col gap-5 p-10">
         <img src="/app/assets/nodd-symbol.svg" alt="nodd" className="h-11 w-11" />
+        <DemoNote app="agency" />
         <AnimatePresence mode="wait">
           {email == null
             ? <motion.div key="email" {...fade} className="flex flex-col gap-5"><EmailStep onSent={setEmail} /></motion.div>
