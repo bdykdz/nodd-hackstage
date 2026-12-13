@@ -9,6 +9,7 @@ import { E } from "./i18n.js";
 import { SECTIONS, consentsOf, loadTalent, readiness, facePhoto } from "./talents.js";
 import { enqueue, jobView } from "./jobs.js";
 import { packageList, packageReady, readProfile } from "./tiktok.js";
+import { pipelineOf, quoteOf } from "./tiktok-pipeline.js";
 import { autoTwinOf } from "./autotwin.js";
 
 const photo = facePhoto;
@@ -32,6 +33,7 @@ function creatorView(t) {
     ...rowOf(t), joined: t.created_at, origin: t.origin || null,
     style, proposed: lines.filter((l) => l.status !== "confirmed").length,
     autoTwin: autoTwinOf(t.id),
+    reading: (() => { const j = readJob(t.id); return j && ["queued", "running"].includes(j.status) ? { status: j.status, paid: !!JSON.parse(j.payload || "{}").pipeline } : null; })(),
     tiktokProfile: (() => { try { return JSON.parse(one("SELECT profile FROM tiktok_profiles WHERE talent_id=?", t.id)?.profile || "null"); } catch { return null; } })(),
     rules: {
       refused: all("SELECT kind, text FROM banned WHERE talent_id=? AND deleted_at IS NULL ORDER BY created_at", t.id).map((b) => b.text),
@@ -60,10 +62,26 @@ const text600 = (s) => {
 };
 
 /** /roster…: returns the answer, or undefined when the path isn't the roster's. */
+/** The reading page (2.05): live steps (kept for a paid reading, so they stay after it ends) and, for a paid one, its money. */
+function readingOf(t) {
+  const j = readJob(t.id), v = j && jobView(j), pr = j && pipelineOf(j.id);
+  let kept = null; try { kept = JSON.parse(pr?.steps || "null"); } catch { /* none */ }
+  return { name: t.name, handle: t.handle, job: v ? { status: v.status, steps: Array.isArray(v.live) ? v.live : kept || [], error: v.error, result: v.result, started: v.started_at || v.created_at } : null,
+    pipeline: pr ? { status: pr.status, max: pr.max_usd, usd: pr.usd, minutes: quoteOf(pr.handle).minutes } : j && v?.payload?.pipeline ? { status: "queued", max: v.payload.pipeline.max, usd: null, minutes: quoteOf("").minutes } : null };
+}
 const readJob = (tid) => one("SELECT * FROM jobs WHERE talent_id=? AND kind='read_tiktok' ORDER BY created_at DESC LIMIT 1", tid);
-/** 2.04: add a creator from their TikTok handle; Nodd reads them from the TikTok package (2.05), then the agency checks the rows (2.06). */
+const adding = new Set(); // handles being added right now: a double click never starts two paid readings
 async function addCreator(b, lang) {
   const handle = String(b?.handle || "").trim().replace(/^@/, "");
+  const key = handle.toLowerCase();
+  if (key && adding.has(key)) throw E(409, "err.onRoster", { handle }, `@${handle} is on your roster already.`);
+  if (key) adding.add(key);
+  try { return await addCreatorOnce(b, lang, handle); } finally { adding.delete(key); }
+}
+/** 2.04: add a creator from their TikTok handle; Nodd reads them from the TikTok package (2.05), then the agency checks the rows (2.06).
+ *  A handle the package doesn't have gets a quote (no creator made, nothing bought); "Read from TikTok · at most $3" sends
+ *  buy: true with that maximum, which makes the creator and starts the paid reading once. */
+async function addCreatorOnce(b, lang, handle) {
   const name = String(b?.name || "").trim().slice(0, 200);
   const without = !!b?.without; // the owner (2026-12-13): a creator can join without TikTok data; their style profile is written by hand
   if (!(without && !handle) && !/^[\w.]{2,40}$/.test(handle)) throw E(400, "err.handle", {}, "Write their TikTok handle.");
@@ -73,17 +91,23 @@ async function addCreator(b, lang) {
   if (handle && (one("SELECT 1 FROM tiktok_profiles WHERE lower(username)=lower(?)", handle) || one("SELECT 1 FROM talents WHERE lower(handle)=lower(?) AND withdrawn_at IS NULL", `@${handle}`)))
     throw E(409, "err.onRoster", { handle }, `@${handle} is on your roster already.`);
   if (email && one("SELECT 1 FROM talents WHERE lower(email)=lower(?) AND withdrawn_at IS NULL", email)) throw E(409, "err.emailOnRoster", { email }, `${email} is on your roster already.`);
-  let p = null;
+  let p = null, buy = null;
   if (!without) {
     if (!packageReady()) throw E(409, "err.noPackage", {}, "The TikTok package isn't set up.");
     p = await readProfile(handle);
-    if (!p) throw E(404, "err.notInPackage", { handle }, `Nodd has no TikTok data for @${handle} yet.`);
+    if (!p) {
+      const quote = quoteOf(handle);
+      if (!b?.buy) return { id: null, job: null, quote }; // not in the package: the price first, nothing made or bought
+      if (!quote.ready) throw E(409, "err.noPipeline", {}, "Nodd can't read new TikTok profiles on this server.");
+      if (Number(b.max) !== quote.max) throw E(409, "err.quoteChanged", { max: quote.max.toFixed(2) }, `The price changed: at most $${quote.max.toFixed(2)} now. Check it and click again.`);
+      buy = { max: quote.max };
+    }
   }
   // a real person: their consent, photos and voice come from them (the invite); until then they aren't Ready
   const t = insert("talents", { id: newId("tal"), name, handle: p ? `@${p.username}` : handle ? `@${handle}` : null, kind: "creator", origin: "real", email: email || null,
     rate: String(b?.rate || "").trim().slice(0, 100) || null, past_brands: String(b?.brands || "").trim().slice(0, 500) || null, created_at: now(), updated_at: now() });
-  if (!p) return { id: t.id, job: null };
-  const job = enqueue("read_tiktok", t.id, { talentId: t.id, handle: p.username, lang });
+  if (!p && !buy) return { id: t.id, job: null };
+  const job = enqueue("read_tiktok", t.id, { talentId: t.id, handle: p ? p.username : handle.toLowerCase(), lang, ...(buy ? { pipeline: buy } : {}) });
   return { id: t.id, job: jobView(job) };
 }
 
@@ -100,7 +124,7 @@ export async function rosterApi(M, p, body, L, lang) {
   if (!t) throw E(404, "err.noCreator", {}, "That creator isn't on your roster.");
   const rest = m[2] || "";
   if (M === "GET" && !rest) return creatorView(loadTalent(t.id));
-  if (M === "GET" && rest === "/reading") { const j = readJob(t.id), v = j && jobView(j); return { name: t.name, handle: t.handle, job: v ? { status: v.status, steps: Array.isArray(v.live) ? v.live : [], error: v.error, result: v.result } : null }; }
+  if (M === "GET" && rest === "/reading") return readingOf(t);
   if (M === "POST" && rest === "/style") { // the agency's own line
     if (!SECTIONS[body?.section]) throw E(400, "err.noLine", {}, "That line isn't in the profile.");
     insert("dna", { id: newId("dna"), talent_id: t.id, section: body.section, text: text600(body.text), status: "confirmed", source: "me", created_at: now(), updated_at: now() });

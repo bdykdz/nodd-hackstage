@@ -59,6 +59,12 @@ export function Creator() {
                 <span className="label">{t("creator.style")} <span className="caption font-normal text-ink-muted">· {t("creator.styleBy")}</span></span>
                 {!d.proposed && <button className="nd-btn nd-btn--ghost h-9" onClick={() => setEditing(!editing)}>{editing ? <><Check />{t("creator.done")}</> : <><PencilSimple />{t("creator.edit")}</>}</button>}
               </div>
+              {d.reading && (
+                <div className="nd-alert nd-alert--info"><span className="nd-alert__icon"><Spinner /></span>
+                  <span className="nd-alert__text">{t("creator.readingNow")}</span>
+                  <span className="nd-alert__actions"><Link className="nd-btn nd-btn--ghost h-9" to={`/roster/new?reading=${d.id}`}>{t("creator.readingOpen")}</Link></span>
+                </div>
+              )}
               {!!d.proposed && (
                 <div className="nd-alert nd-alert--info"><span className="nd-alert__icon"><Sparkle weight="fill" /></span>
                   <span className="nd-alert__text">{t("creator.proposed", { n: d.proposed, first: first(d.name) })}</span>

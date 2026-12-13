@@ -1,13 +1,15 @@
 // The TikTok package (the colleague's CreatorIntel database, restored into a local Postgres; CREATORINTEL_URL in .env):
 // public TikTok metadata and analyses of a creator's videos, with no bio, avatar or comments. Adding a creator (2.04–2.06)
 // reads their profile from it, and Claude proposes the six style rows from its style profile (text only, no pictures).
-// Nothing here posts, follows or scrapes; a handle that isn't in the package can't be read yet.
+// Nothing here posts, follows or scrapes. A handle that isn't in the package is read from TikTok by the colleague's pipeline
+// (server/tiktok-pipeline.js), paid, only after the agency's click on its quote; then the same reading follows.
 import { execFile } from "node:child_process";
 import { db, insert, newId, now, one } from "./db.js";
 import { askJSON } from "./claude.js";
 import { registerHandler, setLive } from "./jobs.js";
 import { SECTIONS } from "./talents.js";
 import { T, LANGS } from "./i18n.js";
+import { fakePackage, fakePipeline, fakeRunsSince, pipelineOf, runPipeline } from "./tiktok-pipeline.js";
 
 db.exec(`CREATE TABLE IF NOT EXISTS tiktok_profiles(  -- what the package says about a creator on the roster, as read when added
   talent_id TEXT PRIMARY KEY, creator_id TEXT NOT NULL, username TEXT NOT NULL, display_name TEXT, verified INTEGER,
@@ -16,7 +18,7 @@ db.exec(`CREATE TABLE IF NOT EXISTS tiktok_profiles(  -- what the package says a
 if (!db.prepare("PRAGMA table_info(tiktok_profiles)").all().some((c) => c.name === "profile")) db.exec("ALTER TABLE tiktok_profiles ADD COLUMN profile TEXT"); // the style profile, compacted (profileOf)
 
 const URL_ = () => process.env.CREATORINTEL_URL;
-export const packageReady = () => /^postgres(ql)?:\/\//.test(URL_() || ""); // the smoke test sets it to "off"
+export const packageReady = () => fakePipeline() || /^postgres(ql)?:\/\//.test(URL_() || ""); // the smoke test: "off", with a fake package
 /** One query against the package; returns the parsed JSON the query builds (or null). */
 function q(sql, ...args) {
   return new Promise((resolve, reject) => {
@@ -34,6 +36,8 @@ const clean = (h) => String(h || "").trim().replace(/^@/, "").toLowerCase();
 
 /** Every creator in the package, with whether they're on the roster already. */
 export async function packageList() {
+  if (fakePipeline()) return [...fakePackage.values()].map((p) => ({ handle: p.username, name: p.display_name, verified: false, fans: p.fans,
+    talent: one("SELECT talent_id FROM tiktok_profiles WHERE username=?", p.username)?.talent_id || null }));
   const rows = await q(`SELECT coalesce(json_agg(x ORDER BY x.fans DESC NULLS LAST), '[]') FROM (
     SELECT c.username, c.display_name, c.verified, s.fans FROM creators c
     LEFT JOIN LATERAL (SELECT fans FROM creator_snapshots WHERE creator_id=c.creator_id ORDER BY captured_on DESC LIMIT 1) s ON true) x`);
@@ -43,6 +47,7 @@ export async function packageList() {
 
 /** A creator's profile and their latest style profile, or null when the package doesn't have them. */
 export async function readProfile(handle) {
+  if (fakePipeline()) return fakePackage.get(clean(handle)) || null;
   return q(`SELECT row_to_json(x) FROM (
     SELECT c.creator_id, c.username, c.display_name, c.verified, s.fans, s.hearts, s.video_count, s.captured_on,
       r.content_md, r.content_sha, r.n_clips, r.content_json->'stats'->'sample' sample, r.content_json->'stats'->'topics' topics,
@@ -52,6 +57,13 @@ export async function readProfile(handle) {
     LEFT JOIN LATERAL (SELECT * FROM creator_snapshots WHERE creator_id=c.creator_id ORDER BY captured_on DESC LIMIT 1) s ON true
     LEFT JOIN LATERAL (SELECT * FROM creator_reports WHERE creator_id=c.creator_id AND kind='style_profile' ORDER BY generated_at DESC LIMIT 1) r ON true
     WHERE lower(c.username) = :'a1') x`, clean(handle));
+}
+
+/** The package's `runs` rows (one per pipeline step, with its cost) for a handle since a time: what a reading cost. */
+export async function runsSince(handle, iso) {
+  if (fakePipeline()) return fakeRunsSince(clean(handle));
+  return q(`SELECT coalesce(json_agg(json_build_object('step', step, 'status', status, 'usd', est_cost_usd::float8) ORDER BY id), '[]')
+    FROM runs WHERE params->>'handle' = :'a1' AND started_at >= (:'a2')::timestamptz - interval '5 seconds'`, clean(handle), iso);
 }
 
 /** What Nodd keeps of the package's style profile for the creator page: the numbers, the claims with their strength and how many
@@ -75,14 +87,19 @@ const ROWS_SCHEMA = { type: "object", additionalProperties: false, required: ["n
   niches: { type: "string" }, ...Object.fromEntries(Object.keys(SECTIONS).map((k) => [k, { type: "array", items: { type: "string" } }])) } };
 
 /** 2.05: Nodd reads the creator from the package, and Claude proposes the six rows from their style profile. */
-registerHandler("read_tiktok", async ({ talentId, handle, lang }, job) => {
+registerHandler("read_tiktok", async ({ talentId, handle, lang, pipeline }, job) => {
   const steps = [], L = LANGS[lang] || "English";
-  const done = (t) => { steps.push({ ...t, state: "done" }); setLive(job.id, [...steps]); };
-  const nowStep = (t, next = []) => setLive(job.id, [...steps, { ...t, state: "now" }, ...next.map((x) => ({ ...x, state: "todo" }))]);
+  const keep = (s) => { setLive(job.id, s); if (pipeline) db.prepare("UPDATE tiktok_pipeline_runs SET steps=? WHERE job_id=?").run(JSON.stringify(s), job.id); };
+  if (pipeline) { // not in the package: the paid reading the agency clicked for, once
+    const { usd } = await runPipeline({ job, talentId, handle, max: pipeline.max, runsSince, show: (s) => keep(s.filter((x) => x.state !== "info").concat(s.filter((x) => x.state === "info"))) });
+    steps.push({ ...T("add.pRead", { usd: usd.toFixed(2) }), state: "done" });
+  }
+  const done = (t) => { steps.push({ ...t, state: "done" }); keep([...steps]); };
+  const nowStep = (t, next = []) => keep([...steps, { ...t, state: "now" }, ...next.map((x) => ({ ...x, state: "todo" }))]);
   const later = [T("add.watch"), T("add.rows"), T("add.phrases")];
   nowStep(T("add.find", { handle }), later);
   const p = await readProfile(handle);
-  if (!p) throw new Error(`@${handle} isn't in the TikTok package.`);
+  if (!p) throw new Error(pipeline ? `The reading finished, but the TikTok package has no profile for @${handle}.` : `@${handle} isn't in the TikTok package.`);
   db.prepare("DELETE FROM tiktok_profiles WHERE talent_id=?").run(talentId); // a job resumed after a restart reads again
   insert("tiktok_profiles", { talent_id: talentId, creator_id: p.creator_id, username: p.username, display_name: p.display_name, verified: p.verified ? 1 : 0,
     fans: p.fans, hearts: p.hearts, video_count: p.video_count, captured_on: p.captured_on, median_views: p.sample?.median_views_non_pinned ?? null,
@@ -109,11 +126,11 @@ registerHandler("read_tiktok", async ({ talentId, handle, lang }, job) => {
   }
   db.prepare("UPDATE talents SET category=COALESCE(NULLIF(category,''), ?), updated_at=? WHERE id=?").run(data.niches || null, now(), talentId);
   done(T("add.phrases"));
-  return { lines: n, usd };
+  return { lines: n, usd, tiktokUsd: pipeline ? pipelineOf(job.id)?.usd ?? null : null };
 });
 
 // Creators read before the profile was kept: fill it in once from the package (free; a read, nothing posted).
-if (packageReady()) setTimeout(async () => {
+if (packageReady() && !fakePipeline()) setTimeout(async () => {
   for (const r of db.prepare("SELECT talent_id, username FROM tiktok_profiles WHERE profile IS NULL").all()) {
     try { const p = await readProfile(r.username); if (p) db.prepare("UPDATE tiktok_profiles SET profile=? WHERE talent_id=?").run(JSON.stringify(profileOf(p)), r.talent_id); }
     catch (e) { console.error(`TikTok profile for @${r.username}: ${e.message}`); }

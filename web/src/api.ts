@@ -97,6 +97,7 @@ export type CreatorPage = RosterRow & {
   past: { id: string; brand: string; title: string }[];
   tiktokProfile: TikTokProfile | null;
   autoTwin: { state: "prompt" | "drawing" | "done" | "failed"; at: string; why: string | null } | null;
+  reading: { status: string; paid: boolean } | null; // reading their TikTok (2.05) still going
 };
 export type Dist = { value: string; share: number; n: number }[];
 export type TikTokProfile = {
