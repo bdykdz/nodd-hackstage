@@ -60,7 +60,7 @@ const PROMISES = [
 ];
 
 const first = (n) => String(n || "").split(" ")[0];
-const initials = (email) => String(email || "").split("@")[0].split(/[._-]/).filter(Boolean).slice(0, 2).map((p) => p[0].toUpperCase()).join("") || "AS";
+const initials = (email) => { const ps = String(email || "").split("@")[0].split(/[._-]/).filter(Boolean); return (ps.length > 1 ? ps.slice(0, 2).map((p) => p[0]) : [(ps[0] || "").slice(0, 2)]).join("").toUpperCase() || "AS"; };
 const agencyName = () => getSetting("agency.name") || null;
 const parse = (s, d) => { try { return s ? JSON.parse(s) : d; } catch { return d; } };
 
@@ -124,7 +124,8 @@ function accept(a, inv) {
   update("campaign_invites", inv.id, { status: "accepted", answered_at: now() });
   insert("activation_talents", { activation_id: a.id, talent_id: inv.talent_id, position: 0 });
   db.prepare("UPDATE activations SET updated_at=? WHERE id=?").run(now(), a.id);
-  startCheck(latestBrief(a.id)); // the brief's rule check runs again with her, as for a pick
+  const b = latestBrief(a.id);
+  if (b) startCheck(b); // the brief's rule check runs again with her, as for a pick
 }
 
 // ---------- scripts sent to her, and her answers ----------

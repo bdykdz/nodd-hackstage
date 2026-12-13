@@ -943,6 +943,117 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
       const local = await fetch(`${B}/exports/exp_000000000000`);
       check("pictures and films from outside need the session; from this machine they don't", out.status === 401 && signed.status === 404 && local.status === 404, `${out.status} ${signed.status} ${local.status}`);
     }
+    { // the creator app (/c, /api/creator): her code only to a roster email, her own data only, never the agency's API
+      const { db: tdb, insert: tin, now: tnow } = await import(path.join(ROOT, "server/db.js"));
+      const mk = (name, email) => tin("talents", { id: `tal_c${Math.random().toString(16).slice(2, 12)}`, name, origin: "real", kind: "creator", email, created_at: tnow(), updated_at: tnow() });
+      const ca = mk("Ana Creator", "ana@creator.test"), cb = mk("Bea Creator", "bea@creator.test");
+      const imgB = tin("images", { id: "img_" + "b".repeat(12), talent_id: cb.id, sha256: "0", file: "x.png", mime: "image/png", source: "upload", created_at: tnow() });
+      tdb.prepare("UPDATE talents SET profile_image_id=? WHERE id=?").run(imgB.id, cb.id);
+      const C = (m, p, body, cookie) => A(m, `/creator${p}`, body, cookie);
+      const unknown = await C("POST", "/sign-in/code", { email: "nobody@creator.test" });
+      const okA = await C("POST", "/sign-in/code", { email: "ana@creator.test" });
+      const tooSoon = await C("POST", "/sign-in/code", { email: "ana@creator.test" });
+      const direct = await A("POST", "/auth/email-otp/send-verification-otp", { email: "nobody@creator.test", type: "sign-in" });
+      await C("POST", "/sign-in/code", { email: "bea@creator.test" });
+      await new Promise((res) => setTimeout(res, 300));
+      const codeOf = (e) => [...srvOut.matchAll(new RegExp(`code for ${e.replace(".", "\\.")}: (\\d{6})`, "g"))].at(-1)?.[1];
+      const signIn = async (e) => { const r = await A("POST", "/auth/sign-in/email-otp", { email: e, otp: codeOf(e) }); return (r.headers.getSetCookie?.() || []).map((c) => c.split(";")[0]).join("; "); };
+      const cA = await signIn("ana@creator.test"), cB = await signIn("bea@creator.test");
+      const meA = await (await C("GET", "/me", null, cA)).json();
+      check("creator sign-in: a code only for an email on the roster (C1.07 otherwise), once a minute; she signs in and is herself",
+        unknown.status === 404 && (await unknown.json()).key === "c.err.notFound" && okA.status === 200 && tooSoon.status === 429 && !/code for nobody@creator/.test(srvOut) && direct.status < 500
+        && meA.id === ca.id && meA.email === "ana@creator.test" && !!cA && !!cB, JSON.stringify(meA));
+      const agencyAsCreator = await A("GET", "/agency/campaigns", null, cA), filesAsCreator = await fetch(`${B}/media/img_000000000000`, { headers: { "cf-ray": "smoke", cookie: cA } });
+      const noSession = await C("GET", "/approvals");
+      check("a creator's session never opens the agency's API or its files; the creator API needs her session",
+        agencyAsCreator.status === 401 && filesAsCreator.status === 401 && noSession.status === 401, `${agencyAsCreator.status} ${filesAsCreator.status} ${noSession.status}`);
+
+      // 2.07 the invite to join: built and "sent" (NODD_NO_EMAIL: written to .cache/mail, never emailed), then the landing
+      const inv = await (await A("GET", `/agency/roster/${ca.id}/invite`, null, cookie)).json();
+      const send1 = await A("POST", `/agency/roster/${ca.id}/invite/send`, {}, cookie), send2 = await A("POST", `/agency/roster/${ca.id}/invite/send`, {}, cookie);
+      const remind = await A("POST", `/agency/roster/${ca.id}/invite/remind`, {}, cookie);
+      const land = await (await C("GET", `/invite/${inv.invite.code}`)).json(), bad = await C("GET", "/invite/nobody-zzzzzzzz");
+      await new Promise((res) => setTimeout(res, 300));
+      check("2.07 / C1.01: the invite has her personal link and the design's words; sent once (not emailed in test mode), reminded at most daily; the landing names her",
+        /\/c\/i\/ana-[a-z2-9]{8}$/.test(inv.invite.link) && /invited you to Nodd|te-a invitat în Nodd/.test(inv.preview.subject) && inv.preview.html.includes(inv.invite.link)
+        && send1.status === 200 && send2.status === 409 && remind.status === 429 && /creator invite for ana@creator\.test not sent/.test(srvOut)
+        && land.name === "Ana" && land.email === "ana@creator.test" && bad.status === 404, JSON.stringify({ inv: inv.invite, s1: send1.status, s2: send2.status, r: remind.status, land, subj: inv.preview.subject, html: inv.preview.html.includes(inv.invite.link), log: /creator invite for ana@creator\.test not sent/.test(srvOut) }));
+
+      // C1.08 consent, held: a record in her vault with no provider (the screen names none)
+      const con = await (await C("POST", "/consent", {}, cA)).json();
+      const tA = (await call("GET", `/api/talents/${ca.id}`)).body;
+      const meA2 = await (await C("GET", "/me", null, cA)).json();
+      check("C1.08: holding records consent with the date, method 'hold' and no provider; C3.07 shows it",
+        con.ok && tA.consents?.length === 1 && tA.consents[0].providers.length === 0 && tA.consents[0].method === "hold" && !!meA2.consent
+        && (await (await C("GET", "/consent", null, cA)).json()).consent?.promises?.length === 3, JSON.stringify(tA.consents));
+
+      // C3.08 rules: her switch is a banned topic the matching reads; Bea doesn't see Ana's
+      const r1 = await (await C("PUT", "/rules/category", { key: "Alcohol", refused: true }, cA)).json();
+      const rB = await (await C("GET", "/rules", null, cB)).json();
+      const lim = await C("PUT", "/rules/limit", { limit: 0 }, cA);
+      check("C3.08: a refused category is her banned topic at once; another creator's rules are her own; a wrong limit is refused",
+        r1.categories.find((c) => c.key === "Alcohol").refused && (await call("GET", `/api/talents/${ca.id}`)).body.banned.some((b) => b.text === "Alcohol" && b.kind === "topic")
+        && !rB.categories.find((c) => c.key === "Alcohol").refused && lim.status === 400);
+
+      // scripts sent to her (4.08), her request (C2.05), a revised version (4.12), her approval starts the video (within the cap)
+      const t0 = tnow();
+      const brand = tin("brands", { id: "brand_csmoke", name: "Smokebrand", created_at: t0, updated_at: t0 });
+      const act = tin("activations", { id: "act_csmoke1", brand_id: brand.id, title: "Spring", due: "2099-01-10", created_at: t0, updated_at: t0 });
+      tin("activation_talents", { activation_id: act.id, talent_id: ca.id, position: 0 });
+      const conv = tin("conversations", { id: "conv_csmoke1", activation_id: act.id, kind: "treatment", status: "done", created_at: t0, updated_at: t0 });
+      tin("script_runs", { id: "srun_csmoke", activation_id: act.id, status: "ready", state: JSON.stringify({ picks: [{ conversation: conv.id, idea: null }] }), created_at: t0, updated_at: t0 });
+      const tr1 = tin("treatments", { id: "trt_csmoke1", activation_id: act.id, version: 1, text: "**Script one**\n\nHello there.", source: "author", conversation_id: conv.id, created_at: t0 });
+      const notYet = await A("POST", `/agency/campaigns/${act.id}/scripts/send`, {}, cookie);
+      tin("script_answers", { id: "ans_csmoke1", activation_id: act.id, conversation_id: conv.id, treatment_id: tr1.id, created_at: tnow() });
+      const sent = await (await A("POST", `/agency/campaigns/${act.id}/scripts/send`, {}, cookie)).json();
+      const qA = await (await C("GET", "/approvals", null, cA)).json(), qB = await (await C("GET", "/approvals", null, cB)).json();
+      const peek = await C("GET", `/approvals/scr_${act.id}`, null, cB), item = await (await C("GET", `/approvals/scr_${act.id}`, null, cA)).json();
+      check("4.08 → C2.01 / C2.04: the agency-approved scripts go to her in one request; only she sees them, as one item",
+        notYet.status === 409 && sent.sent === 1 && qA.items.length === 1 && qA.items[0].id === `scr_${act.id}` && qA.items[0].n === 1 && qB.items.length === 0 && peek.status === 404
+        && item.scripts[0].text.includes("Hello there.") && item.scripts[0].n === 1, JSON.stringify({ sent, qA, item }).slice(0, 500));
+      const ch0 = await C("POST", `/approvals/scr_${act.id}/answer`, { conversation: conv.id, treatment_id: tr1.id, answer: "changes" }, cA);
+      const ch = await C("POST", `/approvals/scr_${act.id}/answer`, { conversation: conv.id, treatment_id: tr1.id, answer: "changes", reasons: ["salesy", "nonsense"], note: "Slower." }, cA);
+      const twice = await C("POST", `/approvals/scr_${act.id}/answer`, { conversation: conv.id, treatment_id: tr1.id, answer: "approve" }, cA);
+      const st = await (await A("GET", `/agency/campaigns/${act.id}/creator`, null, cookie)).json();
+      const row = (await (await A("GET", "/agency/campaigns", null, cookie)).json()).campaigns.find((c) => c.id === act.id);
+      check("C2.05 → 4.10: her request (reasons from the fixed list, her note) reaches the agency, and Review gets the task; she can't answer the same version twice",
+        ch0.status === 400 && ch.status === 200 && twice.status === 409 && st.scripts[0].answer.answer === "changes" && JSON.stringify(st.scripts[0].answer.reasons) === '["salesy"]'
+        && st.scripts[0].answer.note === "Slower." && row.task?.k === "task.herScript" && row.task.v.key === "A", JSON.stringify({ st, row }).slice(0, 600));
+      const tr2 = tin("treatments", { id: "trt_csmoke2", activation_id: act.id, version: 2, text: "**Script one**\n\nHello, slower.", source: "author", conversation_id: conv.id, created_at: tnow() });
+      const sent2 = await A("POST", `/agency/campaigns/${act.id}/scripts/${conv.id}/send`, { treatment_id: tr2.id }, cookie);
+      const item2 = await (await C("GET", `/approvals/scr_${act.id}`, null, cA)).json();
+      const stale = await C("POST", `/approvals/scr_${act.id}/answer`, { conversation: conv.id, treatment_id: tr1.id, answer: "approve" }, cA);
+      const ok2 = await (await C("POST", `/approvals/scr_${act.id}/answer`, { conversation: conv.id, treatment_id: tr2.id, answer: "approve" }, cA)).json();
+      const vr = tdb.prepare("SELECT * FROM video_requests WHERE activation_id=?").all(act.id);
+      const ans = tdb.prepare("SELECT * FROM script_answers WHERE conversation_id=? ORDER BY created_at DESC").get(conv.id);
+      check("4.12 → C2.06 → its video: a revised version goes back (the agency's approval with it), shown as revised; her approval of it starts the video by the agency's own path",
+        sent2.status === 200 && ans.treatment_id === tr2.id && item2.scripts[0].revised && item2.scripts[0].n === 2 && stale.status === 409 && ok2.video?.started === true
+        && vr.length === 1 && vr[0].by === "creator" && vr[0].treatment_id === tr2.id && vr[0].test === 0, JSON.stringify({ ok2, vr }).slice(0, 500));
+
+      // the campaign invite (C2.02 / C2.03, 4.01 / 4.02): only the invited creator answers; declining needs a reason and goes back to the agency
+      const act2 = tin("activations", { id: "act_csmoke2", brand_id: brand.id, title: "Summer", due: "2099-02-01", created_at: tnow(), updated_at: tnow() });
+      const kinv = tin("campaign_invites", { id: "kinv_csmoke", activation_id: act2.id, talent_id: cb.id, status: "waiting", created_at: tnow(), reminders: "[]" });
+      const seeB = (await (await C("GET", "/approvals", null, cB)).json()).items.find((i) => i.kind === "invite");
+      const notHers = await C("POST", `/approvals/inv_${kinv.id}/accept`, {}, cA);
+      const noWhy = await C("POST", `/approvals/inv_${kinv.id}/decline`, { reasons: [] }, cB);
+      const waitingRow = (await (await A("GET", "/agency/campaigns", null, cookie)).json()).campaigns.find((c) => c.id === act2.id);
+      const dec = await C("POST", `/approvals/inv_${kinv.id}/decline`, { reasons: ["no_time"], note: "Busy." }, cB);
+      const mv = await (await A("GET", `/agency/campaigns/${act2.id}/match`, null, cookie)).json();
+      check("C2.02 / C2.03 → 4.01 / 4.02: the invite is only hers; the list shows it waiting; her decline (with reasons) shows on the match page and she is left out",
+        seeB?.id === `inv_${kinv.id}` && notHers.status === 409 && noWhy.status === 400 && waitingRow.status === "waiting" && waitingRow.detail.k === "st.inviteWaiting"
+        && dec.status === 200 && mv.invite?.status === "declined" && JSON.stringify(mv.invite.reasons) === '["no_time"]' && mv.declined.includes(cb.id), JSON.stringify({ seeB, waitingRow, mv: mv.invite }));
+      const act3 = tin("activations", { id: "act_csmoke3", brand_id: brand.id, created_at: tnow(), updated_at: tnow() });
+      const kinv3 = tin("campaign_invites", { id: "kinv_csmoke3", activation_id: act3.id, talent_id: cb.id, status: "waiting", created_at: tnow(), reminders: "[]" });
+      const acc = await C("POST", `/approvals/inv_${kinv3.id}/accept`, {}, cB);
+      check("C2.02 Accept: she becomes the campaign's creator", acc.status === 200 && !!tdb.prepare("SELECT 1 FROM activation_talents WHERE activation_id=? AND talent_id=?").get(act3.id, cb.id));
+
+      // her files only: another creator's picture and films not sent to her are refused; the app is served at /c
+      const otherPic = await C("GET", `/media/${imgB.id}`, null, cA), film = await C("GET", "/films/exp_000000000000", null, cA);
+      const page = await fetch(`${B}/c/approvals`);
+      check("her own pictures and films only; /c serves the creator app (not 'Not here yet')", otherPic.status === 404 && film.status === 404 && page.status !== 404, `${otherPic.status} ${film.status} ${page.status}`);
+      await A("POST", "/auth/sign-out", {}, cA);
+      check("…and a creator signing out ends her session", (await C("GET", "/me", null, cA)).status === 401);
+    }
     await A("POST", "/auth/sign-out", {}, cookie);
     check("…and signing out ends the session", (await A("GET", "/agency/me", null, cookie)).status === 401);
   }
