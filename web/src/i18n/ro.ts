@@ -345,7 +345,7 @@ export const ro: Dict = {
   "add.without": "Adaugă fără TikTok",
   "add.withoutHint": "Pentru un creator despre care Nodd nu are date din TikTok: adăugat cu numele și emailul, profilul de stil se scrie de mână.",
   "add.quoteTitle": "Nodd nu are încă date din TikTok pentru @{handle}",
-  "add.quoteBody": "Nodd îi poate citi acum ultimele {clips} videoclipuri publice de pe TikTok: costă cam ${low}–{high} și durează cam {from}–{to} minute. Cel mult ${max}: dacă ar costa mai mult, Nodd o oprește. Nu se cumpără nimic până nu dai clic.",
+  "add.quoteBody": "Nodd îi poate citi acum ultimele {clips} videoclipuri publice de pe TikTok: costă cam ${low}–{high} și durează cam {from}–{to} minute. Cel mult ${max}: Nodd citește întâi lista clipurilor (câțiva cenți) și, dacă sunt lungi, citește mai puține dintre cele recente, ca să rămână sub ${max}. Nu se cumpără nimic până nu dai clic.",
   "add.quoteWho": "Se citesc doar videoclipurile publice (Apify, transcriere OpenAI, analiză Gemini); nu se caută nimic altceva despre persoană.",
   "add.buy": "Citește din TikTok · cel mult ${max}",
   "add.noPipeline": "Nodd nu poate citi profiluri noi de TikTok pe acest server. Adaugă-l fără TikTok.",

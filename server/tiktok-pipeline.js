@@ -21,7 +21,7 @@ import { T } from "./i18n.js";
 /** The quote. Measured on the colleague's runs (README §7 and @selly): 50 posts cost $1.20–2.00 and took 20–60 min. */
 export const PIPE = { clips: 50, low: 1.2, high: 2.0, max: 5, minutes: [20, 60], apifyCap: 0.5, workers: 4, timeoutMin: 120,
   usdPerClipSecond: 0.0005, // whisper-1 $0.006/min + Gemini ~$0.0004/s of clip (selly: $1.29 for 3141 s), rounded up
-  profileReserve: 0.3, clipFloor: 0.05 }; // the profile is ~$0.10–0.14 on Gemini; a clip in flight at least 5 cents
+  profileReserve: 0.3, clipFloor: 0.05, minClips: 8, listTimeoutMin: 6 }; // the profile is ~$0.10–0.14 on Gemini; a clip in flight at least 5 cents
 
 const DIR = () => process.env.CREATORINTEL_DIR || path.join(os.homedir(), "imports", "hackstage_influencer_scrapper");
 export const fakePipeline = () => process.env.NODD_FAKE_CREATORINTEL === "1";
@@ -69,9 +69,9 @@ export async function runPipeline({ job, talentId, handle, max, show, runsSince 
 async function settle(row, out, runsSince) {
   let rows = null;
   try { rows = await runsSince(row.handle, row.started_at); } catch (e) { out.why ||= e.message; }
-  const sum = Math.round((rows || []).reduce((s, r) => s + Number(r.usd || 0), 0) * 10000) / 10000;
+  const sum = Math.round(((rows || []).reduce((s, r) => s + Number(r.usd || 0), 0) + Number(row.pre_usd || 0)) * 10000) / 10000; // + the list read first (not in runs)
   const clean = out.ok && rows && rows.length && rows.every((r) => r.status === "ok");
-  const nothing = !out.ok && !out.killed && rows && !rows.length; // stopped before the first paid step (e.g. Gemini refused the preflight)
+  const nothing = !out.ok && !out.killed && rows && !rows.length && !Number(row.pre_usd || 0); // stopped before the first paid step (e.g. Gemini refused the preflight)
   const tag = fakePipeline() ? " (test run: nothing was bought)" : "";
   if (clean) { done(row, "done", sum, `from CreatorIntel runs: ${rows.map((r) => `${r.step} $${Number(r.usd).toFixed(4)}`).join(", ")}${tag}`); return { usd: sum }; }
   if (nothing) { done(row, "failed", 0, `nothing was bought: ${String(out.why || "").slice(0, 300)}${tag}`); throw new Error(`Reading @${row.handle} from TikTok stopped before anything was bought: ${out.why || "the pipeline failed"}.`); }
@@ -143,7 +143,13 @@ async function realRun(row, show) {
   const logPath = path.join(dir, `${row.job_id}.log`);
   const fd = fs.openSync(logPath, "a", 0o600);
   const env = { PATH: process.env.PATH || "/usr/bin:/bin", HOME: os.homedir(), LANG: "C.UTF-8", PYTHONUNBUFFERED: "1", COLUMNS: "220", TERM: "dumb", NO_COLOR: "1" };
-  const args = ["run-creator", row.handle, "--clips", String(PIPE.clips), "--max-charge", String(PIPE.apifyCap), "--workers", String(PIPE.workers), "--yes"];
+  // the owner (2026-12-13, "a"): first read the list of their latest videos (metadata only, no download, a few cents of
+  // Apify), then read only as many of the latest as fit in the maximum; long-video creators get a profile from fewer clips
+  const fit = latestRun(path.join(DIR(), "data", "raw", row.handle)) ? null : await listFirst(row, env, logPath);
+  if (fit && fit.clips < PIPE.minClips) return { ok: false, why: `only ${fit.clips} of their latest videos fit in $${row.max_usd.toFixed(2)} (they're long: ${Math.round(fit.seconds / 60)} min in the latest ${PIPE.clips}); a profile needs at least ${PIPE.minClips}` };
+  const clips = fit ? fit.clips : PIPE.clips;
+  if (fit) run("UPDATE tiktok_pipeline_runs SET note=? WHERE job_id=?", `reading the latest ${clips} of ${fit.listed} (they fit in $${row.max_usd.toFixed(2)})`, row.job_id);
+  const args = ["run-creator", row.handle, "--clips", String(clips), "--max-charge", String(PIPE.apifyCap), "--workers", String(PIPE.workers), "--yes"];
   let ch;
   try { ch = spawn(BIN(), args, { cwd: DIR(), env, stdio: ["ignore", fd, fd], detached: true }); }
   finally { fs.closeSync(fd); }
@@ -169,13 +175,13 @@ async function realRun(row, show) {
     if (st.scraped) st.m = clipCount(rawDir) ?? (a ? Number(a[2]) : toDo ? Number(toDo[1]) : null);
     st.analysed = /^pipeline: \d+ ok/m.test(log); st.profiled = /^profile → /m.test(log);
     const scrapeUsd = st.scraped ? apify : (/new Apify run/.test(log) ? PIPE.apifyCap : 0);
-    st.spent = scrapeUsd + clipUsd;
+    st.spent = Number(row.pre_usd || 0) + scrapeUsd + clipUsd;
     // the maximum: once the posts are in, what reading them all would cost; then, as they're read, what they cost
     if (st.scraped && !checkedLength) {
       const secs = clipSeconds(rawDir);
       if (secs != null) {
         checkedLength = true;
-        const projected = scrapeUsd + secs * PIPE.usdPerClipSecond + PIPE.profileReserve;
+        const projected = Number(row.pre_usd || 0) + scrapeUsd + secs * PIPE.usdPerClipSecond + PIPE.profileReserve;
         if (projected > row.max_usd) stop(`their ${st.m ?? "?"} videos last ${Math.round(secs / 60)} min in all; reading them would cost about $${projected.toFixed(2)}`);
       }
     }
@@ -192,6 +198,24 @@ async function realRun(row, show) {
   if (ex.code === 0) return { ok: true };
   const tail = readText(logPath).trim().split("\n").filter((l) => !/key|token|secret|password|postgres(ql)?:\/\//i.test(l)).slice(-1)[0] || "";
   return { ok: false, why: ex.err || `the pipeline stopped (exit ${ex.code ?? ex.sig})${tail ? `: ${tail.slice(0, 200)}` : ""}` };
+}
+/** The list of their latest videos, metadata only (`creatorintel scrape <h> --results 50`), and how many of the latest fit:
+ *  the list's cost + the download cap + their seconds at the per-second rate + the profile, within the maximum. */
+async function listFirst(row, env, logPath) {
+  const fd = fs.openSync(logPath, "a", 0o600);
+  const ch = spawn(BIN(), ["scrape", row.handle, "--results", String(PIPE.clips), "--max-charge", String(PIPE.apifyCap), "--yes"], { cwd: DIR(), env, stdio: ["ignore", fd, fd], detached: true });
+  fs.closeSync(fd);
+  const ex = await new Promise((resolve) => { const t = setTimeout(() => { try { process.kill(-ch.pid, "SIGTERM"); } catch { /* gone */ } resolve({ code: -1, err: "the list took too long" }); }, PIPE.listTimeoutMin * 60000);
+    ch.on("exit", (code) => { clearTimeout(t); resolve({ code }); }); ch.on("error", (e) => { clearTimeout(t); resolve({ code: -1, err: e.message }); }); });
+  const log = readText(logPath), cost = Number((log.match(/reported cost \$([\d.]+)/g) || []).pop()?.match(/[\d.]+/)?.[0] || (ex.code === 0 ? 0 : PIPE.apifyCap));
+  row.pre_usd = cost; run("UPDATE tiktok_pipeline_runs SET usd=? WHERE job_id=?", cost, row.job_id);
+  let list = null;
+  try { const d = path.join(DIR(), "data", "raw", row.handle); const f = fs.readdirSync(d).filter((x) => /^profile_run_.*\.json$/.test(x)).sort().reverse().find((x) => !readJSON(path.join(d, x))?.input?.shouldDownloadVideos); list = f && readJSON(path.join(d, f)); } catch { /* none */ }
+  if (ex.code !== 0 || !list?.items?.length) return null; // no list: the run goes on as before, its length checked after the download
+  const items = list.items.slice(0, PIPE.clips), budget = row.max_usd - cost - PIPE.apifyCap - PIPE.profileReserve;
+  let n = 0, secs = 0;
+  for (const i of items) { const d = i.isSlideshow ? 0 : Number(i.videoMeta?.duration || 0); if ((secs + d) * PIPE.usdPerClipSecond > budget) break; secs += d; n++; }
+  return { clips: n, listed: items.length, seconds: items.reduce((s, i) => s + (i.isSlideshow ? 0 : Number(i.videoMeta?.duration || 0)), 0) };
 }
 const readText = (p) => { try { return fs.readFileSync(p, "utf8"); } catch { return ""; } };
 const readJSON = (p) => { try { return JSON.parse(fs.readFileSync(p, "utf8")); } catch { return null; } };

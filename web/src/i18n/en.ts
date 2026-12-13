@@ -346,7 +346,7 @@ export const en: Dict = {
   "add.without": "Add without TikTok",
   "add.withoutHint": "For a creator Nodd has no TikTok data for: added with their name and email, the style profile written by hand.",
   "add.quoteTitle": "Nodd has no TikTok data for @{handle} yet",
-  "add.quoteBody": "Nodd can read their latest {clips} public TikTok videos now: it costs about ${low}–{high} and takes about {from}–{to} minutes. At most ${max}: if it would cost more, Nodd stops it. Nothing is bought until you click.",
+  "add.quoteBody": "Nodd can read their latest {clips} public TikTok videos now: it costs about ${low}–{high} and takes about {from}–{to} minutes. At most ${max}: Nodd first reads the list of their videos (a few cents) and, if they're long, reads fewer of the latest so it stays within ${max}. Nothing is bought until you click.",
   "add.quoteWho": "Only public videos are read (Apify, OpenAI transcription, Gemini analysis); nothing else about the person is looked up.",
   "add.buy": "Read from TikTok · at most ${max}",
   "add.noPipeline": "Nodd can't read new TikTok profiles on this server. Add them without TikTok.",
