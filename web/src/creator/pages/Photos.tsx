@@ -1,16 +1,17 @@
 // C1.09–C1.12 Her photos and voice: her face from three angles, one or more outfits (each becomes a look), and her voice
-// (C1.12: about 2 minutes reading a Romanian text, recorded here). Empty tiles open the camera or the library; a tile
+// (C1.12: about 2 minutes reading a Romanian text, recorded here, or a recording or video she already has). Empty tiles open the camera or the library; a tile
 // shows a ring while it uploads (C1.10); a photo too small or too dark gets the bottom sheet (C1.11). "Make my twin" waits
 // for everything, then starts her twin and her voice by themselves and goes to notifications (C1.13).
 import { useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Camera, Check, Microphone, Pause, Play, Warning } from "@phosphor-icons/react";
+import { Camera, Check, Microphone, Pause, Play, UploadSimple, Warning } from "@phosphor-icons/react";
 import { capi, capiUpload, type Setup } from "../capi";
 import { useT } from "../../i18n";
 import { Spinner } from "../../components/Spinner";
 import { Bottom, Screen, Sheet } from "../bits";
 import { Bars, Recorder, clock } from "../Recorder";
+import { UploadVoice, VOICE_ACCEPT } from "../UploadVoice";
 
 type Slot = "face_front" | "face_left" | "face_right" | "look";
 type Bad = { slot: Slot; preview: string; reason: "small" | "dark" | "read"; name?: string };
@@ -36,6 +37,8 @@ export function Photos() {
   const q = useQuery({ queryKey: ["setup"], queryFn: () => capi<Setup>("GET", "/setup") });
   const [busy, setBusy] = useState<Record<string, { p: number; preview: string }>>({});
   const [bad, setBad] = useState<Bad | null>(null), [naming, setNaming] = useState<{ blob: Blob; preview: string } | null>(null), [lookName, setLookName] = useState("");
+  const voicePick = useRef<HTMLInputElement>(null), [upFile, setUpFile] = useState<File | null>(null);
+  const pickVoice = () => { if (voicePick.current) { voicePick.current.value = ""; voicePick.current.click(); } };
   const [rec, setRec] = useState(false), [err, setErr] = useState<string | null>(null), [making, setMaking] = useState(false), [menu, setMenu] = useState<{ slot: Slot; id: string; url: string } | null>(null);
   const pick = useRef<HTMLInputElement>(null), cam = useRef<HTMLInputElement>(null), target = useRef<Slot>("face_front");
   const d = q.data;
@@ -80,6 +83,7 @@ export function Photos() {
     </Bottom>}>
       <input ref={pick} type="file" accept="image/*" hidden onChange={chosen} />
       <input ref={cam} type="file" accept="image/*" capture="user" hidden onChange={chosen} />
+      <input ref={voicePick} type="file" accept={VOICE_ACCEPT} hidden data-testid="voice-file" onChange={(e) => { const f = e.target.files?.[0]; if (f) setUpFile(f); }} />
       <div className="c-pad flex flex-col gap-3 pt-10 pb-4">
         <h1 className="display-l m-0">{t("c.ph.title")}</h1>
         <p className="body-s m-0 text-ink-muted">{t("c.ph.sub")}</p>
@@ -95,10 +99,11 @@ export function Photos() {
           {(d?.looks.length || 0) + looksBusy.length < 6 && <Tile label={d?.looks.length ? t("c.ph.another") : t("c.ph.firstLook")} bad={bad?.slot === "look"} onEmpty={() => open("look")} />}
         </div>
         <span className="overline mt-2 text-ink-muted">{t("c.ph.voice")}</span>
-        <VoiceCard v={d?.voice || null} onRecord={() => setRec(true)} />
+        <VoiceCard v={d?.voice || null} onRecord={() => setRec(true)} onUpload={pickVoice} />
       </div>
 
-      <Recorder open={rec} onClose={() => setRec(false)} onDone={(s) => qc.setQueryData(["setup"], s)} />
+      <Recorder open={rec} onClose={() => setRec(false)} onDone={(s) => qc.setQueryData(["setup"], s)} onUpload={pickVoice} />
+      <UploadVoice file={upFile} onClose={() => setUpFile(null)} onPick={pickVoice} onDone={(s) => qc.setQueryData(["setup"], s)} />
 
       <Sheet open={!!bad} onClose={() => setBad(null)} title={t("c.ph.badTitle")} footer={<div className="flex flex-col gap-3 pt-4">
         <button className="nd-btn nd-btn--primary nd-btn--block c-btn" onClick={() => open(bad!.slot, true)}><Camera />{t("c.ph.retake")}</button>
@@ -164,27 +169,37 @@ function Ring({ p }: { p: number }) {
   );
 }
 
-function VoiceCard({ v, onRecord }: { v: Setup["voice"]; onRecord: () => void }) {
+function VoiceCard({ v, onRecord, onUpload }: { v: Setup["voice"]; onRecord: () => void; onUpload: () => void }) {
   const { t } = useT();
   const a = useRef<HTMLAudioElement | null>(null);
   const [playing, setPlaying] = useState(false);
   if (!v) return (
-    <button type="button" onClick={onRecord} className="nd-card flex w-full cursor-pointer items-center gap-4 border-0 p-4 text-left">
-      <span className="flex h-12 w-12 flex-none items-center justify-center rounded-full bg-surface-dark text-ink-inverse"><Microphone size={20} weight="fill" /></span>
-      <span className="body-s"><strong className="label block pb-0.5">{t("c.ph.record")}</strong><span className="text-ink-muted">{t("c.ph.recordSub")}</span></span>
-    </button>
+    <div className="flex flex-col gap-2">
+      <button type="button" onClick={onRecord} className="nd-card flex w-full cursor-pointer items-center gap-4 border-0 p-4 text-left">
+        <span className="flex h-12 w-12 flex-none items-center justify-center rounded-full bg-surface-dark text-ink-inverse"><Microphone size={20} weight="fill" /></span>
+        <span className="body-s"><strong className="label block pb-0.5">{t("c.ph.record")}</strong><span className="text-ink-muted">{t("c.ph.recordSub")}</span></span>
+      </button>
+      <button type="button" onClick={onUpload} className="nd-card flex w-full cursor-pointer items-center gap-4 border-0 p-4 text-left">
+        <span className="flex h-12 w-12 flex-none items-center justify-center rounded-full bg-surface-sunk text-ink"><UploadSimple size={20} weight="bold" /></span>
+        <span className="body-s"><strong className="label block pb-0.5">{t("c.up.have")}</strong><span className="text-ink-muted">{t("c.up.haveSub")}</span></span>
+      </button>
+    </div>
   );
   const toggle = () => {
-    if (!a.current) { a.current = new Audio(v.url); a.current.onended = () => setPlaying(false); }
+    if (!a.current || a.current.src !== new URL(v.url, location.href).href) { a.current?.pause(); a.current = new Audio(v.url); a.current.onended = () => setPlaying(false); }
     if (playing) { a.current.pause(); setPlaying(false); } else a.current.play().then(() => setPlaying(true)).catch(() => {});
   };
   return (
-    <div className="nd-card flex items-center gap-4 p-4">
-      <button type="button" onClick={toggle} aria-label={t(playing ? "c.rec.pause" : "c.rec.listen")} className="flex h-12 w-12 flex-none cursor-pointer items-center justify-center rounded-full border-0 bg-surface-dark text-ink-inverse">{playing ? <Pause weight="fill" /> : <Play weight="fill" />}</button>
-      <span className="flex min-w-0 flex-1 flex-col gap-1">
-        <Bars levels={Array.from({ length: 40 }, (_, i) => 0.25 + 0.35 * Math.abs(Math.sin(i * 1.7) * Math.cos(i * 0.6)))} n={34} />
-        <span className="caption text-ink-muted">{t("c.ph.voiceDone", { len: clock(v.seconds || 0) })} · <button type="button" onClick={onRecord} className="caption cursor-pointer border-0 bg-transparent p-0 font-semibold text-ink underline">{t("c.rec.again")}</button></span>
-      </span>
+    <div className="nd-card flex flex-col gap-2 p-4">
+      <div className="flex items-center gap-4">
+        <button type="button" onClick={toggle} aria-label={t(playing ? "c.rec.pause" : "c.rec.listen")} className="flex h-12 w-12 flex-none cursor-pointer items-center justify-center rounded-full border-0 bg-surface-dark text-ink-inverse">{playing ? <Pause weight="fill" /> : <Play weight="fill" />}</button>
+        <span className="flex min-w-0 flex-1 flex-col gap-1">
+          <Bars levels={Array.from({ length: 40 }, (_, i) => 0.25 + 0.35 * Math.abs(Math.sin(i * 1.7) * Math.cos(i * 0.6)))} n={34} />
+          <span className="caption text-ink-muted">{t(v.from === "upload" ? "c.up.done" : "c.ph.voiceDone", { len: clock(v.seconds || 0) })} · <button type="button" onClick={onRecord} className="caption cursor-pointer border-0 bg-transparent p-0 font-semibold text-ink underline">{t("c.rec.again")}</button> · <button type="button" onClick={onUpload} className="caption cursor-pointer border-0 bg-transparent p-0 font-semibold text-ink underline">{t("c.up.another")}</button></span>
+        </span>
+      </div>
+      {v.trimmedFrom != null && <p className="caption m-0 text-ink-muted">{t("c.up.trimmed", { len: clock(v.trimmedFrom), keep: clock(v.seconds || 180) })}</p>}
+      {(v.seconds || 0) < 60 && <p className="caption m-0 text-ink-muted">{t("c.ph.voiceShortish")}</p>}
     </div>
   );
 }

@@ -1,5 +1,5 @@
 // C3.01 My twin (twin stage): her twin's character sheet filling the stage above the dark panel ("Whole sheet" shows all
-// of it; tap to hear the start of her recording), her looks (the outfits she gave; each becomes a look of the twin later),
+// of it; tap to hear the short line in her new voice, or the start of her recording until it exists), her looks (the outfits she gave; each becomes a look of the twin later),
 // her voice (made by itself from her recording: ready / being made / couldn't be made). While the twin is being made the
 // stage shows its progress. No hello clip, swiping between look twins or kill switch yet.
 import { useState } from "react";
@@ -14,7 +14,7 @@ import { ProgressPanel } from "./Preparing";
 
 export function Twin() {
   const { t } = useT();
-  const q = useQuery({ queryKey: ["twin"], queryFn: () => capi<TwinT>("GET", "/twin"), refetchInterval: (x) => (x.state.data && (!x.state.data.sheet && x.state.data.progress || x.state.data.voice?.state === "making") ? 5000 : false) });
+  const q = useQuery({ queryKey: ["twin"], queryFn: () => capi<TwinT>("GET", "/twin"), refetchInterval: (x) => (x.state.data && (!x.state.data.sheet && x.state.data.progress || x.state.data.voice?.state === "making" || x.state.data.sample?.state === "making") ? 5000 : false) });
   const d = q.data;
   const [pick, setPick] = useState(0);
   const look = d?.looks[pick];
@@ -27,7 +27,7 @@ export function Twin() {
   );
   return (
     <div className="nd c-app c-dark flex min-h-dvh flex-col" style={{ background: "#0B0C0E" }}>
-      {d?.sheet ? <Stage sheet={d.sheet} alt={t("c.tw.alt", { name: d.name })} recording={d.recording?.url}>{head}</Stage>
+      {d?.sheet ? <Stage sheet={d.sheet} alt={t("c.tw.alt", { name: d.name })} recording={d.recording?.url} sample={d.sample?.url}>{head}</Stage>
         : <div className="relative flex min-h-[340px] flex-1 flex-col overflow-hidden" style={{ background: "#E4E3DF" }}>
           {d?.front && <img src={d.front} alt="" className="absolute inset-0 h-full w-full object-cover" style={{ objectPosition: "50% 20%", filter: `grayscale(${1 - (d.progress?.percent || 0) / 100}) opacity(0.6)` }} />}
           {head}
@@ -63,8 +63,8 @@ function VoiceRow({ d }: { d?: TwinT }) {
     <div className="flex items-center gap-3 rounded-[16px] px-4 py-3" style={{ background: "#1C1D21" }}>
       <Microphone size={20} color="#C9CDFB" className="flex-none" />
       <span className="body-s min-w-0 flex-1 text-white"><strong className="block">{t("c.tw.voice")}</strong>
-        <span style={{ color: s === "failed" ? "#FF8A80" : "#B9BAC2" }}>{t(s === "done" ? "c.tw.voiceReady" : s === "making" ? "c.tw.voiceMaking" : s === "failed" ? "c.pr.voiceFailed" : "c.tw.voiceGiven")}</span></span>
-      {d.recording && <AudioBtn url={d.recording.url} />}
+        <span style={{ color: s === "failed" ? "#FF8A80" : "#B9BAC2" }}>{t(s === "done" ? (d.sample?.url ? "c.tw.voiceSample" : d.sample?.state === "making" ? "c.tw.sampleMaking" : "c.tw.voiceReady") : s === "making" ? "c.tw.voiceMaking" : s === "failed" ? "c.pr.voiceFailed" : "c.tw.voiceGiven")}</span></span>
+      {(d.sample?.url || d.recording) && <AudioBtn url={d.sample?.url || d.recording!.url} />}
     </div>
   );
 }
@@ -74,5 +74,5 @@ function AudioBtn({ url }: { url: string }) {
   const [on, setOn] = useState(false);
   a.onended = () => setOn(false);
   return <button type="button" className="caption h-9 flex-none cursor-pointer rounded-pill border-0 px-4 font-semibold" style={{ background: "#F4F3EF", color: "#111214" }}
-    onClick={() => { if (on) { a.pause(); setOn(false); } else { if (!a.src) a.src = url; a.play().then(() => setOn(true)).catch(() => {}); } }}>{t(on ? "c.rec.pause" : "c.tw.listen")}</button>;
+    onClick={() => { if (on) { a.pause(); setOn(false); } else { if (a.dataset.src !== url) { a.src = url; a.dataset.src = url; } a.play().then(() => setOn(true)).catch(() => {}); } }}>{t(on ? "c.rec.pause" : "c.tw.listen")}</button>;
 }

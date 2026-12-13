@@ -71,10 +71,10 @@ Before tonight: **nothing** (`/c` and `/c/*` answered 404 "Not here yet"). "Toni
 | C1.06 Sign in · returning, email | missing | done | creator/pages/SignIn.tsx |
 | C1.07 Sign in · email not found | missing | done | creator/pages/SignIn.tsx |
 | C1.08 Consent, hold to agree | missing | done | creator/pages/Consent.tsx (the record names anthropic, openai, higgsfield, elevenlabs, as the 4th promise says; an older hold without ElevenLabs is asked again) |
-| C1.09–C1.12 Photos and voice | missing | done 2026-12-13: face ×3, outfits (named looks, up to 6), upload ring, a first quality check on the phone (too small / too dark → C1.11 sheet), the voice recorded in the browser (2:00, a Romanian text to read, timer, listen, record again, upload) | creator/pages/Photos.tsx, creator/Recorder.tsx, creator/readText.ts, server/onboarding.js |
+| C1.09–C1.12 Photos and voice | missing | done 2026-12-13: face ×3, outfits (named looks, up to 6), upload ring, a first quality check on the phone (too small / too dark → C1.11 sheet), the voice recorded in the browser (2:00 asked, at least 0:10 = ElevenLabs' minimum, a Romanian text to read, timer, listen, record again, upload) or a file she already has (audio or a video with sound, listened to first; past 3:00 only the first 3:00 kept, and she's told) | creator/pages/Photos.tsx, creator/Recorder.tsx, creator/readText.ts, server/onboarding.js |
 | C1.13–C1.15 Notifications | missing | done as screens: the real permission ask, the answer recorded; **push sending isn't wired** (no service worker / VAPID) | creator/pages/Notify.tsx |
 | C1.16 Twin being prepared | missing | done: live from the real steps (face prompt, voice clone, sheet n of 2, ready), failures said plainly | creator/pages/Preparing.tsx |
-| C1.17–C1.19 Meet your twin | missing | done: unlock ring, the sheet on the stage, her looks, "Tap to hear your voice" plays the start of her own recording (no hello clip, no word captions) | creator/pages/Meet.tsx, creator/Stage.tsx |
+| C1.17–C1.19 Meet your twin | missing | done: unlock ring, the sheet on the stage, her looks, "Tap to hear your voice" plays a short line made by itself in her new ElevenLabs voice (eleven_v4, ~100 characters), her recording until then (no hello clip, no word captions) | creator/pages/Meet.tsx, creator/Stage.tsx |
 | C1.20 Set your rules | missing | done (same component as C3.08, "Finish setup") | creator/pages/Rules.tsx |
 | C2.01 Approvals · several | missing | done | creator/pages/Approvals.tsx |
 | C2.02 Campaign invite | missing | done | creator/pages/Item.tsx |
@@ -86,7 +86,7 @@ Before tonight: **nothing** (`/c` and `/c/*` answered 404 "Not here yet"). "Toni
 | C2.08 Request changes, video | missing | done | creator/pages/Item.tsx |
 | C2.09 Video revised | missing | done ("v2 · revised") | creator/pages/Item.tsx |
 | C2.10 All caught up | missing | done | creator/pages/Approvals.tsx |
-| C3.01 My twin | missing | partly → more (2026-12-13): the sheet fills the stage ("Whole sheet" for all of it), her outfits as looks (thumbnails, name, n of N), her voice state + listen, progress while the twin is made; no hello clip, no look twins, no kill switch | creator/pages/Twin.tsx |
+| C3.01 My twin | missing | partly → more (2026-12-13): the sheet fills the stage ("Whole sheet" for all of it), her outfits as looks (thumbnails, name, n of N), her voice state + listen (the sample in her new voice), progress while the twin is made; no hello clip, no look twins, no kill switch | creator/pages/Twin.tsx |
 | C3.02 Swiping between looks | missing | missing | no looks |
 | C3.03 Kill switch hold | missing | missing (decision 3 marked "ask Alex") | |
 | C3.04–C3.06 Add a look | missing | missing | |

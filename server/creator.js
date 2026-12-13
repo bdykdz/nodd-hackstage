@@ -407,7 +407,8 @@ export async function creatorApi(req, url, body) {
     const r = readiness(t), sv = setupView(t), vo = autoVoiceOf(t.id);
     return { name: first(t.name), sheet: t.avatar_image_id && r.avatar.ok ? `/api/creator/media/${t.avatar_image_id}` : null,
       looks: sv.looks, front: sv.face.front?.url || null, recording: sv.voice, progress: t.photos_done_at ? progressOf(t) : null,
-      voice: vo ? { state: vo.state, why: vo.why } : null, madeThisWeek: all("SELECT created_at FROM creator_answers WHERE talent_id=? AND kind='video' AND answer='approve'", t.id).filter((x) => Date.now() - Date.parse(x.created_at) < 7 * 864e5).length };
+      voice: vo ? { state: vo.state, why: vo.why } : null,
+      sample: vo?.sample ? { state: vo.sample.state, url: vo.sample.audio ? "/api/creator/voice-sample" : null, seconds: vo.sample.seconds ?? null } : null, madeThisWeek: all("SELECT created_at FROM creator_answers WHERE talent_id=? AND kind='video' AND answer='approve'", t.id).filter((x) => Date.now() - Date.parse(x.created_at) < 7 * 864e5).length };
   }
   if (p === "/usage" && M === "GET") return usageView(t);
   // her own pictures, and the films sent to her (not public URLs: the session is checked on every request)
