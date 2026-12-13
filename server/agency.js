@@ -101,8 +101,10 @@ export async function agencyApi(req, res, url, body, send) {
 
 // ---------- new brief (3.01–3.05) ----------
 const clean = (v, max = 400) => (typeof v === "string" ? v.trim().slice(0, max) : "");
-const READ_SCHEMA = { type: "object", additionalProperties: false, required: ["brand", "product", "category", "goal", "placement", "title", "summary"], properties: {
-  brand: { type: "string" }, product: { type: "string" }, category: { type: "string" }, goal: { type: "string" }, placement: { type: "string" }, title: { type: "string" }, summary: { type: "string" } } };
+const LIST = { type: "array", items: { type: "string" } };
+const READ_SCHEMA = { type: "object", additionalProperties: false, required: ["brand", "product", "category", "goal", "placement", "title", "summary", "rules"], properties: {
+  brand: { type: "string" }, product: { type: "string" }, category: { type: "string" }, goal: { type: "string" }, placement: { type: "string" }, title: { type: "string" }, summary: { type: "string" },
+  rules: { type: "object", additionalProperties: false, required: ["required", "show", "never", "format"], properties: { required: LIST, show: LIST, never: LIST, format: LIST } } } };
 /** 3.01: Nodd reads the brand, product, category, goal and placement from the brief as the brand wrote it. Nothing is saved. */
 async function readBrief(text, L) {
   text = typeof text === "string" ? text : "";
@@ -115,12 +117,32 @@ async function readBrief(text, L) {
       "brand: the brand's name. product, category, goal, placement: as the brief gives them, in a few words each; empty when the brief doesn't say.",
       "title: a short name for this campaign, 2 to 4 words, from the brief. summary: one short line, e.g. \"Lumo Lime, sparkling water · Lumo's TikTok · get 18–24s to try it at 3 lei\".",
       `Write product, category, goal, placement, title and summary in ${L}; keep names as the brief writes them.`,
+      "rules: what the brief itself requires, each item one short line, only what the brief says (empty lists when it says nothing):",
+      "- required: words, slogans, legal lines or names that must appear in the ad exactly so; copy each character for character from the brief, nothing else on the line.",
+      "- show: what must be shown (the product, the label, a moment), in the brief's own words.",
+      "- never: what is forbidden (words, claims, things on screen, other brands), in the brief's own words.",
+      "- format: length, aspect, format or placement constraints (e.g. \"15 s\", \"9:16\"), in the brief's own words.",
+      "Keep the brief's language for the rules.",
     ].join("\n"),
     content: [{ type: "text", text: `<<<BRIEF\n${text}\nBRIEF>>>` }],
   });
   return data;
 }
 const COUNTRIES = ["Romania", "Moldova", "Anywhere"], AGES = ["18–24", "25–34", "35+"], GENDERS = ["All", "Mostly women", "Mostly men"];
+const AGE_RE = /^(\d{1,2})\s*(–|-|—)\s*(\d{1,2})$|^(\d{1,2})\s*\+$/;
+/** The audience (3.03): several countries (named or free), several age bands, a gender, particular groups in the agency's
+ * words. Older clients send one {country, age, gender}; both are accepted. Stored with a one-line text the rest of the
+ * pipeline reads (country, age, gender keep their old meaning: the list joined). */
+export function audienceOf(a0 = {}) {
+  const list = (v, max = 12) => [...new Set((Array.isArray(v) ? v : v == null || v === "" ? [] : [v]).map((x) => clean(x, 80)).filter(Boolean))].slice(0, max);
+  let countries = list(a0.countries ?? a0.country), ages = list(a0.ages ?? a0.age), groups = list(a0.groups, 20);
+  const gender = clean(a0.gender ?? (Array.isArray(a0.genders) ? a0.genders[0] : ""), 40) || "All";
+  if (countries.includes("Anywhere")) countries = [];
+  if (!GENDERS.includes(gender) || ages.some((x) => !AGES.includes(x) && !AGE_RE.test(x))) throw E(400, "err.audience", {}, "Pick the audience.");
+  if (a0.country !== undefined && !a0.countries && !COUNTRIES.includes(a0.country)) throw E(400, "err.audience", {}, "Pick the audience.");
+  const text = [countries.length ? countries.join(", ") : "Anywhere", ages.length ? `ages ${ages.join(", ")}` : "all ages", gender === "All" ? "all genders" : gender.toLowerCase(), ...groups].join(" · ");
+  return { countries, ages, gender, groups, country: countries.join(", ") || "Anywhere", age: ages.join(", "), text };
+}
 /** 3.05 "Find creators": the campaign, its brief (version 1) and the brand (found by name, or added). The creator is picked at matching. */
 function createCampaign(b, L) {
   const text = typeof b.text === "string" ? b.text : "";
@@ -129,17 +151,18 @@ function createCampaign(b, L) {
   const name = clean(r.brand, 200);
   if (!name) throw E(400, "err.noBrand", {}, "Nodd couldn't find the brand's name in the brief; add it to the brief.");
   if (!/^\d{4}-\d{2}-\d{2}$/.test(b.due || "") || b.due < new Date().toISOString().slice(0, 10)) throw E(400, "err.deadline", {}, "Pick a deadline from today on.");
-  const a0 = b.audience || {};
-  if (![a0.country].every((x) => COUNTRIES.includes(x)) || !AGES.includes(a0.age) || !GENDERS.includes(a0.gender)) throw E(400, "err.audience", {}, "Pick the audience.");
+  const aud = audienceOf(b.audience || {});
   const named = b.named_talent_id ? one("SELECT id FROM talents WHERE id=? AND withdrawn_at IS NULL", b.named_talent_id) : null;
   if (b.named_talent_id && !named) throw E(400, "err.notOnRoster", {}, "That creator isn't on your roster.");
   const key = (x) => x.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
   let brand = all("SELECT * FROM brands WHERE deleted_at IS NULL").find((x) => key(x.name) === key(name));
   if (!brand) brand = insert("brands", { id: newId("brand"), name, category: clean(r.category, 200) || null, products: clean(r.product, 400) || null, restrictions: null, created_at: now(), updated_at: now() });
   const a = insert("activations", { id: newId("act"), brand_id: brand.id, title: clean(r.title, 80) || null, due: b.due,
-    audience: JSON.stringify({ country: a0.country, age: a0.age, gender: a0.gender }), named_talent_id: named?.id || null, created_at: now(), updated_at: now() });
+    audience: JSON.stringify(aud), named_talent_id: named?.id || null, created_at: now(), updated_at: now() });
   const rules = (Array.isArray(b.brand_rules) ? b.brand_rules : []).map((x) => clean(x, 1000)).filter(Boolean).slice(0, 30);
-  newBrief(a.id, { brief: text, brand_rules: rules,
+  // words the brief requires exactly so (read from it, kept or removed by the agency): the pipeline checks them on screen
+  const required = (Array.isArray(b.required) ? b.required : []).map((x) => clean(x, 500)).filter(Boolean).slice(0, 20);
+  newBrief(a.id, { brief: text, brand_rules: rules, required,
     read: { product: clean(r.product), category: clean(r.category), goal: clean(r.goal), placement: clean(r.placement), summary: clean(r.summary) } }, brand);
   startMatch(a, L);
   return { id: a.id };

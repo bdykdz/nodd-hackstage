@@ -119,6 +119,16 @@ export const ro: Dict = {
   "aud.18–24": "18–24", "aud.25–34": "25–34", "aud.35+": "35+",
   "aud.All": "Toți", "aud.Mostly women": "Mai ales femei", "aud.Mostly men": "Mai ales bărbați",
   "aud.list.All": "ambele genuri", "aud.list.Mostly women": "mai ales femei", "aud.list.Mostly men": "mai ales bărbați",
+  "aud.allAges": "Toate vârstele",
+  "brief.countries": "Țări", "brief.ages": "Vârste", "brief.addCountry": "Adaugă o țară", "brief.countryPh": "ex. Bulgaria",
+  "brief.groups": "Grupuri anume", "brief.groupsSub": "Opțional: oamenii cărora să le vorbească reclamele, în cuvintele tale.",
+  "brief.addGroup": "Adaugă un grup", "brief.groupPh": "ex. cei care fac grătar în weekend", "brief.removeGroup": "Scoate {g}",
+  "brief.nRules": { one: "o regulă", few: "{n} reguli", other: "{n} de reguli" }, "brief.rulesRead": "Completate din brieful de la {brand}. Scoate ce nu se aplică, adaugă ce lipsește.",
+  "rule.required": "Cuvinte care trebuie să apară exact", "rule.show": "Trebuie să se vadă", "rule.never": "Niciodată", "rule.format": "Durată și format", "rule.other": "Alte reguli",
+  "rule.add.required": "Adaugă cuvinte", "rule.add.show": "Adaugă", "rule.add.never": "Adaugă", "rule.add.format": "Adaugă", "rule.add.other": "Adaugă o regulă",
+  "rule.ph.required": "ex. Zmeu. Arde frumos.", "rule.ph.show": "ex. eticheta în primele 3 secunde", "rule.ph.never": "ex. fără alcool în cadru",
+  "rule.ph.format": "ex. 15 s, 9:16", "rule.ph.other": "ex. Spune „apă minerală”, niciodată „suc”.",
+  "cal.prev": "Luna trecută", "cal.next": "Luna viitoare",
 
   "common.back": "Înapoi", "common.skip": "Sari peste", "common.add": "Adaugă", "common.tryAgain": "Încearcă din nou", "common.cancel": "Renunță",
 

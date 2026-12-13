@@ -10,7 +10,12 @@ import { useT } from "../i18n";
 /** "Romania · 18–24 · all genders" in the user's language. */
 export function useAudience() {
   const { t } = useT();
-  return (a: Audience | null) => (a ? [t(`aud.${a.country}`), t(`aud.${a.age}`), t(`aud.list.${a.gender}`)].join(" · ") : "");
+  const w = (x: string) => { const k = `aud.${x}`, v = t(k); return v === k ? x : v; }; // a preset in words, a free entry as typed
+  return (a: Audience | null) => {
+    if (!a) return "";
+    if (!a.countries) return [w(a.country), w(a.age), t(`aud.list.${a.gender}`)].join(" · ");
+    return [a.countries.length ? a.countries.map(w).join(", ") : w("Anywhere"), a.ages?.length ? a.ages.join(", ") : t("aud.allAges"), t(`aud.list.${a.gender}`), ...(a.groups || [])].join(" · ");
+  };
 }
 
 export function Steps({ steps }: { steps: Step[] }) {

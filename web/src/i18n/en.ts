@@ -120,6 +120,16 @@ export const en: Dict = {
   "aud.18–24": "18–24", "aud.25–34": "25–34", "aud.35+": "35+",
   "aud.All": "All", "aud.Mostly women": "Mostly women", "aud.Mostly men": "Mostly men",
   "aud.list.All": "all genders", "aud.list.Mostly women": "mostly women", "aud.list.Mostly men": "mostly men",
+  "aud.allAges": "All ages",
+  "brief.countries": "Countries", "brief.ages": "Ages", "brief.addCountry": "Add a country", "brief.countryPh": "e.g. Bulgaria",
+  "brief.groups": "Particular groups", "brief.groupsSub": "Optional: people the ads should speak to, in your own words.",
+  "brief.addGroup": "Add a group", "brief.groupPh": "e.g. people who grill at weekends", "brief.removeGroup": "Remove {g}",
+  "brief.nRules": { one: "1 rule", other: "{n} rules" }, "brief.rulesRead": "Filled from {brand}'s brief. Remove what doesn't apply, add what's missing.",
+  "rule.required": "Words that must appear exactly", "rule.show": "Must be shown", "rule.never": "Never", "rule.format": "Length and format", "rule.other": "Other rules",
+  "rule.add.required": "Add words", "rule.add.show": "Add", "rule.add.never": "Add", "rule.add.format": "Add", "rule.add.other": "Add a rule",
+  "rule.ph.required": "e.g. Zmeu. Arde frumos.", "rule.ph.show": "e.g. the label in the first 3 seconds", "rule.ph.never": "e.g. no alcohol on screen",
+  "rule.ph.format": "e.g. 15 s, 9:16", "rule.ph.other": "e.g. Say \"sparkling water\", never \"soda\".",
+  "cal.prev": "Previous month", "cal.next": "Next month",
 
   "common.back": "Back", "common.skip": "Skip", "common.add": "Add", "common.tryAgain": "Try again", "common.cancel": "Cancel",
 

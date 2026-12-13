@@ -813,6 +813,18 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
       short.status === 400 && late.status === 400 && noBrand.status === 400 && after?.name === "Lumo Smoke · Lime summer" && after?.due === "2099-01-16" && after?.task?.k === "task.pick"
       && bv?.text === brief.text && JSON.stringify(bv?.brand_rules) === JSON.stringify(["Say sparkling water, never soda."]) && bv?.read?.product === "Lumo Lime" && JSON.parse(av.activation.audience).age === "18–24",
       JSON.stringify({ short: short.status, late: late.status, noBrand: noBrand.status, after, bv }).slice(0, 500));
+    { // 3.03 / 3.04: a richer audience (several countries, ages, groups) and the brief's required words; the old shape still works
+      const rich = await (await A("POST", "/agency/campaigns", { ...brief, audience: { countries: ["Romania", "Bulgaria"], ages: ["18–24", "25–34"], gender: "All", groups: ["people who grill at weekends"] }, required: ["Arde frumos."] }, cookie)).json();
+      const badAge = await A("POST", "/agency/campaigns", { ...brief, audience: { countries: ["Romania"], ages: ["old"], gender: "All" } }, cookie);
+      const ra = await (await A("GET", `/activations/${rich.id}`)).json(), aud = JSON.parse(ra.activation.audience);
+      const { briefJSON } = await import(path.join(ROOT, "server/activations.js"));
+      const { DatabaseSync } = await import("node:sqlite"), bdb = new DatabaseSync(path.join(DATA, "nodd.db"));
+      const bj = JSON.parse(briefJSON(bdb.prepare("SELECT * FROM briefs WHERE activation_id=?").get(rich.id))); bdb.close();
+      check("new brief: several countries, ages and groups are kept (with a one-line text the pipeline reads, and the old country/age fields), the models get the audience, required words go to REQUIRED; a bad age is refused",
+        aud.countries.join() === "Romania,Bulgaria" && aud.ages.length === 2 && aud.groups[0] === "people who grill at weekends" && aud.country === "Romania, Bulgaria" && /grill/.test(aud.text)
+        && JSON.stringify(ra.briefs[0].required) === JSON.stringify(["Arde frumos."]) && /Bulgaria/.test(bj.audience || "") && badAge.status === 400,
+        JSON.stringify({ aud, req: ra.briefs?.[0]?.required, bja: bj.audience, bad: badAge.status }));
+    }
     let mv; for (let i = 0; i < 40; i++) { mv = await (await A("GET", `/agency/campaigns/${made.id}/match`, null, cookie)).json(); if (!["queued", "running"].includes(mv.job?.status)) break; await new Promise((r) => setTimeout(r, 250)); }
     const badPick = await A("POST", `/agency/campaigns/${made.id}/pick`, { talent_id: "tal_nobody" }, cookie);
     check("finding creators starts with the campaign and finishes (shortlist, or stopped where Claude is off here); a pick from outside the shortlist is refused",

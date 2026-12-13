@@ -94,6 +94,12 @@ export function brandText(brand) {
   return [`Brand: ${brand.name}`, brand.category && `Category: ${brand.category}`, brand.products && `Products: ${brand.products}`,
     brand.restrictions && `The brand's restrictions:\n${brand.restrictions}`].filter(Boolean).join("\n");
 }
+/** The audience the agency picked in the new brief (3.03), as one line; null when none was picked. */
+export function audienceText(activationId) {
+  const raw = one("SELECT audience FROM activations WHERE id=?", activationId)?.audience;
+  if (!raw) return null;
+  try { const a = JSON.parse(raw); return a.text || [a.country, a.age, a.gender].filter(Boolean).join(" · ") || null; } catch { return null; }
+}
 /** The brief block every model gets: verbatim brief, then the three lists exactly as typed. */
 export function briefText(b) {
   const bv = briefView(b);
@@ -104,6 +110,7 @@ export function briefText(b) {
     "ALLOWED — may be said, needn't be:", list(bv.allowed), "",
     "NOT TO BE CLAIMED — this limits claims, not imagination:", list(bv.not_claimed),
     ...(bv.brand_rules.length ? ["", "THE BRAND'S RULES, as the agency typed them:", list(bv.brand_rules)] : []),
+    ...(audienceText(b.activation_id) ? ["", `THE AUDIENCE, as the agency picked it: ${audienceText(b.activation_id)}`] : []),
   ].join("\n");
 }
 /**
@@ -113,7 +120,8 @@ export function briefText(b) {
 export function briefJSON(b) {
   const v = briefView(b);
   return JSON.stringify({ brief: v.text, required: v.required, allowed: v.allowed, notToClaim: v.not_claimed,
-    language: v.language, lengthS: v.length_s, assumed: v.assumed, ...(v.brand_rules.length ? { brandRules: v.brand_rules } : {}) }, null, 2);
+    language: v.language, lengthS: v.length_s, assumed: v.assumed, ...(v.brand_rules.length ? { brandRules: v.brand_rules } : {}),
+    ...(audienceText(v.activation_id) ? { audience: audienceText(v.activation_id) } : {}) }, null, 2);
 }
 export function wishesText(activationId) {
   const ws = all("SELECT * FROM wishes WHERE activation_id=? AND deleted_at IS NULL ORDER BY created_at", activationId);

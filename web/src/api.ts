@@ -24,7 +24,8 @@ export type Campaign = {
 };
 export type Campaigns = { campaigns: Campaign[]; stages: Stage[]; review: number };
 export type Review = { items: Campaign[]; campaigns: Campaign[]; review: number };
-export type BriefRead = { brand: string; product: string; category: string; goal: string; placement: string; title: string; summary: string };
+export type BriefRules = { required: string[]; show: string[]; never: string[]; format: string[] };
+export type BriefRead = { brand: string; product: string; category: string; goal: string; placement: string; title: string; summary: string; rules?: BriefRules };
 export type Creator = { id: string; name: string; handle: string | null; photo: string | null };
 /** Where a campaign opens: matching while it has no creator, otherwise its own page. */
 export const campaignHref = (c: { id: string; stage: Stage }) => (c.stage === "Match" ? `/campaigns/${c.id}/match` : `/campaigns/${c.id}`);
@@ -40,7 +41,8 @@ export type Match = { campaign: Campaign; picked: { id: string; name: string } |
 export type Card = { status: "done" | "running" | "failed"; angle?: string; hook?: string; format?: string; emotion?: string; persona?: string; look?: string; claims?: string[]; product?: string; placement?: string; length?: string };
 export type Version = { id: string; n: number; source: "nodd" | "you"; at: string; title: string; line: string; text?: string; card?: Card | null };
 export type Script = { key: string; conversation: string | null; differs: string; idea: string; status: string; versions: Version[]; latest: (Version & { text: string }) | null; approved: { id: string; n: number } | null };
-export type Audience = { country: string; age: string; gender: string };
+/** Older campaigns: one of each; newer: several countries and ages, a gender, groups in the agency's words. */
+export type Audience = { country: string; age: string; gender: string; countries?: string[]; ages?: string[]; groups?: string[]; text?: string };
 export type Brief = { summary: string; product: string; goal: string; placement: string; audience: Audience | null; rules: string[]; due: string | null; text?: string };
 export type CampaignPage = {
   campaign: Campaign; brief: Brief | null; creator: { id: string; name: string; handle: string | null; photo: string | null; consent?: Consent } | null;
