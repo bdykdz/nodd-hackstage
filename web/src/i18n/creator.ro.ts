@@ -106,10 +106,10 @@ export const creatorRo: Dict = {
   "cs.title": "Răspunsul lui {name}", "cs.ready": "Toate trei sunt aprobate. Trimite-i-le lui {name} împreună.", "cs.notYet": "Aprobă toate trei scenariile, apoi trimite-i-le lui {name} împreună.",
   "cs.goSend": "Trimite lui {name}", "cs.waiting": "v{n} trimisă lui {name} pe {date} la {time}, se așteaptă", "cs.opened": "deschisă", "cs.notOpened": "nedeschisă încă",
   "cs.both": "v{n} aprobată de amândoi", "cs.bothShort": "Aprobat de amândoi", "cs.videoStarted": "da-ul lui {name} a pornit clipul", "cs.videoNot": "clipul nu a pornit (vezi campania)",
-  "cs.asked": "{name} a cerut schimbări la v{n} ({date})", "cs.draft": "Scrie o versiune nouă din cererea ei", "cs.sendV": "Trimite v{n} lui {name}",
-  "cs.sendNote": "Trimiterea unei versiuni contează ca aprobarea ta.", "cs.herWords": "Creatorul a cerut schimbări:", "cs.herNote": "Nota ei:",
+  "cs.asked": "{name} a cerut schimbări la v{n} ({date})", "cs.draft": "Scrie o versiune nouă din cererea creatorului", "cs.sendV": "Trimite v{n} lui {name}",
+  "cs.sendNote": "Trimiterea unei versiuni contează ca aprobarea ta.", "cs.herWords": "Creatorul a cerut schimbări:", "cs.herNote": "Nota creatorului:",
   "ss.crumb": "Trimite scenariile", "ss.title": { one: "Trimite {n} scenariu lui {name}", few: "Trimite {n} scenarii lui {name}", other: "Trimite {n} de scenarii lui {name}" }, "ss.sentTitle": "Scenarii trimise lui {name}",
-  "ss.sub": "O singură cerere: răspunde la fiecare scenariu pe telefon. Fiecare merge mai departe singur; da-ul ei pornește clipul.",
+  "ss.sub": "O singură cerere: răspunde la fiecare scenariu pe telefon. Fiecare merge mai departe singur; da-ul creatorului pornește clipul.",
   "ss.noApp": "{name} nu folosește aplicația creatorilor, deci scenariile nu se trimit; clipul pornește din pagina campaniei.",
   "ss.waiting": "Trimis {date} {time}", "ss.open": "Deschide", "ss.send": { one: "Trimite {n} scenariu lui {name}", few: "Trimite {n} scenarii lui {name}", other: "Trimite {n} de scenarii lui {name}" },
 };
