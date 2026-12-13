@@ -10,7 +10,7 @@ const PORT = Number(process.env.SMOKE_PORT) || 4391, B = `http://127.0.0.1:${POR
 const DATA = path.join(ROOT, ".cache", `test-data-${PORT}`);
 fs.rmSync(DATA, { recursive: true, force: true });
 const srv = spawn("node", ["server/index.js"], { cwd: ROOT, env: { ...process.env, PORT, NODD_DATA: DATA, NODD_VIDEO_MODELS: "test/fixtures/video-models.json", OPENROUTER_API_KEY: "dummy-smoke-never-sent", HIGGSFIELD_API_KEY: "dummy-smoke-never-sent", AGENCY_EMAILS: "as@smoke.test", NODD_NO_EMAIL: "1", NODD_FAKE_OPENROUTER: "1", NODD_NO_CLAUDE: "1", ELEVENLABS_API_KEY: "dummy-smoke-never-sent", NODD_FAKE_ELEVENLABS: "1", CREATORINTEL_URL: "off", NODD_FAKE_CREATORINTEL: "1",
-  NODD_FAKE_CLAUDE: "look sheet prompt,look pick", ...(process.argv.includes("--codex") ? {} : { NODD_FAKE_CODEX: "1" }) }, stdio: ["ignore", "pipe", "inherit"] });
+  NODD_FAKE_CLAUDE: "look sheet prompt,look pick,voice cast", ...(process.argv.includes("--codex") ? {} : { NODD_FAKE_CODEX: "1" }) }, stdio: ["ignore", "pipe", "inherit"] });
 let srvOut = ""; srv.stdout.on("data", (d) => { srvOut += d; });
 await new Promise((r) => srv.stdout.on("data", (d) => String(d).includes("running") && r()));
 
@@ -765,9 +765,9 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
 
     // the review's free part on the test clip: frames every 0.5 s, transcript with word times, mouth windows
     const out = path.join(DATA, "review-smoke");
-    const m = await RN.measure(path.join(ROOT, "test/fixtures/test-clip.mp4"), out, { language: "ro" });
-    check("the review's free part on the test clip: frames every 0.5 s, a transcript (faster-whisper small, word times), the mouths measured per face",
-      m.seconds > 3.9 && m.frames.length === 8 && m.frames[1].t === 0.5 && fs.existsSync(path.join(out, "frames", m.frames[7].file)) && m.transcript.model === "small" && Array.isArray(m.transcript.segments)
+    const m = await RN.measure(path.join(ROOT, "test/fixtures/test-clip.mp4"), out, { language: "ro", transcribe: async () => ({ model: "scribe_v2 (stub)", language: "ro", segments: [] }) });
+    check("the review's free part on the test clip: frames every 0.5 s, the transcript from the one transcriber (ElevenLabs speech to text; a stub here), the mouths measured per face",
+      m.seconds > 3.9 && m.frames.length === 8 && m.frames[1].t === 0.5 && fs.existsSync(path.join(out, "frames", m.frames[7].file)) && m.transcript.model === "scribe_v2 (stub)" && Array.isArray(m.transcript.segments)
       && Array.isArray(m.mouths.faces) && fs.existsSync(path.join(out, "mouth.json")), JSON.stringify({ ...m, frames: m.frames.length }).slice(0, 600));
     // the review as a job on a real export: the numbers stay even though the critic can't be asked here
     const rj = await call("POST", `/api/exports/${xs.id}/review`);
@@ -786,6 +786,101 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
     check("the shelf: ★ with one line, or ✗; the latest mark per film counts; it can be taken off; the critic is given the owner's line",
       bad.status === 400 && st.body.mark === "star" && sh.starred[0]?.line === "Nobody plays to camera; the silence before the line." && sh2.starred.length === 0 && sh2.rejected[0]?.line === "Glowing eyes."
       && blocks.some((b) => b.type === "text" && /✗ REJECTED/.test(b.text) && /«Glowing eyes\.»/.test(b.text)) && !sh3.starred.length && !sh3.rejected.length, JSON.stringify({ bad: bad.status, st: st.body, sh, sh2, sh3 }));
+  }
+
+
+  // --- voices (the owner, 2026-12-13): ElevenLabs speech to text is the one transcriber; every line is read (a talent's in
+  // their voice, a character who isn't a talent in a library voice Nodd picks, recorded and reused); a line not heard is
+  // laid on the mouth (or where the script puts it, flagged); "Redo the voices" buys no video. Everything here is a fake.
+  {
+    process.env.NODD_FAKE_STT = "1";
+    const STT = await import(path.join(ROOT, "server/stt.js")), OM = await import(path.join(ROOT, "server/onmouth.js")), RN = await import(path.join(ROOT, "server/review-numbers.js"));
+    const { setSetting: tset, insert: tins } = await import("../server/db.js");
+    const sa = path.join(DATA, "stt-a.wav"), sb = path.join(DATA, "stt-b.wav");
+    execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=220:duration=3", sa]);
+    execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=330:duration=2", sb]);
+    tset("stt.fake:stt-a.wav", { words: [["Nu", 0.2, 0.4], ["uitați", 0.4, 0.8], ["să", 0.8, 0.9], ["dați", 0.9, 1.1], ["like.", 1.1, 1.4]] });
+    const t1 = await STT.transcribe(sa, { language: "ro", purpose: "smoke", activationId: actId }), t2 = await STT.transcribe(sa, { language: "ro", purpose: "smoke", activationId: actId });
+    const trA = tdb.prepare("SELECT * FROM transcripts WHERE file='stt-a.wav'").all(), costA = trA[0] && tone("SELECT * FROM costs WHERE id=?", trA[0].cost_id);
+    check("speech to text: ElevenLabs scribe_v2 with word times, once per sound (asked again, the kept answer), its cost in the ledger; a transcript with no word of the script is noticed",
+      t1.model === "scribe_v2" && t1.segments[0].words.length === 5 && t1.segments[0].words[4].start === 1.1 && t2.cached === true && trA.length === 1 && trA[0].status === "done" && costA?.provider === "elevenlabs" && /speech to text/.test(costA.purpose)
+      && STT.noOverlap([{ line: "Buni, sunt în ședință." }], t1.segments[0].words, RN.norm) && !STT.noOverlap([{ line: "Nu uitați asta." }], t1.segments[0].words, RN.norm), JSON.stringify({ t1, trA, costA }).slice(0, 600));
+    tset("stt.fake:stt-b.wav", { fail: "HTTP 503 (test)" });
+    const err = async (f) => { try { await f(); return null; } catch (e) { return e.message; } };
+    const e1 = await err(() => STT.transcribe(sb, { language: "ro" })), e2 = await err(() => STT.transcribe(sb, { language: "ro" }));
+    tset("stt.fake:stt-b.wav", { words: [["Bine.", 0.1, 0.5]] });
+    const t3 = await STT.transcribe(sb, { language: "ro", again: "again_smoke" }), e4 = await err(() => STT.transcribe(sb, { language: "ro", again: "again_smoke" }));
+    check("a failed transcript stops with “Listening failed: …”, isn't sent again by itself; “Try again” allows exactly one more call",
+      /^Listening failed: HTTP 503 \(test\)/.test(e1) && /not sent again by itself/.test(e2) && t3.segments[0].text === "Bine." && e4 === null && tdb.prepare("SELECT COUNT(*) n FROM transcripts WHERE file='stt-b.wav'").get().n === 2, JSON.stringify({ e1, e2, e4 }));
+
+    // a line not heard: on the free mouth window between the lines around it; a voice off screen where the script puts it; no mouth: flagged
+    const mr = Array.from({ length: 192 }, (_, i) => { const t = i / 24, talk = t >= 2 && t < 3.4; return { t: Math.round(t * 1000) / 1000, face: true, gap: talk ? 0.2 : 0.005, voice_db: talk ? -12 : -50 }; });
+    const mm = { fps: 24, rows: mr }, mwin = OM.mouthWindows(mm).windows;
+    const ul = [{ who: "TUDOR", line: "Buni, sunt în ședință.", from: null, to: null, idx: 0 }, { who: "BUNICA", line: "Am apăsat din greșeală.", from: null, to: null, idx: 1, offscreen: true }];
+    const upk = { [ul[0].line]: { video: "vid_a", n: 2, from: 0.05, to: 1.35 }, [ul[1].line]: { video: "vid_b", n: 1, from: 0.1, to: 1.6 } };
+    const pu = OM.placeUnheard({ lines: ul, unheard: ul, picks: upk, clip: { seconds: 8 }, windows: mwin, free: mwin.map(() => true), m: mm });
+    const pn = OM.placeUnheard({ lines: [ul[0]], unheard: [ul[0]], picks: upk, clip: { seconds: 8 } });
+    check("a talent's line not heard is laid on the mouth window where the script puts it; the voice off screen after it, not on a mouth; with no mouth at all it is flagged",
+      pu[0].rep.kind === "on the mouth" && pu[0].rep.window[0] === 2 && pu[0].recording.at === 1.98 && pu[0].recording.id === "vid_a" && pu[0].rep.unheard
+      && pu[1].rep.kind === "voice-over" && pu[1].recording.at > pu[0].rep.ends && /off screen/.test(pu[1].rep.flag) && pn[0].rep.kind === "no mouth found" && /NOT ON A MOUTH/.test(pn[0].rep.flag), JSON.stringify({ pu: pu.map((x) => x.rep), pn: pn[0].rep }));
+
+    // the producer, end to end from listening, on a bought film: nothing heard but a YouTube outro
+    await call("PUT", "/api/voice/allowance", { chars: 1000000 });
+    const vt = (await call("POST", "/api/talents")).body;
+    await call("PATCH", `/api/talents/${vt.id}`, { origin: "synthetic", name: "Tudor Vocea" });
+    await call("PUT", `/api/talents/${vt.id}/voice`, { voice_id: "test-voice-ro", owner: "designed in ElevenLabs", real_person: false, ads_allowed: true, confirmed_by: "Ana", terms: "ours" });
+    const vat = new Date().toISOString(), vact = "act_voices_smoke", vfilm = "film_voices_smoke", vclip = "clip_voices_smoke", vrun = "prod_voices_smoke";
+    tdb.prepare("INSERT INTO activations(id,brand_id,created_at,updated_at) VALUES(?,?,?,?)").run(vact, brand.id, vat, vat);
+    tdb.prepare("INSERT INTO activation_talents(activation_id,talent_id,position) VALUES(?,?,?)").run(vact, vt.id, 0);
+    const vscript = [{ who: "TUDOR", line: "Buni, sunt în ședință." }, { who: "BUNICA (only her voice, through the phone)", line: "Am apăsat din greșeală." }];
+    tdb.prepare("INSERT INTO films(id,activation_id,conversation_id,model,film,raw,shots,created_at) VALUES(?,?,?,?,?,?,?,?)").run(vfilm, vact, "conv_voices", "bytedance/seedance-2.5",
+      JSON.stringify({ script: vscript, graphics: [] }), "@@FILM", JSON.stringify([{ name: "one", spec: { prompt: "He says quietly: \"Buni, sunt în ședință.\" From the phone her voice: \"Am apăsat din greșeală.\"", duration: 4 }, problems: [] }]), vat);
+    const mput = await call("PUT", `/api/activations/${vact}/music`, { kind: "scene", note: "a radio" }); // the 4 s test clip has no room to fill from: only the speech band is lowered
+    check("(the test film's music is in the scene)", mput.status === 200, JSON.stringify(mput.body));
+    const src0 = tone("SELECT * FROM clips WHERE id=?", c1.id), vfile = "voices-smoke-vertical.mp4"; // the bought test clip, made 9:16 like a film
+    execFileSync("ffmpeg", ["-v", "error", "-y", "-i", path.join(DATA, "clips", src0.file), "-vf", "scale=720:1280,setsar=1", "-c:a", "copy", path.join(DATA, "clips", vfile)]);
+    const src = { ...src0, file: vfile, sha256: (await import("node:crypto")).createHash("sha256").update(fs.readFileSync(path.join(DATA, "clips", vfile))).digest("hex") };
+    tins("clips", { ...src, id: vclip, film_id: vfilm, shot_name: "one", chosen_at: null });
+    tset(`stt.fake:${src.file}`, { words: [["Nu", 0.6, 0.8], ["uitați", 0.8, 1.1], ["să", 1.1, 1.2], ["dați", 1.2, 1.4], ["like.", 1.4, 1.7]] });
+    tset("test.fake_claude", ["auto edit"]); // the edit's own Claude call answered by a stand-in, for this film only
+    tdb.prepare("INSERT INTO producer_runs(id,activation_id,status,phase,options,state,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)").run(vrun, vact, "running", "listen",
+      JSON.stringify({ storyboard: false, auto: true, test: false }), JSON.stringify({ film_id: vfilm, treatment_conv: "conv_voices", bought: [{ clip: vclip, shot: "one", max_usd: 1 }] }), vat, vat);
+    tdb.prepare("INSERT INTO jobs(id,kind,activation_id,payload,status,created_at) VALUES(?,?,?,?,?,?)").run("job_voices_smoke", "producer", vact, JSON.stringify({ runId: vrun }), "queued", vat);
+    const waitRun = async (id) => { let x; for (let i = 0; i < 600; i++) { await new Promise((res) => setTimeout(res, 500)); x = tone("SELECT * FROM producer_runs WHERE id=?", id); if (x.status !== "running") break; } return { ...x, state: JSON.parse(x.state) }; };
+    const vr = await waitRun(vrun);
+    const vsteps = tdb.prepare("SELECT step, action, why FROM producer_steps WHERE run_id=? ORDER BY at, rowid").all(vrun);
+    const vcards = tdb.prepare("SELECT * FROM voice_cards WHERE activation_id=? ORDER BY created_at").all(vact);
+    const tline = vscript[0].line, gline = vscript[1].line;
+    const tcard = vcards.find((c) => JSON.parse(c.display).line === tline), gcard = vcards.find((c) => JSON.parse(c.display).line === gline);
+    const chv = tdb.prepare("SELECT * FROM character_voices WHERE activation_id=?").all(vact);
+    const talentVoiceIds = new Set(tdb.prepare("SELECT voice_id FROM talent_voices").all().map((x) => x.voice_id));
+    const laidLines = (vr.state.fixes?.[vclip]?.body?.lines || []).map((x) => x.recording.id);
+    check("listening on the film: ElevenLabs once for the shot; nothing of the script heard is said; the talent's line not heard still gets its reading (eleven_v4, 3, their voice, by the Generate click, within the allowance) and is laid, flagged",
+      tdb.prepare("SELECT COUNT(*) n FROM transcripts WHERE file=?").get(src.file).n === 1 && vsteps.some((x) => x.action === "no overlap") && vr.state.listen.lines[0].verdict === "not heard"
+      && tcard && tcard.status === "done" && tcard.mode === "real" && JSON.parse(tcard.request).voice_id === "test-voice-ro" && JSON.parse(tcard.display).model === "eleven_v4" && JSON.parse(tcard.display).readings === 3 && /Generate/.test(tcard.log) && tcard.approved_at
+      && vr.state.picks[tline]?.video && laidLines.includes(vr.state.picks[tline].video) && vsteps.some((x) => ["not on a mouth", "not heard, laid"].includes(x.action) && x.why.includes(tline)), JSON.stringify({ st: vr.status, steps: vsteps.slice(-8), cards: vcards.length, fixes: vr.state.fixes }).slice(0, 1500));
+    check("a character who isn't a talent: Nodd picks a library voice for them (recorded, with why; never a talent's voice), their line read in it with eleven_v4 and laid off screen",
+      chv.length === 1 && chv[0].status === "done" && chv[0].voice_id === "test-lib-bunica" && chv[0].source === "library" && chv[0].who_key === "bunica" && chv[0].why && !talentVoiceIds.has(chv[0].voice_id)
+      && gcard && JSON.parse(gcard.request).voice_id === "test-lib-bunica" && /BUNICA/.test(JSON.parse(gcard.display).speaker) && gcard.status === "done" && vr.state.listen.lines[1].offscreen === true
+      && laidLines.includes(vr.state.picks[gline]?.video), JSON.stringify({ chv, g: gcard && JSON.parse(gcard.display) }).slice(0, 800));
+    check("…and the film is made with them: the edit and an export", vr.status === "done" && vr.state.edit?.export && tone("SELECT status FROM exports WHERE id=?", vr.state.edit.export)?.status === "done", JSON.stringify({ st: vr.status, steps: vsteps.slice(-4) }).slice(0, 800));
+
+    // "Redo the voices": what it can spend before the click; the click makes a new version from the same film
+    const clipsBefore = tdb.prepare("SELECT COUNT(*) n FROM clips WHERE film_id=?").get(vfilm).n, cardsBefore = vcards.length;
+    const rq = (await call("GET", `/api/producer/${vrun}/redo-voices`)).body;
+    const bad = await call("POST", `/api/producer/${vrun}/redo-voices`, { code: "nope" });
+    const go = await call("POST", `/api/producer/${vrun}/redo-voices`, { code: rq.code });
+    const rr = go.body?.run ? await waitRun(go.body.run) : null;
+    const rcards = tdb.prepare("SELECT * FROM voice_cards WHERE activation_id=? ORDER BY created_at").all(vact).slice(cardsBefore);
+    const rsteps = rr ? tdb.prepare("SELECT step, action, why FROM producer_steps WHERE run_id=? ORDER BY at, rowid").all(rr.id) : [];
+    check("“Redo the voices” says before the click: at most 3 readings of each line from the allowance, about what listening costs, no video, the character's recorded voice",
+      rq.chars_max === 3 * ([...tline].length + [...gline].length) && rq.readings === 3 && rq.video_usd === 0 && rq.stt.model === "scribe_v2" && rq.lines[1].kind === "character" && rq.lines[1].voice === "Test Bunica (library)" && !rq.to_pick.length && rq.code && bad.status === 409, JSON.stringify(rq).slice(0, 600));
+    check("…the click: a new version from the same film (no video bought), each line read once more, the grandmother in the same voice, the film heard once in all; a new export",
+      rr && rr.status === "done" && rr.state.redo_of === vrun && tdb.prepare("SELECT COUNT(*) n FROM clips WHERE film_id=?").get(vfilm).n === clipsBefore && !rsteps.some((x) => x.step === "video")
+      && rcards.length === 2 && rcards.every((c) => c.status === "done" && /Redo the voices/.test(c.log)) && rcards.some((c) => JSON.parse(c.request).voice_id === "test-lib-bunica")
+      && rr.state.cast?.[vscript[1].who]?.reused === true && tdb.prepare("SELECT COUNT(*) n FROM character_voices WHERE activation_id=?").get(vact).n === 1
+      && tdb.prepare("SELECT COUNT(*) n FROM transcripts WHERE file=?").get(src.file).n === 1 && rr.state.edit?.export && rr.state.edit.export !== vr.state.edit.export, JSON.stringify({ rr: rr && { st: rr.status, s: rsteps.slice(-5) }, rc: rcards.length }).slice(0, 1200));
+    tset("test.fake_claude", []);
   }
 
   // --- the director (docs/craft/director.md): exact texts, notes, moves

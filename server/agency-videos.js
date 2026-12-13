@@ -16,6 +16,7 @@ import { liveCode, videoProgress } from "./eta.js";
 import { answerRun, goOn } from "./producer.js";
 import { criticView, markFilm, shelf, startReview } from "./critic.js";
 import { lookPending, sheetFor } from "./looks.js";
+import { redoQuote, redoVoices } from "./revoice.js";
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS video_requests(   -- each click on "Make the video" (or a test video), started in order, one at a time per campaign
@@ -197,14 +198,18 @@ function videoDetail(a, r, who) {
   const runs = runsOf(a.id, r.state.treatment_conv);
   const n = runs.findIndex((x) => x.id === r.id) + 1;
   const t = r.state.treatment_id ? one("SELECT id, text FROM treatments WHERE id=?", r.state.treatment_id) : null;
+  const laid = Object.values(r.state.onmouth || {}).flatMap((x) => x?.lines || []);
   const lines = (r.state.listen?.lines || []).map((L) => {
-    const pk = r.state.picks?.[L.line];
-    return { who: L.who, line: L.line, verdict: L.verdict, heard: L.heard || null, reread: !!pk?.video, likeness: pk?.likeness != null ? Math.round(pk.likeness * 100) : null };
+    const pk = r.state.picks?.[L.line], card = (r.state.listen?.cards || []).find((c) => c.line === L.line), om = laid.find((x) => x.line === L.line);
+    return { who: L.who, line: L.line, verdict: L.verdict, heard: L.heard || null, reread: !!pk?.video, likeness: pk?.likeness != null ? Math.round(pk.likeness * 100) : null,
+      character: !!card?.character, voice: card?.character ? r.state.cast?.[L.who]?.voice_name || null : null, // a character who isn't a talent: the library voice Nodd picked
+      laid: om?.kind || null, noMouth: !!(om?.unheard && om.kind === "no mouth found"), unheard: !!om?.unheard }; // where its reading went; a line not heard and on no mouth is flagged
   });
   const pictures = prepOf(r).filter((p) => p.image_id).map((p) => ({ name: p.name, url: `/media/${p.image_id}` }));
   return { ...videoView(r, who, n), conversation: r.state.treatment_conv, script: t ? { id: t.id, text: t.text } : null, lines,
     critic: criticView(r.id, exportOf(r)?.id || null), // the critic's rounds before the card, the film's review, the ★
-    pictures, shots: shotsOf(r), spent: spentOf(r, a),
+    pictures, shots: shotsOf(r), spent: spentOf(r, a), redoOf: r.options.redo_voices ? r.options.redo_of || null : null,
+    canRedoVoices: !!(r.state.film_id && r.phase === "done" && exportOf(r) && !busy(a.id)),
     versions: runs.map((x, i) => ({ id: x.id, n: i + 1, test: !!x.options.test, ready: !!exportOf(x), at: x.created_at })) };
 }
 
@@ -232,7 +237,7 @@ function auditOf(a) {
   return out.sort((p, q) => p.at.localeCompare(q.at));
 }
 
-/** /campaigns/:id/videos… and the script's "Make the video". Returns undefined when the path isn't the videos'. */
+/** /campaigns/:id/videos… (also …/videos/:id/redo-voices: the quote, then the click) and the script's "Make the video". Returns undefined when the path isn't the videos'. */
 export function videosApi(a, M, rest, body, ctx, fromCreator = false) { // fromCreator: only server/creator.js (her approval), never a request body
   if (!/^\/(scripts\/[\w-]+\/video|export|shelf|videos\/[\w-]+(\/[\w-]+)?)$/.test(rest)) return undefined;
   const { scripts, who } = ctx();
@@ -259,10 +264,15 @@ export function videosApi(a, M, rest, body, ctx, fromCreator = false) { // fromC
     insert("campaign_exports", { id: newId("cex"), activation_id: a.id, exports: JSON.stringify(ids), created_at: now() });
     return exportView(a, scripts);
   }
-  m = rest.match(/^\/videos\/([\w-]+)(?:\/(approve|go-on|answer|end|mark|review))?$/);
+  m = rest.match(/^\/videos\/([\w-]+)(?:\/(approve|go-on|answer|end|mark|review|redo-voices))?$/);
   if (!m) return undefined;
   const r = runIn(a, m[1]);
   if (M === "GET" && !m[2]) return videoDetail(a, r, who);
+  if (m[2] === "redo-voices") { // the quote (GET), then the click with its code (POST): a new version, no video bought
+    if (r.phase !== "done" || !exportOf(r)) throw E(409, "err.redoFinished", {}, "Only a finished video's voices can be redone.");
+    if (M === "GET") return redoQuote(r.id);
+    if (M === "POST") return redoVoices(r.id, { code: body?.code, by: "the agency" }).then((x) => ({ ...videoDetail(a, runOf(one("SELECT * FROM producer_runs WHERE id=?", x.run)), who), started: x.run }));
+  }
   if (M !== "POST") return undefined;
   if (m[2] === "mark" || m[2] === "review") { // ★ / ✗ with one line on why; the review run again by hand (free, then the critic)
     const x = exportOf(r);

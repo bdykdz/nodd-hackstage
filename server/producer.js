@@ -25,11 +25,14 @@ import { filmClips, graphicLine, graphicWords, sameWords, startAuto } from "./au
 import { sourcePath } from "./edits.js";
 import { approveVoiceCard, readingCard } from "./voice.js";
 import { startLineFix } from "./linefix.js";
-import { heardPlacement, onMouthPlan } from "./onmouth.js";
+import { heardPlacement, onMouthPlan, placeUnheard } from "./onmouth.js";
 import { musicOf } from "./music.js";
 import { assertPictureAllowed, loadTalent } from "./talents.js";
 import { like, matchLines, norm } from "./review-numbers.js";
 import { afterDirector, criticBlocksFor, criticView, precardRound, startReview } from "./critic.js";
+import { noOverlap, transcribe } from "./stt.js";
+import { castVoices } from "./cast.js";
+import { plannedLines } from "./review-numbers.js";
 
 db.exec(`CREATE TABLE IF NOT EXISTS producer_runs(
   id TEXT PRIMARY KEY, activation_id TEXT NOT NULL, idea_id TEXT, status TEXT NOT NULL, stop TEXT, phase TEXT NOT NULL,
@@ -38,7 +41,6 @@ CREATE TABLE IF NOT EXISTS producer_steps(
   id TEXT PRIMARY KEY, run_id TEXT NOT NULL, at TEXT NOT NULL, step TEXT NOT NULL, action TEXT NOT NULL, why TEXT, detail TEXT);`);
 
 const MAX_AGAIN = 2;
-const STT = { pkgs: path.join(CACHE, "stt"), models: path.join(CACHE, "stt-models") };
 const live = (table, id) => { const r = one(`SELECT * FROM ${table} WHERE id=?`, id); if (!r) throw httpError(404, "Not found."); return r; };
 const runOf = (id) => { const r = live("producer_runs", id); return { ...r, options: JSON.parse(r.options || "{}"), state: JSON.parse(r.state || "{}") }; };
 const save = (run, f = {}) => { update("producer_runs", run.id, { state: JSON.stringify(run.state), updated_at: now(), ...f }); Object.assign(run, f); };
@@ -186,9 +188,10 @@ function setFilmPictures(run) {
 
 // ---------- listening: what the film says, against the script (the matching lives in server/review-numbers.js) ----------
 export { matchLines };
-function listen(file, language) {
-  return new Promise((res, rej) => execFile("python3", ["-I", path.join(ROOT, "server/listen.py"), STT.pkgs, STT.models, file, language], { maxBuffer: 64 << 20, timeout: 15 * 60000 },
-    (e, out, err) => (e ? rej(new Error(`listening failed: ${String(err || e.message).split("\n").filter(Boolean).at(-1)}`)) : res(JSON.parse(out)))));
+// ElevenLabs speech to text (server/stt.js), the one transcriber (the owner, 2026-12-13: no local whisper any more). Each
+// sound is sent once; a failure stops the run ("Listening failed: …") and "Try again" allows one more call per click.
+function listen(file, language, { run, job, mode = "real", purpose = "" }) {
+  return transcribe(file, { language, mode, purpose, activationId: run.activation_id, runId: run.id, jobId: job?.id || null, again: run.state.stt_again || null });
 }
 
 // ---------- the run ----------
@@ -417,24 +420,45 @@ async function produce(run, job) {
         const heard = [];
         let offset = 0;
         for (const p of parts) {
-          setLive(job.id, `listening to “${p.shot.name}” (on this machine)`);
+          setLive(job.id, `listening to “${p.shot.name}” (ElevenLabs speech to text)`);
           const file = sourcePath({ source: "clip", id: p.clip.id });
-          const r = await listen(file, lang);
+          const r = await listen(file, lang, { run, job, mode: p.clip.mode === "test" ? "test" : "real", purpose: `the film's shot “${p.shot.name}” (${run.id})` });
           heard.push({ clip: p.clip.id, shot: p.shot.name, offset, ...r });
           offset += r.seconds;
         }
         // Lines are matched within the shot they were heard in (times are the clip's own).
         const words = heard.flatMap((h) => h.segments.flatMap((s) => s.words.map((w) => ({ ...w, clip: h.clip }))));
         const lines = (film.script || []).map((x) => ({ who: String(x.who || ""), line: String(x.line || "") })).filter((x) => x.line.trim());
-        const matched = matchLines(lines, words).map((L) => ({ ...L, clip: words.find((w) => w.start === L.from)?.clip || null }));
-        // The voice repair, prepared: a reading card for each of a talent's lines (eleven_v4, three readings), never approved here.
+        // A line not heard goes to the shot whose prompt has it, at the director's time when the prompt gives one ("a–b s").
+        const planned = plannedLines(lines, JSON.parse(f.shots || "[]"));
+        const matched = matchLines(lines, words).map((L, idx) => {
+          const clip = words.find((w) => w.start === L.from)?.clip || null, pl = planned[idx];
+          const shotClip = parts.find((p) => p.shot.name === pl?.shot)?.clip.id || (parts.length === 1 ? parts[0].clip.id : null);
+          const range = /^(\d+(?:[.,]\d+)?)–/.exec(pl?.window || "");
+          return { ...L, idx, clip: clip || (L.from == null ? shotClip : null), ...(L.from == null && range ? { planned_at: Number(range[1].replace(",", ".")) } : {}) };
+        });
+        if (noOverlap(lines, words, norm)) log(run, "listening", "no overlap", `What was heard shares no word with the script: «${words.map((w) => w.word).join(" ").slice(0, 200)}». The lines are read and laid where the script puts them.`);
+        // The voice repair: a reading card for every line, heard or not (the owner, 2026-12-13): a talent's in their own
+        // voice, a character who isn't a talent in the library voice Nodd picked for them (server/cast.js); eleven_v4,
+        // three readings each, never approved here (in auto mode the click that bought the film approves them below).
         const cards = [];
         const mode = parts.every((p) => p.clip.mode === "test") ? "test" : "real";
+        const talentOf = (who) => talents.find((x) => x.name && (norm(x.name, true).split(" ")[0] === norm(who, true).split(" ")[0]));
+        const others = [...new Map(matched.filter((L) => !talentOf(L.who) && L.who.trim()).map((L) => [L.who, L.who])).values()];
+        let cast = {};
+        if (others.length) {
+          setLive(job.id, "choosing voices for the characters who aren't talents");
+          cast = await castVoices({ activationId: a.id, characters: others, script: lines, prompts: JSON.parse(f.shots || "[]").map((sh) => sh.spec?.prompt || ""), mode, runId: run.id, jobId: job.id });
+          S.cast = cast; save(run);
+          log(run, "listening", "voices cast", others.map((w) => cast[w]?.voice_id ? `${w}: “${cast[w].voice_name}”${cast[w].reused ? " (the voice picked for this character before)" : ` (picked by Nodd: ${cast[w].why || ""})`}${cast[w].on_screen ? "" : ", heard off screen"}` : `${w}: no voice (${cast[w]?.error || "not picked"}); the film's own voice stays on their lines`).join("; "), { cast });
+        }
         for (const L of matched) {
-          const t = talents.find((x) => x.name && (norm(x.name, true).split(" ")[0] === norm(L.who, true).split(" ")[0]));
-          if (!t || (run.options.auto && L.verdict === "not heard")) continue;
-          try { const r = await readingCard(a.id, t, { mode, text: L.line, model_id: "eleven_v4", readings: 3 }); cards.push({ line: L.line, card: r.card.id, mode, max_credits: r.card.credits_max, usd: r.card.display.usd }); }
-          catch (e) { cards.push({ line: L.line, error: e.message }); }
+          const t = talentOf(L.who), c = t ? null : cast[L.who];
+          if (!t && c && !c.on_screen) L.offscreen = true;
+          if (!t && !c?.voice_id) continue;
+          try { const r = await readingCard(a.id, t || null, { mode, text: L.line, model_id: "eleven_v4", readings: 3, ...(t ? {} : { voice_id: c.voice_id, speaker: `${L.who} (a character, not a talent)` }) });
+            cards.push({ line: L.line, who: L.who, character: !t, card: r.card.id, mode, max_credits: r.card.credits_max, usd: r.card.display.usd }); }
+          catch (e) { cards.push({ line: L.line, who: L.who, character: !t, error: e.message }); }
         }
         const v = S.edit?.version ? one("SELECT * FROM edit_versions WHERE id=?", S.edit.version) : null;
         const editLines = v ? JSON.parse(v.summary || "[]") : [];
@@ -443,13 +467,18 @@ async function produce(run, job) {
         if (run.options.auto) {
           for (const c of cards.filter((x) => x.card)) {
             const row = one("SELECT * FROM voice_cards WHERE id=?", c.card);
-            if (row.status === "card") await approveVoiceCard(row.id, row.approval_code, `by the click on “Generate” (producer run ${run.id})`);
+            if (row.status === "card") {
+              try { await approveVoiceCard(row.id, row.approval_code, run.options.redo_voices ? `by the click on “Redo the voices” (producer run ${run.id})` : `by the click on “Generate” (producer run ${run.id})`); }
+              catch (e) { c.error = e.message; log(run, "listening", "not read", `«${c.line}»: ${e.message}`); }
+            }
           }
-          log(run, "listening", "heard", `Heard on this machine (${heard[0]?.model || "?"}): ${matched.map((L) => `${L.who}: «${L.line}» — ${L.verdict}${L.heard && L.verdict !== "as written" ? ` (heard «${L.heard}»)` : ""}`).join("; ") || "no lines in the script"}. ${cards.filter((c) => c.card).length} line(s) of the talent's read in their own voice (eleven_v4, 3 readings each), by your click on “Generate”.`, { cards });
+          save(run);
+          const nT = cards.filter((c) => c.card && !c.character && !c.error).length, nC = cards.filter((c) => c.card && c.character && !c.error).length;
+          log(run, "listening", "heard", `Heard (ElevenLabs speech to text, ${heard[0]?.model || "?"}): ${matched.map((L) => `${L.who}: «${L.line}» — ${L.verdict}${L.heard && L.verdict !== "as written" ? ` (heard «${L.heard}»)` : ""}`).join("; ") || "no lines in the script"}. ${nT} line(s) of the talent's read in their own voice${nC ? `, ${nC} line(s) of characters who aren't talents in the voice picked for them` : ""} (eleven_v4, 3 readings each), by your click on “${run.options.redo_voices ? "Redo the voices" : "Generate"}”.`, { cards });
           save(run, { phase: "voice" });
           break;
         }
-        log(run, "listening", "prepared", `Heard on this machine (${heard[0]?.model || "?"}): ${matched.map((L) => `${L.who}: «${L.line}» — ${L.verdict}${L.heard && L.verdict !== "as written" ? ` (heard «${L.heard}»)` : ""}`).join("; ") || "no lines in the script"}. ${cards.filter((c) => c.card).length} reading card(s) prepared (${mode === "test" ? "test: the local voice, nothing bought" : "not approved: nothing is bought until you click"}).`, { cards });
+        log(run, "listening", "prepared", `Heard (ElevenLabs speech to text, ${heard[0]?.model || "?"}): ${matched.map((L) => `${L.who}: «${L.line}» — ${L.verdict}${L.heard && L.verdict !== "as written" ? ` (heard «${L.heard}»)` : ""}`).join("; ") || "no lines in the script"}. ${cards.filter((c) => c.card).length} reading card(s) prepared (${mode === "test" ? "test: the local voice, nothing bought" : "not approved: nothing is bought until you click"}).`, { cards });
         log(run, "listening", "stopped", "Listen before anything is final. The voice cards are ready and not approved; nothing paid has been sent.");
         save(run, { phase: "listening", status: "stopped", stop: "listening" });
         return { stopped: "listening" };
@@ -472,7 +501,7 @@ async function produce(run, job) {
           const scored = [];
           for (const t of takes) {
             setLive(job.id, `listening to the readings of «${c.line}»`);
-            const r = await listen(sourcePath({ source: "video", id: t.video }), "ro");
+            const r = await listen(sourcePath({ source: "video", id: t.video }), "ro", { run, job, mode: c.mode, purpose: `reading ${t.n} of «${c.line.slice(0, 40)}»` });
             const ws = r.segments.flatMap((sg) => sg.words);
             const heardText = ws.map((w) => w.word).join(" ");
             scored.push({ video: t.video, n: t.n, heard: heardText, likeness: like(norm(c.line, true), norm(heardText, true)), from: ws.length ? Math.max(0, ws[0].start - 0.04) : 0, to: ws.length ? Math.min(r.seconds, ws.at(-1).end + 0.08) : r.seconds, seconds: r.seconds,
@@ -502,21 +531,26 @@ async function produce(run, job) {
             try {
               setLive(job.id, `measuring the mouths of “${p.shot.name}” (on this machine)`);
               plan = await onMouthPlan({ clip: { file: sourcePath({ source: "clip", id: p.clip.id }), seconds: h.seconds }, lines, words, picks: S.picks,
-                pathOf: (v) => sourcePath({ source: "video", id: v }), listen: (file) => listen(file, "ro"), scene });
+                pathOf: (v) => sourcePath({ source: "video", id: v }), listen: (file) => listen(file, "ro", { run, job, mode: p.clip.mode === "test" ? "test" : "real", purpose: "a reading, word by word" }), scene });
               body = { clip: { source: "clip", id: p.clip.id }, ...plan.body };
             } catch (e) { // the mouths couldn't be measured: the readings go where the lines were heard, as before
               log(run, "voice", "mouths not measured", `“${p.shot.name}”: ${e.message} The readings go where the film's lines were heard.`);
-              body = { clip: { source: "clip", id: p.clip.id }, mode: scene ? "speech" : "fill", lines: lines.map((L) => heardPlacement(L, S.picks[L.line], words, h.seconds)) };
+              const unheard = placeUnheard({ lines, unheard: lines.filter((L) => L.from == null), picks: S.picks, clip: { seconds: h.seconds } });
+              body = { clip: { source: "clip", id: p.clip.id }, mode: scene ? "speech" : "fill", lines: [...lines.filter((L) => L.from != null).map((L) => heardPlacement(L, S.picks[L.line], words, h.seconds)), ...unheard.map((u) => ({ from: u.from, to: u.to, recording: u.recording }))] };
+              if (unheard.length) log(run, "voice", "not on a mouth", unheard.map((u) => `«${u.line}»: ${u.rep.flag}, at ${u.rep.at.toFixed(2)} s`).join("; "), { lines: unheard.map((u) => u.rep) });
             }
             S.onmouth[p.clip.id] = plan ? { shot: p.shot.name, windows: plan.windows, fill_at: plan.fill_at, lines: plan.report.map((r) => ({ ...r, shot: p.shot.name })) } : null;
             if (!body.lines.length) { log(run, "voice", "not laid", `“${p.shot.name}”: no reading could be laid; the model's own voice stays.`, plan); S.fixes[p.clip.id] = { none: true }; save(run); continue; }
             const j = startLineFix(a, body);
             S.fixes[p.clip.id] = { job: j.id, body }; save(run);
             const said = plan ? plan.report.map((r) => r.kind === "not laid" ? `«${r.part}» NOT LAID: ${r.why}; the model's own voice stays there`
-              : r.window ? `«${r.part}» on the mouth ${r.window[0].toFixed(2)}–${r.window[1].toFixed(2)} s (${r.window_s} s): reading ${r.take.n ?? ""} ${r.take.seconds} s${r.sped_up_percent ? ` +${r.sped_up_percent}%` : ""} at ${r.at.toFixed(2)} s, ends ${r.ends.toFixed(2)} s${r.past_mouth_s > 0 ? `, ${r.past_mouth_s} s past the mouth` : ""}`
+              : r.window ? `«${r.part}»${r.unheard ? " (not heard in the film)" : ""} on the mouth ${r.window[0].toFixed(2)}–${r.window[1].toFixed(2)} s (${r.window_s} s): reading ${r.take.n ?? ""} ${r.take.seconds} s${r.sped_up_percent ? ` +${r.sped_up_percent}%` : ""} at ${r.at.toFixed(2)} s, ends ${r.ends.toFixed(2)} s${r.past_mouth_s > 0 ? `, ${r.past_mouth_s} s past the mouth` : ""}`
+              : r.unheard ? `«${r.part}» ${r.flag}: reading ${r.take.n ?? ""} at ${r.at.toFixed(2)} s`
               : `«${r.part}» ${r.kind === "voice-over" ? "a voice-over (no face on screen)" : "no moving mouth found under it"}: reading ${r.take.n ?? ""} at ${r.at.toFixed(2)} s, where the film spoke it`).join("; ")
               : body.lines.map((x, i) => `«${lines[i]?.line}» in ${x.from.toFixed(2)}–${x.to.toFixed(2)} s, the reading at ${x.recording.at.toFixed(2)} s${x.recording.speed_up_percent ? ` (+${x.recording.speed_up_percent}%)` : ""}`).join("; ");
             log(run, "voice", "laid on", `“${p.shot.name}”: ${said}. ${scene ? "Over the music: only the speech frequencies of the model's line lowered." : `The model's line cut out and filled with the room's own quiet${plan?.fill_at != null ? ` (from ${plan.fill_at.toFixed(2)} s)` : ""}; each reading as loud as the line it replaces (−1 dB), with a little room.`}`, { body, onmouth: S.onmouth[p.clip.id] });
+            const flagged = plan ? plan.report.filter((r) => r.unheard && r.kind !== "not laid") : [];
+            if (flagged.length) log(run, "voice", flagged.some((r) => r.kind === "no mouth found") ? "not on a mouth" : "not heard, laid", flagged.map((r) => `«${r.part}»: ${r.flag}, at ${r.at.toFixed(2)} s`).join("; "), { lines: flagged });
             const notLaid = plan ? plan.report.filter((r) => r.kind === "not laid") : [];
             if (notLaid.length) log(run, "voice", "doesn't fit", `${notLaid.map((r) => `«${r.part}»${r.window ? ` (mouth ${r.window[0].toFixed(2)}–${r.window[1].toFixed(2)} s, ${r.window_s} s; reading ${r.take?.seconds} s)` : ""}: ${r.why}`).join("; ")}. The model's own voice stays there; nothing new was bought.`, { lines: notLaid });
           }
@@ -550,7 +584,8 @@ async function produce(run, job) {
         if (res.export) for (;;) { const x = one("SELECT * FROM exports WHERE id=?", res.export); if (!["queued", "running", "rendering"].includes(x.status)) { if (x.status !== "done") throw new Error(`The export failed: ${x.error || x.status}`); break; } if (paused(run)) return { paused: true }; setLive(job.id, "the export is rendering"); await sleep(3000); }
         if (res.export) reviewFilm(run, res.export);
         const notLaid = Object.values(S.onmouth || {}).flatMap((x) => x?.lines || []).filter((r) => r.kind === "not laid");
-        log(run, "done", "the film", `${res.problems ? `Not exported: ${res.problems.join(" ")}` : "Exported, with “Generat cu AI”."}${notLaid.length ? ` Not on the mouth: ${notLaid.map((r) => `«${r.part}» (${r.why})`).join("; ")}; the model's own voice stays there.` : ""}`, S.edit);
+        const noMouth = Object.values(S.onmouth || {}).flatMap((x) => x?.lines || []).filter((r) => r.unheard && r.kind === "no mouth found");
+        log(run, "done", "the film", `${res.problems ? `Not exported: ${res.problems.join(" ")}` : "Exported, with “Generat cu AI”."}${notLaid.length ? ` Not on the mouth: ${notLaid.map((r) => `«${r.part}» (${r.why})`).join("; ")}; the model's own voice stays there.` : ""}${noMouth.length ? ` Not heard and no mouth found, laid where the script puts it: ${noMouth.map((r) => `«${r.part}» at ${r.at.toFixed(2)} s`).join("; ")}.` : ""}`, S.edit);
         save(run, { phase: "done", status: "done", stop: null });
         return { done: true };
       }
@@ -621,7 +656,11 @@ export function goOn(id) {
     const st = one("SELECT status FROM conversations WHERE id=?", run.state.asking.conversation).status;
     if (["questions", "unfinished", "waiting"].includes(st)) throw httpError(409, "It's still waiting for your answer there.");
   }
-  if (run.status === "failed") { log(run, run.phase, "again", "You asked it to go on after the failure."); if (run.phase === "price") { run.state.retry = true; save(run); } }
+  if (run.status === "failed") {
+    log(run, run.phase, "again", "You asked it to go on after the failure.");
+    if (run.phase === "price") { run.state.retry = true; save(run); }
+    run.state.stt_again = newId("again"); save(run); // a transcript that failed may be asked for once more, by this click only (server/stt.js)
+  }
   return { job: resume(run, "you said go on") ? "started" : "already working" };
 }
 /** Your answer to whoever asked (the author, the preparer, the director, or the producer itself), exactly as typed. */

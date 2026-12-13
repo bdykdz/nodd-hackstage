@@ -100,7 +100,7 @@ export async function agencyApi(req, res, url, body, send) {
     if (M === "GET" && !cm[2]) { send(res, 200, campaignView(a, L)); return true; }
     const cc = campaignCreatorApi(a, M, cm[2] || "", body); // the creator app's side: invite, scripts sent, her answers
     if (cc !== undefined) { send(res, 200, cc); return true; }
-    const v = videosApi(a, M, cm[2] || "", body, () => { const t = one("SELECT t.name FROM activation_talents x JOIN talents t ON t.id=x.talent_id WHERE x.activation_id=? ORDER BY x.position LIMIT 1", a.id); return { scripts: scriptsOf(a), who: t?.name?.split(" ")[0] || "" }; });
+    const v = await videosApi(a, M, cm[2] || "", body, () => { const t = one("SELECT t.name FROM activation_talents x JOIN talents t ON t.id=x.talent_id WHERE x.activation_id=? ORDER BY x.position LIMIT 1", a.id); return { scripts: scriptsOf(a), who: t?.name?.split(" ")[0] || "" }; });
     if (v !== undefined) { send(res, 200, v); return true; }
     const ba = campaignAssetsApi(a, M, cm[2] || "", body);
     if (ba !== undefined) { send(res, 200, ba); return true; }

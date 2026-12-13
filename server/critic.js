@@ -26,6 +26,7 @@ import { assertPictureAllowed } from "./talents.js";
 import { readingCard } from "./voice.js";
 import { lineTable, measure, norm } from "./review-numbers.js";
 import { fitText, linesFit, misfits } from "./pace.js";
+import { transcribe } from "./stt.js";
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS critic_rounds(  -- before the card: each round of the critic on the director's requests
@@ -237,8 +238,12 @@ registerHandler("film_review", async ({ exportId, runId }, job) => {
   const dir = path.join(REVIEWS, id);
   insert("film_reviews", { id, export_id: exportId, run_id: runId || null, activation_id: x.activation_id, status: "measuring", dir: path.relative(DATA, dir), created_at: now(), updated_at: now() });
   try {
-    setLive(job.id, "the review: frames, transcript, mouths (on this machine)");
-    const m = await measure(exportFile(exportId).path, dir, { language: languageOf(x.activation_id) });
+    setLive(job.id, "the review: frames and mouths (on this machine), the transcript (ElevenLabs)");
+    const run = runId ? one("SELECT options FROM producer_runs WHERE id=?", runId) : null;
+    const mode = JSON.parse(run?.options || "{}").test ? "test" : "real"; // a test film's review never leaves the machine
+    const language = languageOf(x.activation_id);
+    const m = await measure(exportFile(exportId).path, dir, { language,
+      transcribe: (file) => transcribe(file, { language, mode, purpose: `the review of ${exportId}`, activationId: x.activation_id, runId: runId || null, jobId: job.id }) });
     const f = filmOfRun(runId);
     const script = f ? (JSON.parse(f.film || "{}").script || []).map((s) => ({ who: String(s.who || ""), line: String(s.line || "") })).filter((s) => s.line.trim()) : null;
     const numbers = { seconds: m.seconds, step: m.step, frames: m.frames, transcript: m.transcript, mouths: m.mouths, lines: lineTable(script, m.transcript, m.mouths.faces) };
@@ -253,7 +258,7 @@ function numbersText(n) {
   const L = n.lines.map((l) => `- ${l.who ? `${l.who}: ` : ""}«${l.line}» heard ${l.heard ? `«${l.heard}»` : "nowhere"}${l.from != null ? ` at ${l.from}–${l.to} s (${l.seconds} s)` : ""}; ${l.words} words, ${l.syllables} syllables${l.syll_per_s != null ? `, ${l.syll_per_s} syllables a second` : ""} (at 5 a second it needs ${l.needs_s_at_5} s); mouth: ${l.mouth.verdict}${l.mouth.face ? ` (face ${l.mouth.face}${l.mouth.covered != null ? `, ${Math.round(l.mouth.covered * 100)}% of the line on its open windows, ${l.mouth.overhang_s} s overhang` : ""}${l.mouth.windows?.length ? `; its windows ${l.mouth.windows.map(([a, b]) => `${a}–${b}`).join(", ")} s` : ""})` : ""}.`);
   const F = n.mouths.faces.map((f) => `- face ${f.face} (about ${Math.round(f.size * 100)}% of the frame's height, at x ${f.where[0]}, y ${f.where[1]}): visible ${f.visible.map(([a, b]) => `${a}–${b}`).join(", ")} s; mouth open ${f.open.map(([a, b]) => `${a}–${b}`).join(", ") || "never"} s`);
   const T = (n.transcript.segments || []).map((s) => `- ${s.start}–${s.end} s: ${s.text}`);
-  return `THE NUMBERS, measured on this machine (free): ${n.seconds} s, frames every ${n.step} s.\n\nTRANSCRIPT (faster-whisper ${n.transcript.model || "—"}, word times):\n${T.join("\n") || "(nothing heard)"}\n\nMOUTHS (${n.mouths.measure || "MediaPipe"}; open = lips apart past ${n.mouths.open_threshold}):\n${F.join("\n") || "(no face tracked)"}\n\nPER LINE:\n${L.join("\n") || "(no lines)"}`;
+  return `THE NUMBERS, measured on this machine (free): ${n.seconds} s, frames every ${n.step} s.\n\nTRANSCRIPT (ElevenLabs speech to text ${n.transcript.model || "—"}, word times${n.transcript.error ? `; ${n.transcript.error}` : ""}):\n${T.join("\n") || "(nothing heard)"}\n\nMOUTHS (${n.mouths.measure || "MediaPipe"}; open = lips apart past ${n.mouths.open_threshold}):\n${F.join("\n") || "(no face tracked)"}\n\nPER LINE:\n${L.join("\n") || "(no lines)"}`;
 }
 /** The critic's part of a review: it watches the frames and the numbers. A failed call leaves the numbers, with why. */
 export async function criticReview(reviewId, job = null) {

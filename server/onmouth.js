@@ -79,6 +79,60 @@ export function heardPlacement(L, pk, words, seconds) {
 }
 
 /**
+ * Lines the film didn't say clearly enough to be heard (the owner, 2026-12-13: a talent's line not heard still gets its
+ * reading). Each goes between the lines around it in the script (heard ones keep where they were heard): on screen, on the
+ * free stretch of mouth windows there (windows closed at most 0.6 s apart are one line with its pauses) whose length best
+ * fits the reading; off screen (a voice through a phone), or when no mouth moves there, where the script's time puts it
+ * (the director's "a–b s" if the prompt gives one), else the gap shared out between the lines in it. Each is flagged.
+ * `free` (windows still unused) is updated. Returns pieces as onMouthPlan makes them ({line, from, to, recording, rep}).
+ */
+export function placeUnheard({ lines, unheard, picks, clip, windows = [], free = [], m = null }) {
+  const spans = lines.filter((L) => L.from != null).map((L) => ({ idx: L.idx ?? 0, from: L.from, to: L.to }));
+  const out = [];
+  for (const L of [...unheard].sort((a, b) => (a.idx ?? 0) - (b.idx ?? 0))) {
+    const pk = picks[L.line], len = pk.to - pk.from, idx = L.idx ?? 0;
+    const before = spans.filter((s) => s.idx < idx), after = spans.filter((s) => s.idx > idx);
+    const lo = before.length ? Math.max(...before.map((s) => s.to)) + 0.1 : 0;
+    const hi = after.length ? Math.min(...after.map((s) => s.from)) - 0.1 : clip.seconds - 0.02;
+    let run = null;
+    if (!L.offscreen && m) {
+      const runs = [];
+      for (const w of windows.map((x, i) => ({ ...x, i })).filter((x) => free[x.i] && x.opens >= lo - 0.05 && x.closes <= hi + 0.05 && faceShare(m, x.opens, x.closes) >= 0.5)) {
+        const r = runs.at(-1);
+        if (r && w.opens - r.closes <= 0.6) { r.closes = w.closes; r.idx.push(w.i); } else runs.push({ opens: w.opens, closes: w.closes, idx: [w.i] });
+      }
+      run = runs.sort((a, b) => Math.abs(a.closes - a.opens - len) - Math.abs(b.closes - b.opens - len) || a.opens - b.opens)[0] || null;
+    }
+    const take = { n: pk.n ?? null, video: pk.video, from: r2(pk.from), to: r2(pk.to), seconds: r2(len) };
+    let at, sp = 0, rep, mouth = null;
+    if (run) {
+      for (const i of run.idx) free[i] = false;
+      at = r2(Math.max(lo, run.opens - LEAD));
+      const room = run.closes - at;
+      sp = len <= room + 0.01 ? 0 : Math.min(10, Math.ceil((len / Math.max(0.1, room) - 1) * 100 - 1e-9));
+      const ends = r2(at + len / (1 + sp / 100));
+      mouth = r2(run.closes);
+      rep = { who: L.who || null, line: L.line, part: L.line, kind: ends - run.closes > 0.005 ? "past the mouth" : "on the mouth", window: [r2(run.opens), r2(run.closes)], window_s: r2(run.closes - run.opens),
+        take, at, ends, sped_up_percent: sp, past_mouth_s: r2(Math.max(0, ends - run.closes)), unheard: true,
+        flag: "not heard in the film: laid on the mouth window found where the script puts it" };
+    } else {
+      const waiting = unheard.filter((x) => (x.idx ?? 0) >= idx && (!after.length || (x.idx ?? 0) < Math.min(...after.map((s) => s.idx)))).length || 1;
+      const slot = Math.max(0, hi - lo) / waiting;
+      const planned = L.planned_at != null && L.planned_at >= lo && L.planned_at + len * 0.5 <= hi ? L.planned_at : null;
+      at = r2(planned ?? lo + Math.max(0, (slot - len) / 2));
+      rep = { who: L.who || null, line: L.line, part: L.line, kind: L.offscreen ? "voice-over" : "no mouth found", window: null, take, at, ends: r2(at + len), sped_up_percent: 0, past_mouth_s: null, unheard: true,
+        flag: L.offscreen ? `not heard in the film: a voice off screen, laid where the script's time puts it (${planned != null ? "the director's time" : "between the lines around it"})`
+          : `NOT ON A MOUTH: not heard in the film and no moving mouth found where the script puts it; laid ${planned != null ? "at the director's time" : "between the lines around it"}` };
+    }
+    const ends = r2(at + len / (1 + sp / 100));
+    spans.push({ idx, from: at, to: ends });
+    out.push({ line: L.line, from: r2(Math.max(0, Math.max(lo - 0.1, at - 0.14))), to: r2(Math.min(clip.seconds - 0.01, Math.max(mouth ?? 0, ends) + 0.08)),
+      recording: { source: "video", id: pk.video, at, from: r2(pk.from), to: r2(pk.to), speed_up_percent: sp, ...ROOM }, mouth_closes: mouth, rep });
+  }
+  return out;
+}
+
+/**
  * The plan for one clip: the line-fix body (server/linefix.js) and, per piece, what was measured and done.
  * clip: {file, seconds}; lines: [{who, line, from, to}] heard in it; words: the clip's heard words; picks[line]: the voice
  * step's pick ({video, from, to, all: [{video, n, likeness, words?, path}]}); listen(path) → {segments} for a reading not
@@ -96,10 +150,12 @@ export async function onMouthPlan({ clip, lines, words, picks, pathOf, listen, s
     if (!heardOf.has(t.video)) { const r = await listen(pathOf(t.video)); heardOf.set(t.video, r.segments.flatMap((s) => s.words)); }
     return heardOf.get(t.video);
   };
+  const unheard = [];
   for (const L of lines) {
     const pk = picks[L.line];
-    if (!pk?.video || L.from == null) continue;
-    const face = faceShare(m, L.from, L.to);
+    if (!pk?.video) continue;
+    if (L.from == null) { unheard.push(L); continue; } // not heard in the film: placed after the heard ones (below)
+    const face = L.offscreen ? 0 : faceShare(m, L.from, L.to); // a voice off screen (e.g. through a phone) needs no mouth
     const lw = words.filter((w) => w.start >= L.from - 0.01 && w.end <= L.to + 0.01);
     const cand = face >= 0.5 ? windows.map((w, i) => ({ ...w, i })).filter((w) => free[w.i] && w.closes > L.from - 0.35 && w.opens < L.to + 0.35) : [];
     // the line's heard words shared out between its windows (each to the nearest); windows that get none are left
@@ -144,6 +200,7 @@ export async function onMouthPlan({ clip, lines, words, picks, pathOf, listen, s
         recording: { source: "video", id: choice.t.video, at, from: p.from, to: p.to, speed_up_percent: sp, ...ROOM }, mouth_closes: r2(w.closes), rep });
     });
   }
+  for (const u of placeUnheard({ lines, unheard, picks, clip, windows, free, m })) { report.push(u.rep); pieces.push(u); }
   // in time order: a piece that would run into the next one isn't laid (the model's voice stays there), said plainly
   const order = pieces.map((p) => ({ p, r: p.rep })).sort((a, b) => a.p.recording.at - b.p.recording.at);
   const kept = [];
