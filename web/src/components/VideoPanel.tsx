@@ -6,7 +6,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { motion } from "motion/react";
 import { ArrowClockwise, Check, CheckCircle, Clock, FilmSlate, Flask, PencilSimple, Sparkle, Warning, X } from "@phosphor-icons/react";
 import { api, type VideoPage, type VideoRow } from "../api";
-import { Steps } from "./Bits";
+import { Steps, ProgressLine } from "./Bits";
+import { MakingCard, MakingMedia } from "./VideoMaking";
 import { Spinner } from "./Spinner";
 import { ScriptText } from "./ScriptText";
 import { Markdown } from "./Markdown";
@@ -27,7 +28,7 @@ export function useVideoState() {
     if (L.film && L.approved) return { line: t("v.row.approved", { n: L.n }), chip: "approved" as const, label: t("v.chip.approved") };
     if (L.film) return { line: L.n > 1 ? t("v.row.checkV", { n: L.n }) : t("v.row.check"), chip: "waiting" as const, label: t("v.chip.check") };
     const now = L.steps.find((s) => s.state === "now");
-    return { line: now ? tc(now) : t("v.chip.making"), chip: "waiting" as const, label: t("v.chip.making") };
+    return { line: `${now ? tc(now) : t("v.chip.making")}${L.progress ? ` · ${t("eta.pctShort", { pct: L.progress.pct })}` : ""}`, chip: "waiting" as const, label: t("v.chip.making") };
   };
 }
 
@@ -118,8 +119,7 @@ export function VideoPanel({ cid, row, who, photo, cap }: { cid: string; row: Vi
         </div>
       ) : (
         <div className="flex flex-wrap gap-6">
-          {photo && <div className="relative flex-[0_0_200px] overflow-hidden" style={{ ...shape, height: 356 }}>
-            <img src={photo} alt="" className="block h-full w-full object-cover opacity-70" style={{ objectPosition: "center 25%" }} /></div>}
+          <MakingCard photo={photo} v={v} />
           <div className="flex min-w-0 flex-[1_1_280px] flex-col gap-4">
             <Steps steps={v.steps} />
             {v.stop?.ended ? (<><span className="body-s text-ink-muted">{tc(v.stop)}</span>{v.id === row.latest?.id && !row.waiting && start(true)}</>) : v.stop ? (
@@ -127,7 +127,8 @@ export function VideoPanel({ cid, row, who, photo, cap }: { cid: string; row: Vi
                 <span className="nd-alert__icon"><Warning /></span>
                 <span className="nd-alert__text"><strong>{tc(v.stop)}</strong>{v.stop.detail ? <Markdown text={v.stop.detail} compact className="mt-1.5" /> : null}{v.stop.more ? <details className="mt-2"><summary className="cursor-pointer">{t("v.more")}</summary><Markdown text={v.stop.more} compact className="mt-1.5" /></details> : null}</span>
               </div>
-            ) : <span className="body-s text-ink-muted">{v.test ? t("v.testMaking") : t("v.making", { name: who })} {t("v.since", { when: when(v.at) })}</span>}
+            ) : <ProgressLine p={v.progress} live={v.live} note={`${v.test ? t("v.testMaking") : t("v.making", { name: who })} ${t("v.since", { when: when(v.at) })}`} />}
+            {!v.stop?.ended && <MakingMedia v={v} />}
             {v.stop?.answer && (
               <div className="flex flex-col gap-2">
                 <textarea className="nd-input min-h-[96px]" value={answer} onChange={(e) => setAnswer(e.target.value)} aria-label={t("v.answer")} placeholder={t("v.answer")} />

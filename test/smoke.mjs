@@ -896,6 +896,18 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
         && none.status === 400 && x.done?.exports[0] === "exp_aaaaaaaaaaaa" && x.log.some((l) => l.k === "log.exported") && v5.campaign.stage === "Done" && v5.exported?.[0] === "exp_aaaaaaaaaaaa" && other.status === 404,
         JSON.stringify({ ns: noScript.status, go: go.status, tw: twice.status, tj, L1, st1: v1.campaign, en: ended.status, ea: endAgain.status, L2: L2 && { id: L2.id, n: L2.n }, v3: v3.videos?.[0]?.latest, t3: v3.campaign?.task, wf: wrongFilm.status, v4: v4.campaign, none: none.status, x, v5: v5.campaign }).slice(0, 3000));
     }
+    { // 4.03 / 5.01: progress estimated by the server from the steps and earlier runs; the live line as a code; money so far
+      const { progressOf, liveCode } = await import(path.join(ROOT, "server/eta.js"));
+      const p0 = progressOf([40, 30, 150], 1, 15, "2026-01-01T00:00:00Z"), p1 = progressOf([40, 30, 150], 2, 600, "2026-01-01T00:00:00Z", 2 / 3);
+      const P = `/agency/campaigns/${made.id}`, cv = await (await A("GET", P, null, cookie)).json();
+      const run = cv.videos?.[0]?.latest, det = run && await (await A("GET", `${P}/videos/${run.id}`, null, cookie)).json();
+      check("progress: share done and time left from the step estimates (never 100 before the end, a step past its estimate isn't done); live lines become codes, unknown ones aren't shown; a video carries progress, live, pictures, shots and the money so far against the cap",
+        p0.pct === Math.round((40 + 15) / 220 * 100) && p0.eta_s === 15 + 150 && p1.pct <= 99 && p1.eta_s >= 15
+        && liveCode("the author is writing 2 of the 3 scripts")?.k === "live.writingN" && liveCode("listening to “hook” (on this machine)")?.v.shot === "hook" && liveCode("some tool log line") === null
+        && "progress" in run && "live" in run && Array.isArray(det.pictures) && Array.isArray(det.shots) && typeof det.spent?.usd === "number" && "cap" in det.spent && "progress" in (cv.scripts || {}) && "liveCode" in (cv.scripts || {}),
+        JSON.stringify({ p0, p1, run: run && { progress: run.progress, live: run.live }, spent: det?.spent, sc: cv.scripts && { progress: cv.scripts.progress, liveCode: cv.scripts.liveCode } }));
+      check("the script card's consent pills come from the creator's records (an invented creator: none needed)", cv.creator?.consent?.synthetic === true, JSON.stringify(cv.creator));
+    }
     { // 2.04: adding a creator needs the TikTok package (not set up in the smoke test), a handle and a name
       const pk = await (await A("GET", "/agency/roster/package", null, cookie)).json();
       const noHandle = await A("POST", "/agency/roster/add", { handle: "", name: "X" }, cookie);

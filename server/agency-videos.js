@@ -10,7 +10,9 @@
 // when the one before has finished (or was ended).
 import { all, db, getSetting, insert, newId, now, one, update } from "./db.js";
 import { E, T } from "./i18n.js";
-import { enqueue } from "./jobs.js";
+import { enqueue, jobView } from "./jobs.js";
+import { committed } from "./clips.js";
+import { liveCode, videoProgress } from "./eta.js";
 import { answerRun, goOn } from "./producer.js";
 
 db.exec(`
@@ -88,9 +90,51 @@ function exportOf(r) {
     sound: c.sound ? c.sound.ok : null, stills: (c.stills || []).map((s) => s.url) };
 }
 function videoView(r, who, n) {
-  const x = exportOf(r), ans = answerOf(r.id);
-  return { id: r.id, n, test: !!r.options.test, status: r.status, phase: r.phase, at: r.created_at, steps: stepsOf(r, who), stop: stopOf(r),
+  const x = exportOf(r), ans = answerOf(r.id), steps = stepsOf(r, who), stop = stopOf(r);
+  const at = steps.findIndex((s) => s.state === "now");
+  const shots = x || stop ? null : shotsOf(r);
+  const floor = at === 2 && shots?.length ? shots.filter((s) => s.done).length / shots.length : 0; // the video step: shots back so far
+  return { id: r.id, n, test: !!r.options.test, status: r.status, phase: r.phase, at: r.created_at, steps, stop,
+    progress: x || stop || at < 0 ? null : videoProgress(r, at, floor), live: x || stop ? null : liveOf(r, shots),
     film: x, approved: !!(x && ans && ans.export_id === x.id) };
+}
+// ---------- 5.01 while it's being made: what it's doing now, the pictures and shots as they come, the money so far ----------
+const prepOf = (r) => (r.state.prep_conv ? all("SELECT name, image_id, error, job_id FROM prep_pictures WHERE conversation_id=? ORDER BY created_at, idx", r.state.prep_conv) : []);
+function shotsOf(r) {
+  return (r.state.bought || []).map((b) => {
+    const c = one("SELECT id, status, file, provider, mode FROM clips WHERE id=?", b.clip);
+    return { name: b.shot, status: c?.status || "unknown", done: c?.status === "completed", url: c?.status === "completed" && c.file ? `/clips/${c.id}` : null, provider: c?.provider || null, test: c?.mode === "test" };
+  });
+}
+/** What the producer is doing right now, as a code: a picture being drawn, the shots rendering, or its own live line. */
+function liveOf(r, shots) {
+  if (r.status === "stopped" && r.stop === "video" && shots?.length) {
+    const done = shots.filter((s) => s.done).length, p = shots.find((s) => s.provider)?.provider;
+    return T(shots[0].test ? "live.renderingTest" : "live.rendering", { done, n: shots.length, provider: p === "higgsfield" ? "Higgsfield" : p === "openrouter" ? "OpenRouter" : "" });
+  }
+  if (r.status !== "running") return null;
+  if (["pictures", "treatment"].includes(r.phase)) {
+    const ps = prepOf(r), i = ps.findIndex((p) => !p.image_id && !p.error && p.job_id);
+    if (i >= 0) return T("live.drawing", { n: i + 1, of: ps.length, name: ps[i].name });
+  }
+  const j = one("SELECT * FROM jobs WHERE kind='producer' AND status IN ('queued','running') AND json_extract(payload,'$.runId')=? ORDER BY created_at DESC LIMIT 1", r.id);
+  return j ? liveCode(jobView(j).live) : null;
+}
+/** Money spent on this video so far: Claude's calls for the campaign while it was being made, and the shots bought
+ * (their price, or the maximum held until it's known). The readings are within the voice allowance (credits, not dollars). */
+function spentOf(r, a) {
+  const end = r.status === "running" || (r.status === "stopped") ? new Date().toISOString() : r.updated_at;
+  const claude = one("SELECT COALESCE(SUM(usd),0) usd FROM costs WHERE activation_id=? AND at>=? AND at<=?", a.id, r.created_at, end).usd;
+  let video = 0, held = false;
+  for (const b of r.state.bought || []) {
+    const c = one("SELECT mode, cost_usd, max_usd, ledger_id, approved_at FROM clips WHERE id=?", b.clip);
+    if (!c || c.mode !== "real") continue;
+    const led = c.ledger_id ? one("SELECT usd FROM costs WHERE id=?", c.ledger_id)?.usd : null;
+    const usd = c.cost_usd ?? led ?? (c.approved_at ? c.max_usd : 0);
+    if (c.cost_usd == null && usd) held = true;
+    video += usd || 0;
+  }
+  return { usd: Math.round((claude + video) * 100) / 100, claude: Math.round(claude * 100) / 100, video: Math.round(video * 100) / 100, held, cap: capUsd(), used: Math.round(committed() * 100) / 100 };
 }
 
 /** The videos of a campaign, per approved script: its versions (each a run), a click waiting in line, and what can be done. */
@@ -141,7 +185,9 @@ function videoDetail(a, r, who) {
     const pk = r.state.picks?.[L.line];
     return { who: L.who, line: L.line, verdict: L.verdict, heard: L.heard || null, reread: !!pk?.video, likeness: pk?.likeness != null ? Math.round(pk.likeness * 100) : null };
   });
+  const pictures = prepOf(r).filter((p) => p.image_id).map((p) => ({ name: p.name, url: `/media/${p.image_id}` }));
   return { ...videoView(r, who, n), conversation: r.state.treatment_conv, script: t ? { id: t.id, text: t.text } : null, lines,
+    pictures, shots: shotsOf(r), spent: spentOf(r, a),
     versions: runs.map((x, i) => ({ id: x.id, n: i + 1, test: !!x.options.test, ready: !!exportOf(x), at: x.created_at })) };
 }
 

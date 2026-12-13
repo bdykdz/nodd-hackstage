@@ -8,6 +8,7 @@ import { conversationOf, messagesOf, parseMove, replyTo, sendToAuthor } from "./
 import { startScripts } from "./scripts.js";
 import { enqueue, jobView, registerHandler } from "./jobs.js";
 import { askJSON } from "./claude.js";
+import { liveCode, scriptsProgress } from "./eta.js";
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS script_answers(   -- every approval; the latest per script counts
@@ -107,7 +108,8 @@ export function scriptsOf(a, L = null) {
     { ...T("s.keeping"), state: S.picks ? "done" : begun ? "now" : "todo" },
     { ...T("s.writing", { name: who }), state: written ? "done" : S.picks ? "now" : "todo" },
   ];
-  return { run: r.id, status: r.status, error: r.error, steps, live: job ? jobView(job).live : null, scripts,
+  const live = job ? jobView(job).live : null;
+  return { run: r.id, status: r.status, error: r.error, steps, live, liveCode: liveCode(live), progress: scriptsProgress(r), scripts,
     answered: scripts.filter((s) => s.approved).length };
 }
 

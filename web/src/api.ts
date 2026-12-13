@@ -29,6 +29,8 @@ export type Creator = { id: string; name: string; handle: string | null; photo: 
 /** Where a campaign opens: matching while it has no creator, otherwise its own page. */
 export const campaignHref = (c: { id: string; stage: Stage }) => (c.stage === "Match" ? `/campaigns/${c.id}/match` : `/campaigns/${c.id}`);
 export type Step = Code & { state: "done" | "now" | "todo" };
+/** The server's estimate for long work: share done, seconds left, since when, how many earlier runs it's from. */
+export type Progress = { started_at: string; pct: number; eta_s: number; step_eta_s: number; est: number[]; from_past: number | null };
 export type Pick = { id: string; name: string; handle: string | null; photo: string | null; score: number; line: string; why: string[]; tags: { k: string; v: string }[]; allow: Code[]; possible: string[]; named: boolean };
 export type MatchResult = { brand: string; checked: number; shortlist: Pick[]; leftOut: { id: string; name: string; handle?: string | null; photo?: string | null; why: Code }[]; notReady: { id: string; name: string }[];
   named: { id: string; name: string; eligible: boolean; why: Code | null } | null; reasons: { why: Code; names: string[] }[]; help: (Code & { fits: number })[] };
@@ -43,17 +45,19 @@ export type Brief = { summary: string; product: string; goal: string; placement:
 export type CampaignPage = {
   campaign: Campaign; brief: Brief | null; creator: { id: string; name: string; handle: string | null; photo: string | null; consent?: Consent } | null;
   check: { status: string; stops?: { talent: string; rule: string; why: string }[]; notices?: { talent: string; rule: string; why: string }[] } | null;
-  scripts: { run: string; status: "running" | "ready" | "failed"; error: string | null; steps: Step[]; live: string | null; scripts: Script[]; answered: number } | null;
+  scripts: { run: string; status: "running" | "ready" | "failed"; error: string | null; steps: Step[]; live: string | null; liveCode: Code | null; progress: Progress | null; scripts: Script[]; answered: number } | null;
   videos: VideoRow[]; cap: number | null; exported: string[] | null;
 };
 /** The creator's consent records, read as pills (never from a script's prose). */
 export type Consent = { synthetic: true } | { synthetic: false; any: boolean; image: boolean; voice: boolean; until: string | null };
 export type Film = { id: string; url: string; at: string; seconds: number | null; label: boolean; required: { line: string; on: boolean }[]; safe: boolean; sound: boolean | null; stills: string[] };
-export type Video = { id: string; n: number; test: boolean; status: string; phase: string; at: string; steps: Step[];
+export type Video = { id: string; n: number; test: boolean; status: string; phase: string; at: string; steps: Step[]; progress: Progress | null; live: Code | null;
   stop: (Code & { detail?: string | null; more?: string | null; retry?: boolean; answer?: boolean; ended?: boolean }) | null; film: Film | null; approved: boolean };
 export type VideoRow = { key: string; conversation: string; title: string; scriptApproved: { id: string; n: number } | null;
   waiting: { test: boolean; behind: boolean } | null; latest: Video | null; versions: number };
 export type VideoPage = Video & { conversation: string; script: { id: string; text: string } | null;
+  pictures: { name: string; url: string }[]; shots: { name: string; status: string; done: boolean; url: string | null; test: boolean }[];
+  spent: { usd: number; claude: number; video: number; held: boolean; cap: number | null; used: number };
   lines: { who: string; line: string; verdict: string; heard: string | null; reread: boolean; likeness: number | null }[];
   versions: { id: string; n: number; test: boolean; ready: boolean; at: string }[] };
 export type ExportPage = { videos: { key: string; title: string; run: string; n: number; test: boolean; film: Film }[];

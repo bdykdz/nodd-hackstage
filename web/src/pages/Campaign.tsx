@@ -7,7 +7,7 @@ import { ArrowLeft, Check, CheckCircle, Clock, DownloadSimple, NotePencil, Penci
 import { api, type CampaignPage as Data, type ExportPage, type Review, type Script } from "../api";
 import { TopNav } from "../components/TopNav";
 import { Spinner } from "../components/Spinner";
-import { Steps, BriefCard } from "../components/Bits";
+import { Steps, BriefCard, ProgressLine } from "../components/Bits";
 import { ScriptPanel } from "../components/ScriptPanel";
 import { Inline, plain } from "../components/Markdown";
 import { VideoPanel, useVideoState } from "../components/VideoPanel";
@@ -80,7 +80,7 @@ export function Campaign() {
                 <div className="flex flex-col gap-4 px-3 py-2">
                   <span className="label">{t("camp.writing", { name: who })}</span>
                   <Steps steps={sc.steps} />
-                  <span className="caption text-ink-muted">{t("camp.usually")}</span>
+                  <ProgressLine p={sc.progress} live={sc.liveCode} />
                   {!!sc.scripts.length && (
                     <div className="grid gap-3" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(180px, 1fr))" }}>
                       {sc.scripts.map((s) => (
