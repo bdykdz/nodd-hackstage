@@ -71,10 +71,10 @@ async function settle(row, out, runsSince) {
   try { rows = await runsSince(row.handle, row.started_at); } catch (e) { out.why ||= e.message; }
   const sum = Math.round(((rows || []).reduce((s, r) => s + Number(r.usd || 0), 0) + Number(row.pre_usd || 0)) * 10000) / 10000; // + the list read first (not in runs)
   const clean = out.ok && rows && rows.length && rows.every((r) => r.status === "ok");
-  const nothing = !out.ok && !out.killed && rows && !rows.length && !Number(row.pre_usd || 0); // stopped before the first paid step (e.g. Gemini refused the preflight)
+  const nothing = !out.ok && !out.killed && rows && !rows.length; // the run stopped before its first paid step: only the list (if any) was bought // stopped before the first paid step (e.g. Gemini refused the preflight)
   const tag = fakePipeline() ? " (test run: nothing was bought)" : "";
   if (clean) { done(row, "done", sum, `from CreatorIntel runs: ${rows.map((r) => `${r.step} $${Number(r.usd).toFixed(4)}`).join(", ")}${tag}`); return { usd: sum }; }
-  if (nothing) { done(row, "failed", 0, `nothing was bought: ${String(out.why || "").slice(0, 300)}${tag}`); throw new Error(`Reading @${row.handle} from TikTok stopped before anything was bought: ${out.why || "the pipeline failed"}.`); }
+  if (nothing) { const pre = Number(row.pre_usd || 0); done(row, "failed", pre, `${pre ? `only the list of videos was bought ($${pre.toFixed(2)})` : "nothing was bought"}: ${String(out.why || "").slice(0, 300)}${tag}`); throw new Error(`Reading @${row.handle} from TikTok stopped before its paid steps${pre ? ` (only the list of videos, $${pre.toFixed(2)}, was bought)` : ""}: ${out.why || "the pipeline failed"}.`); }
   if (out.capped && rows) { // the owner (2026-12-13): a run Nodd stopped itself is settled from what it spent, plus the clips that were in flight
     const counted = Math.max(sum, Number(out.spent || 0)), allow = PIPE.workers * Number(out.perClip || PIPE.clipFloor);
     const usd = Math.min(row.max_usd, Math.round((counted + allow) * 10000) / 10000);
@@ -142,7 +142,9 @@ async function realRun(row, show) {
   const dir = path.join(DATA, "creatorintel"); fs.mkdirSync(dir, { recursive: true });
   const logPath = path.join(dir, `${row.job_id}.log`);
   const fd = fs.openSync(logPath, "a", 0o600);
-  const env = { PATH: process.env.PATH || "/usr/bin:/bin", HOME: os.homedir(), LANG: "C.UTF-8", PYTHONUNBUFFERED: "1", COLUMNS: "220", TERM: "dumb", NO_COLOR: "1" };
+  const env = { PATH: process.env.PATH || "/usr/bin:/bin", HOME: os.homedir(), LANG: "C.UTF-8", PYTHONUNBUFFERED: "1", COLUMNS: "220", TERM: "dumb", NO_COLOR: "1",
+    // the package Nodd reads (CREATORINTEL_URL): the run writes where Nodd reads; the colleague's .env has the dump's old password
+    ...(/^postgres(ql)?:\/\//.test(process.env.CREATORINTEL_URL || "") ? { DATABASE_URL: process.env.CREATORINTEL_URL } : {}) };
   // the owner (2026-12-13, "a"): first read the list of their latest videos (metadata only, no download, a few cents of
   // Apify), then read only as many of the latest as fit in the maximum; long-video creators get a profile from fewer clips
   const fit = latestRun(path.join(DIR(), "data", "raw", row.handle)) ? null : await listFirst(row, env, logPath);

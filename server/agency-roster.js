@@ -124,6 +124,23 @@ export async function rosterApi(M, p, body, L, lang) {
   if (!t) throw E(404, "err.noCreator", {}, "That creator isn't on your roster.");
   const rest = m[2] || "";
   if (M === "GET" && !rest) return creatorView(loadTalent(t.id));
+  if (M === "POST" && rest === "/read-tiktok") { // read again from TikTok, at the quote: the agency's click on its maximum
+    const handle = String(t.handle || "").replace(/^@/, "");
+    if (!handle) throw E(400, "err.handle", {}, "Write their TikTok handle.");
+    if (one("SELECT 1 FROM tiktok_profiles WHERE talent_id=?", t.id)) throw E(409, "err.hasProfile", {}, "Their TikTok profile is read already.");
+    const j = readJob(t.id); if (j && ["queued", "running"].includes(j.status)) throw E(409, "err.reading", {}, "Their TikTok profile is being read.");
+    const inPkg = packageReady() ? await readProfile(handle) : null;
+    let pipeline = null;
+    if (!inPkg) {
+      const quote = quoteOf(handle);
+      if (!body?.buy) return { quote };
+      if (!quote.ready) throw E(409, "err.noPipeline", {}, "Nodd can't read new TikTok profiles on this server.");
+      if (Number(body.max) !== quote.max) throw E(409, "err.quoteChanged", { max: quote.max.toFixed(2) }, `The price changed: at most $${quote.max.toFixed(2)} now. Check it and click again.`);
+      pipeline = { max: quote.max };
+    }
+    const job = enqueue("read_tiktok", t.id, { talentId: t.id, handle: inPkg ? inPkg.username : handle.toLowerCase(), lang, ...(pipeline ? { pipeline } : {}) });
+    return { id: t.id, job: jobView(job) };
+  }
   if (M === "GET" && rest === "/reading") return readingOf(t);
   if (M === "POST" && rest === "/style") { // the agency's own line
     if (!SECTIONS[body?.section]) throw E(400, "err.noLine", {}, "That line isn't in the profile.");

@@ -2,7 +2,7 @@
 // proposed lines are kept, changed or removed; the agency can add its own), the twin, the creator's rules (read only) and
 // past campaigns. Followers come from the TikTok package; audience isn't in it.
 import { useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { motion } from "motion/react";
 import { ArrowLeft, Check, PencilSimple, Plus, Sparkle, X } from "@phosphor-icons/react";
@@ -65,6 +65,7 @@ export function Creator() {
                   <span className="nd-alert__actions"><Link className="nd-btn nd-btn--ghost h-9" to={`/roster/new?reading=${d.id}`}>{t("creator.readingOpen")}</Link></span>
                 </div>
               )}
+              {!d.reading && !d.tiktokProfile && d.handle && <ReadAgain id={d.id} handle={d.handle} />}
               {!!d.proposed && (
                 <div className="nd-alert nd-alert--info"><span className="nd-alert__icon"><Sparkle weight="fill" /></span>
                   <span className="nd-alert__text">{t("creator.proposed", { n: d.proposed, first: first(d.name) })}</span>
@@ -185,5 +186,23 @@ function AddLine({ busy, add }: { busy: boolean; add: (t: string) => void }) {
       <button type="submit" className="nd-btn nd-btn--primary nd-btn--icon h-10 w-10" disabled={busy || !text.trim()} aria-label={t("common.add")}><Check /></button>
       <button type="button" className="nd-btn nd-btn--ghost nd-btn--icon h-10 w-10" onClick={() => setText(null)} aria-label={t("common.cancel")}><X /></button>
     </form>
+  );
+}
+
+/** A creator on the roster without their TikTok profile (e.g. a reading that failed): read it, at the quote, on the agency's click. */
+function ReadAgain({ id, handle }: { id: string; handle: string }) {
+  const { t, te } = useT(), nav = useNavigate();
+  type Q = { low: number; high: number; max: number; minutes: [number, number]; clips: number; ready: boolean };
+  const [q, setQ] = useState<Q | null>(null);
+  const ask = useMutation({ mutationFn: (buy: boolean) => api<{ quote?: Q; job?: unknown }>("POST", `/roster/${id}/read-tiktok`, buy ? { buy: true, max: q?.max } : {}),
+    onSuccess: (r) => { if (r.quote) setQ(r.quote); else nav(`/roster/new?reading=${id}`); } });
+  return (
+    <div className="nd-alert nd-alert--info flex-wrap">
+      <span className="nd-alert__text">{q ? t("creator.readQuote", { handle, low: q.low.toFixed(2), high: q.high.toFixed(2), max: q.max.toFixed(2), from: q.minutes[0], to: q.minutes[1] }) : t("creator.readNone", { handle })}
+        {ask.isError && <span className="block text-changes">{te(ask.error)}</span>}</span>
+      <span className="nd-alert__actions">
+        <button className="nd-btn nd-btn--primary h-9" disabled={ask.isPending || (!!q && !q.ready)} onClick={() => ask.mutate(!!q)}>{ask.isPending ? <Spinner /> : null}{q ? t("creator.readBuy", { max: q.max.toFixed(2) }) : t("creator.readAsk")}</button>
+      </span>
+    </div>
   );
 }
