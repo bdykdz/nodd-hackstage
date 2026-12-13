@@ -28,7 +28,7 @@ export function CriticNotes({ cid, v }: { cid: string; v: VideoPage }) {
   const last = c.rounds.at(-1);
   const rv = c.review;
   return (
-    <section className="flex flex-col gap-4 border-t border-line pt-5" aria-label={t("cr.title")}>
+    <section className="flex min-w-0 max-w-full flex-col gap-4 border-t border-line pt-5" aria-label={t("cr.title")}>
       {last && (
         <div className="flex flex-col gap-2">
           <Round r={last} title={t("cr.before", { n: c.rounds.length })} card />
@@ -39,9 +39,9 @@ export function CriticNotes({ cid, v }: { cid: string; v: VideoPage }) {
         </div>
       )}
       {v.film && (
-        <div className="flex flex-col gap-3">
+        <div className="nd-card flex min-w-0 flex-col gap-4 p-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="overline text-ink-muted">{t("cr.review")}</span>
+            <span className="label">{t("cr.review")}</span>
             <button type="button" className="nd-btn nd-btn--ghost" disabled={again.isPending || c.reviewing} onClick={() => again.mutate()}>{again.isPending || c.reviewing ? <Spinner /> : <ArrowClockwise />}{t("cr.again")}</button>
           </div>
           {c.reviewing && <span className="body-s flex items-center gap-2 text-ink-muted"><Spinner />{t("cr.reviewing")}</span>}
@@ -49,20 +49,26 @@ export function CriticNotes({ cid, v }: { cid: string; v: VideoPage }) {
           {rv?.error && <span className="body-s text-changes">{rv.error}</span>}
           {rv?.critic_error && <span className="body-s text-changes">{t("cr.criticFailed", { why: rv.critic_error })}</span>}
           {rv?.critic && (
-            <div className="flex flex-col gap-3">
-              <div><strong className="body-s">{t("cr.works")}</strong><Text>{rv.critic.works}</Text></div>
-              <div><strong className="body-s">{t("cr.ai")}</strong><Text>{rv.critic.reads_as_ai}</Text></div>
-              <div><strong className="body-s">{t("cr.offBrief")}</strong><Text>{rv.critic.off_brief}</Text></div>
-              <div className="nd-alert"><span className="nd-alert__text"><strong>{t(`cr.kind.${rv.critic.proposal.kind.replace(" ", "_")}`)}</strong>
+            <div className="flex min-w-0 flex-col gap-3">
+              <div className="nd-alert min-w-0 max-w-full"><span className="nd-alert__text min-w-0 break-words"><strong>{t(`cr.kind.${rv.critic.proposal.kind.replace(" ", "_")}`)}</strong>
                 <span className="mt-1 block whitespace-pre-wrap">{rv.critic.proposal.what}</span>
                 {rv.critic.proposal.line && <span className="mt-1 block">“{rv.critic.proposal.line}”</span>}
                 {rv.prepared && <span className="caption mt-2 block text-ink-muted">{rv.prepared.error ? t("cr.notPrepared", { why: rv.prepared.error }) : rv.prepared.card || rv.prepared.film || rv.prepared.director_conv ? t("cr.prepared") : t("cr.free")}</span>}
               </span></div>
+              {([["cr.works", rv.critic.works], ["cr.ai", rv.critic.reads_as_ai], ["cr.offBrief", rv.critic.off_brief]] as const).map(([k, txt]) => (
+                <details key={k} className="group border-t border-line pt-3 [&_summary::-webkit-details-marker]:hidden">
+                  <summary className="flex cursor-pointer list-none flex-col gap-1">
+                    <span className="flex items-center gap-2"><strong className="body-s flex-1">{t(k)}</strong><CaretDown weight="bold" className="text-ink-muted transition-transform group-open:rotate-180" /></span>
+                    <span className="body-s max-w-[72ch] text-ink-muted group-open:hidden">{lead(txt || "")}</span>
+                  </summary>
+                  <div className="mt-2"><Text>{txt || ""}</Text></div>
+                </details>
+              ))}
             </div>
           )}
           {!!c.onmouth?.length && (
             <details className="body-s"><summary className="cursor-pointer">{t("cr.onmouth")}</summary>
-              <div className="mt-2 overflow-x-auto"><table className="caption w-full border-collapse text-left">
+              <div className="mt-2 min-w-0 max-w-full overflow-x-auto"><table className="caption w-full border-collapse text-left">
                 <thead><tr className="text-ink-muted"><th className="pr-3">{t("cr.col.line")}</th><th className="pr-3">{t("cr.col.window")}</th><th className="pr-3">{t("cr.col.take")}</th><th className="pr-3">{t("cr.col.at")}</th><th>{t("cr.col.result")}</th></tr></thead>
                 <tbody>{c.onmouth.map((l, i) => (
                   <tr key={i} className="border-t border-line align-top"><td className="py-1 pr-3">“{l.part}”</td>
@@ -75,7 +81,7 @@ export function CriticNotes({ cid, v }: { cid: string; v: VideoPage }) {
           )}
           {!!rv?.numbers?.lines.length && (
             <details className="body-s"><summary className="cursor-pointer">{t("cr.lines", { s: rv.numbers.step })}</summary>
-              <div className="mt-2 overflow-x-auto"><table className="caption w-full border-collapse text-left">
+              <div className="mt-2 min-w-0 max-w-full overflow-x-auto"><table className="caption w-full border-collapse text-left">
                 <thead><tr className="text-ink-muted"><th className="pr-3">{t("cr.col.line")}</th><th className="pr-3">{t("cr.col.syll")}</th><th className="pr-3">{t("cr.col.secs")}</th><th className="pr-3">{t("cr.col.rate")}</th><th>{t("cr.col.mouth")}</th></tr></thead>
                 <tbody>{rv.numbers.lines.map((l, i) => (
                   <tr key={i} className="border-t border-line align-top"><td className="py-1 pr-3">“{l.line}”</td><td className="pr-3">{l.syllables}</td>
