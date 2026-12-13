@@ -11,6 +11,7 @@ import "./tiktok.js";
 import { campaignApi, scriptsOf } from "./agency-campaign.js";
 import { rosterApi } from "./agency-roster.js";
 import { videoStage, videosApi, videosOf } from "./agency-videos.js";
+import { editorApi } from "./editor.js";
 import { httpError } from "./media.js";
 import { addAsset, attachBrandAssets, brandByName, brandsApi, campaignAssetsApi, campaignBrand } from "./agency-brands.js";
 import { sessionOf } from "./auth.js";
@@ -104,6 +105,8 @@ export async function agencyApi(req, res, url, body, send) {
     if (M === "GET" && !cm[2]) { send(res, 200, campaignView(a, L)); return true; }
     const cc = campaignCreatorApi(a, M, cm[2] || "", body); // the creator app's side: invite, scripts sent, her answers
     if (cc !== undefined) { send(res, 200, cc); return true; }
+    const ed = await editorApi(a, M, cm[2] || "", body, lang); // the video editor (server/editor.js)
+    if (ed !== undefined) { send(res, 200, ed); return true; }
     const v = videosApi(a, M, cm[2] || "", body, () => { const t = one("SELECT t.name FROM activation_talents x JOIN talents t ON t.id=x.talent_id WHERE x.activation_id=? ORDER BY x.position LIMIT 1", a.id); return { scripts: scriptsOf(a), who: t?.name?.split(" ")[0] || "", by: s.user.email }; });
     if (v !== undefined) { send(res, 200, v); return true; }
     const ba = campaignAssetsApi(a, M, cm[2] || "", body);

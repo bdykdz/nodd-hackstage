@@ -467,6 +467,53 @@ The owner's rubric is `docs/craft/critic.md`, saved as written; the critic (clau
 - **Permission UX:** creator C1.13 asks only on "Turn on notifications" (the prompt, then subscribe); iPhone in a browser tab gets a plain note and "How to add Nodd"; refused / not possible → C1.15 with the right words (copy changed: no email fallback exists, so "you'll see it in Approvals"). Settings: My twin → bell → **Notifications** (`/c/settings/notifications`): this phone on/off (blocked or iPhone-not-installed said plainly, switch disabled), Pause all, four kinds (invites, scripts, videos, your twin), Recent (the inbox). Agency: a **bell** in the top bar (unread count, the inbox, mark all read) and the **user menu** on the avatar (signed in as, this device's state, "Turn on notifications" / turn off, Pause all, four kinds: creators' answers, videos, scripts, roster). EN + RO, nd-* classes and the DS switch.
 - **Tests:** `NODD_FAKE_PUSH=1` never sends: it records what would be sent in `push_sends` (`fake`=1); an endpoint with `/gone` answers 410, `/fail` 500. The smoke sets it (and AGENCY_EMAILS) for the server and the test process. **Smoke: 293 checks, all pass** (7 new: subscribe needs the person's session and lands on them only, nobody removes another's device; scripts sent / revised / her request / approval / declined / accepted / a stopped video / TikTok readings each one push to the right person with the right link; voice ready and twin failed; Remind in her language with a 410 device removed; mute per kind and Pause all; campaign invite (fired twice, one push), video sent, video ready, scripts written, a look). Screenshots (390×844 EN + RO, 1440×960 EN + RO) on a throwaway server: scratchpad `push/` (the "on" phone is stubbed: headless Chromium has no push service).
 - **Not done:** email fallback (the owner said no emails), native wrappers (iOS push needs the Home Screen app; a store app would need APNs/FCM directly), a "send me a test" button, notifying a creator who never installed (the join reminder lands in her inbox only).
+## The video editor (2026-12-13; `server/editor.js`, `server/editor-spec.js`, `server/overlay-render.js`, `web/src/editor/`, `web/src/pages/VideoEditor.tsx`)
+
+A finished video (a producer run's film) opens in an editor at `/app/campaigns/:id/videos/:videoId/edit` (**Edit** on the
+video panel). Multi-track timeline: layer tracks, captions, the film's pieces (thumbnails), the pieces' own sound (the
+line-fixed dialogue, read as it is: nothing re-laid), extra sound, music. Trim, split, move, delete, snap, zoom, scrub,
+undo/redo (one step per drag). Layers: text, the brand's pictures, HTML graphics (sanitised: no scripts, event attributes
+or outside URLs), captions with word times. Per-piece and film sound level;
+extra clips with level and fades.
+- **Captions' words come from one function, `transcribeFor(source)` in `server/editor.js`** (owner, 2026-12-13: no
+  local whisper). At merge it calls the shared cloud speech helper (ElevenLabs Scribe, word times) and returns
+  `{ words: [{ w, s, e }] }`; until then a transcript already cached in `.cache/editor/stt-<sha>.json` is used, and
+  otherwise the job says captions wait for the cloud helper. `NODD_FAKE_EDITOR_STT=1` (smoke, promo) makes up timed words.
+- **Saved** as a new edit version (`source: "editor"`, `spec.editor`); the automatic edit's letters.py texts become text
+  layers, its four-corner texts stay as they were.
+- **Export = a new export of the same edit.** ffmpeg joins as before (label, checks, stills, clean version); the layers are
+  drawn by the **same React component the preview uses** (`OverlayStage`), opened in headless Chromium
+  (`web/render.html`, playwright-core) frame by frame with CSS animations paused and seeked, as a transparent PNG
+  sequence overlaid under the AI label. Identical frames are hardlinked; ~45 ms a drawn frame. So the render matches the
+  preview by construction (same fonts served at `/fonts/`). Not Remotion: its company licence, its bundler, and Nodd's
+  own write-once export and checks.
+- When it is done (`onExportDone`) it **becomes the video's film**: `run.state.edit` points at it (the one before is kept
+  in `editor_history` and in `editor_exports`), a producer step says so, and it goes back to the agency's check: approve,
+  send to the creator and download all read `state.edit.export`, so they keep working unchanged.
+- **Nodd** (claude-opus-5-5, one structured answer, server-side): on first opening a film without layers it lays the
+  director's hand-over graphics as layers, **once per film** (the server never proposes twice by itself); exact words
+  only (anything not in the hand-over or the brief is dropped and said); what it can't do is said per graphic. "Tell
+  Nodd what to change" returns add/change/remove as one undo step. Text only, unless every talent's consent names
+  Anthropic (`assertPictureAllowed`), then film frames too. No templates, style rules or scores in the software.
+  `NODD_FAKE_EDITOR_AI=1` gives made-up answers for tests. `NODD_DEMO_EDITOR_AI=1` (only together with
+  `NODD_NO_CLAUDE`, so never on a real server) is a scripted answer to "Tell Nodd what to change", used only by the promo
+  recording: it makes the last text bigger and heavier and brings the last picture in a second earlier.
+- **From Razvan's "nodd room"** (credited in the file headers): the Zustand + Immer + zundo store pattern, `html/`
+  sanitize / properties / split / params, the paused-and-seeked HTML layer technique, the HTML overlay rules in the
+  prompt, the request → changes shape. Not taken: his 20 templates (the owner's no-templates rule), Remotion,
+  mlx-whisper (Mac only), Express, his 24-tool loop, his app shell and theme.
+- **Layout** (after the owner's "too crowded, be pro"): header with versions and the export status inline; a tool rail
+  with one library panel (collapsible); the preview as the hero on a dark stage with a transport bar (frame step, time,
+  loop, safe area); one right panel with Properties / Nodd tabs; the timeline across the bottom. Controls are the
+  editor's own kit in the DS language (`editor/ui.tsx`, `editor.css`): sliders with scrub-able values, compact switches,
+  segmented controls, swatch and font menus (each font in its face), icon buttons with tooltips.
+- **Deps:** root `playwright-core@1.66.0` (uses the ms-playwright headless shell in ~/.cache, or `NODD_CHROMIUM`);
+  web `zustand@5`, `zundo@2`, `immer@11`. After merging: `npm install` in the root and in `web/`.
+- **Promo recording:** `test/promo-editor.mjs` drives the editor on a throwaway server over a copy of the data (refuses
+  :4317 and `data/`), records with Chrome's screencast, then cuts, zooms and frames it with ffmpeg (title and end cards,
+  captions per beat, the new version playing at the end). The AI turn in it is the scripted demo answer above.
+- ZMEU test case: run prod_ee517a5f68a1 (its film was exp_8a8399179626). Its brand pictures have cream backgrounds and no
+  transparency, so a logo shows as a cream card; a background cutout is not built yet.
 
 ## Reminders for the owner (asked to be reminded later)
 - (2026-12-13) A "make the voice sample" button on the agency creator page for creators onboarded before the automatic sample existed. Owner: "not now, remind me later".

@@ -1,0 +1,14 @@
+/* The overlay fonts (server/editor-spec.js OVERLAY_FONTS), served by the Nodd server at /fonts/: the same files for the
+   editor's preview and for the export's render page, so text lays out the same in both. */
+@font-face { font-family: "Source Sans 3"; font-weight: 400; src: url("/fonts/SourceSans3-Regular.ttf") format("truetype"); }
+@font-face { font-family: "Source Sans 3"; font-weight: 600; src: url("/fonts/SourceSans3-Semibold.ttf") format("truetype"); }
+@font-face { font-family: "Source Sans 3"; font-weight: 700 900; src: url("/fonts/SourceSans3-Bold.ttf") format("truetype"); }
+@font-face { font-family: "Liberation Sans"; font-weight: 400; src: url("/fonts/LiberationSans-Regular.ttf") format("truetype"); }
+@font-face { font-family: "Liberation Sans"; font-weight: 600 900; src: url("/fonts/LiberationSans-Bold.ttf") format("truetype"); }
+@font-face { font-family: "Liberation Sans"; font-weight: 400; font-style: italic; src: url("/fonts/LiberationSans-Italic.ttf") format("truetype"); }
+@font-face { font-family: "Liberation Sans"; font-weight: 600 900; font-style: italic; src: url("/fonts/LiberationSans-BoldItalic.ttf") format("truetype"); }
+@font-face { font-family: "Liberation Sans Narrow"; font-weight: 400; src: url("/fonts/LiberationSansNarrow-Regular.ttf") format("truetype"); }
+@font-face { font-family: "Liberation Sans Narrow"; font-weight: 600 900; src: url("/fonts/LiberationSansNarrow-Bold.ttf") format("truetype"); }
+@font-face { font-family: "Liberation Serif"; font-weight: 400; src: url("/fonts/LiberationSerif-Regular.ttf") format("truetype"); }
+@font-face { font-family: "Liberation Serif"; font-weight: 600 900; src: url("/fonts/LiberationSerif-Bold.ttf") format("truetype"); }
+@font-face { font-family: "Liberation Serif"; font-weight: 400; font-style: italic; src: url("/fonts/LiberationSerif-Italic.ttf") format("truetype"); }

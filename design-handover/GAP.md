@@ -48,10 +48,10 @@ Paths: server files in `server/`, agency pages in `web/src/pages/`.
 | 4.12 Editor · her request, draft ready | missing → partly tonight | | "Send vN to her" (counts as the agency's approval) |
 | 5.01 Videos being made | done | VideoPanel.tsx, agency-videos.js | segment progress / time left (another agent tonight) |
 | 5.02 Video quality check | partly | VideoPanel.tsx | Request changes / Regenerate (5.03–5.06) |
-| 5.03 Editor, video · regenerating | missing | | "Make it again" makes a whole new version |
-| 5.04 Editor, video · can't do | missing | | |
-| 5.05 Videos sent, waiting | missing → server tonight | | the creator's answer is stored and shown in Review; panel after merge (VideoPanel.tsx) |
-| 5.06 Editor, video · her request | missing | | her request is stored and shown in Review |
+| 5.03 Editor, video · regenerating | partly | VideoEditor.tsx, editor/*, server/editor.js | the editor (2026-12-13): timeline of the film's pieces and sound, layers (text, brand pictures, HTML, captions), versions, "Changes with Nodd" rail, export as v(n+1) back to the check. Not yet: regenerating a segment from the editor (re-render of the body only) |
+| 5.04 Editor, video · can't do | partly | editor/NoddRail.tsx | what Nodd can't do from the hand-over is said per graphic ("not laid: why"); words not in the hand-over are dropped and said. No "Keep v1 / Render v2" choice for new footage yet |
+| 5.05 Videos sent, waiting | missing → server tonight | | the creator's answer is stored and shown in Review; panel after merge (VideoPanel.tsx). An editor export becomes the film the creator is sent (exportOf) |
+| 5.06 Editor, video · her request | partly | VideoEditor.tsx | the editor opens on her video; her request is not yet shown first in the Nodd rail |
 | 5.07 Video v2 check | partly | VideoPanel.tsx | "the change named" |
 | 5.08 Export | done | Export.tsx, agency-videos.js | C2PA line removed as decided (decision 5); paid-partnership tag not burned in |
 | 5.09 Export · finished | done | Export.tsx | |
@@ -105,7 +105,7 @@ Before tonight: **nothing** (`/c` and `/c/*` answered 404 "Not here yet"). "Toni
 | D Brief and match | done | drafts aren't kept part-way |
 | E The invite | missing → done | real campaign invite for creators who can sign in (real, with an email); synthetic creators are still picked at once |
 | F Scripts | partly → mostly | agency side done; tonight: send to the creator, her approve / request changes, revised versions, her approval starts the video (within the cap) |
-| G Videos | partly | made, checked, approved by the agency; tonight: the creator's approve / request changes. Video editor (5.03–5.06) missing |
+| G Videos | partly | made, checked, approved by the agency; tonight: the creator's approve / request changes. Video editor (5.03–5.06) partly: timeline, layers, captions, Nodd proposals and export as a new version |
 | H Export and done | done | export still uses the agency's approval alone; her video answer is stored and shown, not yet required for export (question for the owner) |
 | I The vault | missing → partly | My twin (still), consent, rules, usage; looks (a sheet per outfit, add/remove) done 2026-12-13; kill switch missing |
 | J Queues | partly | Review done; creator Approvals built tonight |
