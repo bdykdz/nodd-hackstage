@@ -289,6 +289,13 @@ async function produce(run, job) {
         const c = await waitConv(run, job, S.director_conv, "the director is writing");
         if (!c) return { paused: true };
         if (c.status === "questions" || c.status === "unfinished") { stopFor(run, "director", c, c.status === "questions" ? "The director asks something only you can answer." : "The director stopped after sixteen replies; tell it to go on."); return { stopped: "answer" }; }
+        if (c.status === "failed" && S.director_retry_job !== job.id) { // the owner's "Try again": the director's conversation goes on from where it failed, once per click
+          S.director_retry_job = job.id; save(run);
+          touch(S.director_conv, "running");
+          enqueue("director", null, { conversationId: S.director_conv }, a.id);
+          log(run, "director", "again", "You pressed Try again: the director goes on from its last message.");
+          break;
+        }
         if (c.status !== "done") throw new Error(`The director step ${c.status}.`);
         const f = one("SELECT * FROM films WHERE conversation_id=? ORDER BY created_at DESC LIMIT 1", c.id);
         if (!f) throw new Error("The director finished without a film.");
