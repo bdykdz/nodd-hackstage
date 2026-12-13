@@ -1,6 +1,7 @@
 // The creator app (C1–C3), at /c. Signed-out screens: the invite, install, sign-in. Signed in, in the design's order:
 // consent (C1.08), her photos and voice (C1.09–C1.12), notifications (C1.13–C1.15), her twin being made (C1.16), the
-// reveal (C1.17–C1.19), her rules (C1.20, "Finish setup"), then the four tabs: My twin, Approvals, Rules, Usage.
+// reveal (C1.17–C1.19), her rules (C1.20, "Finish setup"), then the four tabs: My twin, Approvals, Rules, Usage. "Edit my
+// twin" reuses the photos and preparing screens (/twin/edit…).
 // The server says which step comes next (/me.step); a phone browser gets the install screen first (C1.02/C1.03).
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -92,6 +93,8 @@ export function CreatorApp() {
       <Route path="/approvals/:itemId" element={<Signed><Item /></Signed>} />
       <Route path="/twin" element={<Signed><Twin /></Signed>} />
       <Route path="/twin/consent" element={<Signed><MyConsent /></Signed>} />
+      <Route path="/twin/edit" element={<Signed><Photos edit /></Signed>} />
+      <Route path="/twin/edit/preparing" element={<Signed><Preparing edit /></Signed>} />
       <Route path="/twin/looks/new" element={<Signed><AddLook /></Signed>} />
       <Route path="/twin/looks/:lookId" element={<Signed><LookPreparing /></Signed>} />
       <Route path="/rules" element={<Signed><Rules /></Signed>} />

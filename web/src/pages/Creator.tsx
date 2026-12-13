@@ -5,7 +5,7 @@ import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { motion } from "motion/react";
-import { ArrowLeft, Check, PencilSimple, Plus, Sparkle, X } from "@phosphor-icons/react";
+import { ArrowLeft, CaretLeft, CaretRight, Check, PencilSimple, Plus, Sparkle, Warning, X } from "@phosphor-icons/react";
 import { api, type CreatorPage, type Review, type StyleLine } from "../api";
 import { TopNav } from "../components/TopNav";
 import { Spinner } from "../components/Spinner";
@@ -19,7 +19,8 @@ import { TikTokProfile } from "../components/TikTokProfile";
 export function Creator() {
   const { id = "" } = useParams(), qc = useQueryClient(), { t, te, dayMonth, dayMonthYear, lang } = useT();
   const review = useQuery({ queryKey: ["review"], queryFn: () => api<Review>("GET", "/review") });
-  const q = useQuery({ queryKey: ["creator", id], queryFn: () => api<CreatorPage>("GET", `/roster/${id}`) });
+  const q = useQuery({ queryKey: ["creator", id], queryFn: () => api<CreatorPage>("GET", `/roster/${id}`), refetchInterval: (x) => { const c = x.state.data; // her looks and a redraw move by themselves
+    return c && (c.redraw?.running || c.looks.some((l) => l.state === "making" || (l.state === "ready" && !l.frames)) || (!!c.twin && !c.twinFrames && c.vaulted)) ? 5000 : false; } });
   const d = q.data;
   const [editing, setEditing] = useState(false);
   const act = useMutation({
@@ -27,7 +28,11 @@ export function Creator() {
     onSuccess: (x) => { qc.setQueryData(["creator", id], x); qc.invalidateQueries({ queryKey: ["roster"] }); },
   });
   const edit = editing || !!d?.proposed;
-  const hasLooks = !!d?.looks && (d.looks.length > 1 || d.looks.some((l) => !l.main)); // her looks (server/looks.js) take the twin's place
+  // 2.02 "Her twin and looks": one row, one item per look, the main twin first; each a small carousel of its sheet's three frames
+  const items: CreatorPage["looks"] = !d ? [] : d.looks.length ? d.looks
+    : d.twin ? [{ id: "main", name: null, state: "ready", why: null, sheet: null, photo: null, url: null, main: true, frames: d.twinFrames }]
+    : d.autoTwin && ["prompt", "drawing"].includes(d.autoTwin.state) ? [{ id: "main", name: null, state: "making", why: null, sheet: null, photo: null, url: null, main: true, frames: null }]
+    : [];
   return (
     <div className="nd flex min-h-screen flex-col bg-bg">
       <TopNav review={review.data?.review} />
@@ -116,12 +121,9 @@ export function Creator() {
             {d.vaulted && <>
             <div className="nd-card flex flex-col gap-4 p-6">
               <span className="label">{t("creator.twin")}</span>
-              {hasLooks ? <Looks looks={d.looks} first={first(d.name)} /> : <>
-              {d.twin ? <div className="flex flex-col gap-2">
-                <img src={d.twin} alt="" className="block h-[280px] w-full max-w-[498px] object-contain bg-surface-sunk" style={{ borderRadius: "var(--radius-m) var(--radius-m) var(--radius-m) var(--radius-tail)" }} />
-                <span className="caption text-ink-muted">{t("camp.twin", { name: first(d.name) })}</span></div>
-                : d.autoTwin && ["prompt", "drawing"].includes(d.autoTwin.state) ? <span className="body-s flex items-center gap-2"><Spinner />{t(d.autoTwin.state === "prompt" ? "twin.auto.prompt" : "twin.auto.drawing", { first: first(d.name) })}</span>
-                : d.autoTwin?.state === "failed" ? <span className="body-s text-changes">{t("twin.auto.failed", { why: d.autoTwin.why || "—" })}</span>
+              <Redraw r={d.redraw} first={first(d.name)} />
+              {items.length ? <Looks looks={items} first={first(d.name)} inApp={!!d.onboarding} /> : <>
+              {d.autoTwin?.state === "failed" ? <span className="body-s text-changes">{t("twin.auto.failed", { why: d.autoTwin.why || "—" })}</span>
                 : <span className="body-s text-ink-muted">{t("creator.noTwin")} {d.origin === "real" ? t("twin.auto.when") : ""}</span>}
               <span className="caption text-ink-muted">{d.origin === "real" ? t("lk.none", { first: first(d.name) }) : t("creator.looksLater")}</span></>}
             </div>
@@ -150,25 +152,66 @@ export function Creator() {
   );
 }
 
-/** Her looks, read only (2.02 "Her twin and looks"): one sheet per outfit she gave in the creator app, made by itself;
- *  being made, ready, or couldn't be made (said plainly). Nodd picks one per script; she adds and removes them in her app. */
-function Looks({ looks, first: name }: { looks: CreatorPage["looks"]; first: string }) {
+/** Her looks, read only (2.02 "Her twin and looks", as the design has it: one row of portraits, each named): one per outfit
+ *  she gave in the creator app, made by itself, her main twin first. Each item is a small carousel of its sheet's three
+ *  frames (server/frames.js): face, then the full body from the front and from the back (arrows, dots, a swipe). Being made
+ *  or couldn't be made is said plainly. The whole sheet is never shown here. Nodd picks one per script. */
+function Looks({ looks, first: name, inApp }: { looks: CreatorPage["looks"]; first: string; inApp: boolean }) {
   const { t } = useT();
   return (
     <div className="flex flex-col gap-3" aria-label={t("creator.twin")}>
-      <span className="caption text-ink-muted">{t("lk.readOnly", { first: name })} · {t("lk.note")}</span>
-      <div className="grid grid-cols-3 gap-4">
+      {inApp && <span className="caption text-ink-muted">{t("lk.readOnly", { first: name })} · {t("lk.note")}</span>}
+      <div className="-mx-1 flex snap-x gap-4 overflow-x-auto px-1 pb-1">
         {looks.map((l) => (
-          <div key={l.id} className="flex min-w-0 flex-col gap-1.5" data-look-state={l.state}>
-            {l.url ? <a href={l.sheet || l.url} target="_blank" rel="noreferrer" className="block"><img src={l.url} alt="" className="block aspect-[3/4] w-full rounded-m object-cover bg-surface-sunk" style={{ objectPosition: l.sheet ? "22% 18%" : "center 25%", filter: l.state === "ready" ? undefined : "grayscale(1) opacity(0.6)" }} /></a>
-              : <span className="block aspect-[3/4] w-full rounded-m bg-surface-sunk" />}
+          <div key={l.id} className="flex w-[calc((100%-2rem)/3)] min-w-[168px] flex-none snap-start flex-col gap-1.5" data-look-state={l.state}>
+            {l.state === "ready" && l.frames ? <Frames frames={l.frames} label={l.name || t("lk.main")} />
+              : <div className="flex aspect-[3/4] w-full flex-col items-center justify-center gap-2 rounded-m bg-surface-sunk p-4 text-center">
+                {l.state === "failed" ? <Warning size={22} className="text-changes" /> : <Spinner />}
+                <span className={`caption ${l.state === "failed" ? "text-changes" : "text-ink-muted"}`}>{l.state === "failed" ? t("lk.failed", { why: l.why || "—" }) : l.state === "ready" ? t("lk.preparing") : l.state === "making" ? t("lk.making") : t("lk.waiting")}</span>
+              </div>}
             <span className="caption truncate font-semibold">{l.name || t("lk.main")}</span>
-            {l.state !== "ready" && <span className={`caption ${l.state === "failed" ? "text-changes" : "text-ink-muted"}`}>{l.state === "failed" ? t("lk.failed", { why: l.why || "—" }) : l.state === "making" ? t("lk.making") : t("lk.waiting")}</span>}
           </div>
         ))}
       </div>
     </div>
   );
+}
+const FRAME_KEYS = ["lk.f.profile", "lk.f.front", "lk.f.back"] as const;
+/** One look's three frames: face first; arrows (on hover or focus), dots, a swipe, ← → when focused. */
+function Frames({ frames, label }: { frames: string[]; label: string }) {
+  const { t } = useT();
+  const [k, setK] = useState(0), [x0, setX0] = useState<number | null>(null);
+  const go = (n: number) => setK(Math.max(0, Math.min(frames.length - 1, n)));
+  return (
+    <div className="group relative aspect-[3/4] w-full overflow-hidden rounded-m bg-surface-sunk outline-none focus-visible:ring-2 focus-visible:ring-accent" tabIndex={0} role="group" aria-roledescription="carousel"
+      aria-label={`${label} · ${t("lk.frames")}`} onKeyDown={(e) => { if (e.key === "ArrowRight") go(k + 1); if (e.key === "ArrowLeft") go(k - 1); }}
+      onTouchStart={(e) => setX0(e.touches[0].clientX)} onTouchEnd={(e) => { if (x0 == null) return; const dx = e.changedTouches[0].clientX - x0; setX0(null); if (Math.abs(dx) > 30) go(dx < 0 ? k + 1 : k - 1); }}>
+      <div className="flex h-full" style={{ width: `${frames.length * 100}%`, transform: `translateX(-${(k * 100) / frames.length}%)`, transition: "transform 300ms cubic-bezier(.2,.8,.2,1)" }}>
+        {frames.map((f, i) => <img key={f} src={f} alt={`${label} · ${t(FRAME_KEYS[i])}`} data-frame={i + 1} draggable={false} loading="lazy" className="h-full select-none object-cover" style={{ width: `${100 / frames.length}%`, objectPosition: i ? "50% 30%" : "50% 20%" }} aria-hidden={i !== k} />)}
+      </div>
+      {k > 0 && <button type="button" onClick={() => go(k - 1)} aria-label={t("lk.prev")} className="nd-btn nd-btn--icon absolute top-1/2 left-2 h-8 w-8 -translate-y-1/2 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100" style={{ background: "rgba(255,255,255,0.9)", color: "var(--ink)" }}><CaretLeft weight="bold" /></button>}
+      {k < frames.length - 1 && <button type="button" onClick={() => go(k + 1)} aria-label={t("lk.next")} className="nd-btn nd-btn--icon absolute top-1/2 right-2 h-8 w-8 -translate-y-1/2 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100" style={{ background: "rgba(255,255,255,0.9)", color: "var(--ink)" }}><CaretRight weight="bold" /></button>}
+      <div className="absolute inset-x-0 bottom-2 flex justify-center">
+        <div className="flex items-center gap-1.5 rounded-pill px-2 py-1" style={{ background: "rgba(17,18,20,0.45)" }}>
+          {frames.map((_, i) => <button key={i} type="button" onClick={() => go(i)} aria-label={t(FRAME_KEYS[i])} aria-current={i === k} className="h-1.5 cursor-pointer rounded-full border-0 p-0 transition-all" style={{ width: i === k ? 14 : 6, background: i === k ? "#fff" : "rgba(255,255,255,0.55)" }} />)}
+        </div>
+      </div>
+    </div>
+  );
+}
+/** "Edit my twin" in her app: the twin being redrawn from new photos (and/or her voice made again), or why it didn't work. */
+function Redraw({ r, first: name }: { r: CreatorPage["redraw"]; first: string }) {
+  const { t } = useT();
+  if (!r) return null;
+  if (r.running) return (
+    <div className="nd-alert nd-alert--info" data-redraw="running"><span className="nd-alert__icon"><Spinner /></span>
+      <span className="nd-alert__text">{r.photos ? t("lk.redraw", { first: name, pct: r.percent }) : t("lk.redrawVoice", { first: name })}
+        {r.photos && r.voiceState === "making" && <span className="block">{t("lk.redrawVoice", { first: name })}</span>}
+        {!!r.looks?.of && r.twin === "looks" && <span className="block">{t("lk.redrawLooks", { n: r.looks.done, of: r.looks.of })}</span>}</span>
+    </div>
+  );
+  if (r.twin === "failed") return <div className="nd-alert"><span className="nd-alert__icon"><Warning weight="fill" /></span><span className="nd-alert__text">{t("lk.redrawFailed", { first: name, why: r.why || "—" })}</span></div>;
+  return null;
 }
 
 function Facts({ rows }: { rows: [string, React.ReactNode][] }) {

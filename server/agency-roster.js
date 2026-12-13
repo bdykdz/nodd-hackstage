@@ -6,15 +6,17 @@
 // its own. A changed line is a new line in its place (the old one is kept, marked removed): nothing is overwritten.
 import { all, insert, newId, now, one, update } from "./db.js";
 import { E } from "./i18n.js";
-import { SECTIONS, consentsOf, loadTalent, readiness, facePhoto } from "./talents.js";
+import { SECTIONS, consentsOf, loadTalent, readiness } from "./talents.js";
 import { enqueue, jobView } from "./jobs.js";
 import { packageList, packageReady, readProfile } from "./tiktok.js";
 import { pipelineOf, quoteOf } from "./tiktok-pipeline.js";
 import { autoTwinOf } from "./autotwin.js";
 import { onboardingOf } from "./onboarding.js";
 import { looksView } from "./looks.js";
+import { framesView, profileFrame, vaulted } from "./frames.js";
+import { redrawView } from "./redraw.js";
 
-const photo = facePhoto;
+const photo = profileFrame; // after vault setup: frame 1 (the face) of the main twin (server/frames.js); before, the photo shown until now
 const pastOf = (t) => all(`SELECT a.id, a.title, b.name brand FROM activation_talents x JOIN activations a ON a.id=x.activation_id
   LEFT JOIN brands b ON b.id=a.brand_id WHERE x.talent_id=? ORDER BY a.created_at DESC`, t.id);
 
@@ -33,10 +35,12 @@ function creatorView(t) {
   const consent = t.origin === "real" ? consentsOf(t.id).filter((c) => c.active).map((c) => c.until).sort().at(-1) || null : null;
   return {
     ...rowOf(t), joined: t.created_at, origin: t.origin || null,
-    vaulted: !!t.setup_done_at || r.usable, // the creator finished their setup in the app (or is Ready another way): the page shows the twin, looks and rules instead of invite + setup
+    vaulted: vaulted(t), // the creator finished their setup in the app (or is Ready another way): the page shows the twin, looks and rules instead of invite + setup
     style, proposed: lines.filter((l) => l.status !== "confirmed").length,
     autoTwin: autoTwinOf(t.id),
-    looks: looksView(t, (id) => `/media/${id}`), // her looks, one sheet per outfit (server/looks.js), read only here
+    looks: looksView(t, (id) => `/media/${id}`), // her looks, one sheet per outfit (server/looks.js), read only here; each with its three frames
+    twinFrames: framesView(t.avatar_image_id, (id) => `/media/${id}`), // the main twin's three frames (profile, front, back): the page never shows the whole sheet
+    redraw: redrawView(t), // "Edit my twin" in the creator app: her twin being redrawn from new photos (server/redraw.js)
     reading: (() => { const j = readJob(t.id); return j && ["queued", "running"].includes(j.status) ? { status: j.status, paid: !!JSON.parse(j.payload || "{}").pipeline } : null; })(),
     onboarding: onboardingOf(t), // what the creator gave in the app (photos, recording) and where her twin and voice are
     tiktokProfile: (() => { try { return JSON.parse(one("SELECT profile FROM tiktok_profiles WHERE talent_id=?", t.id)?.profile || "null"); } catch { return null; } })(),

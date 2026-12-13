@@ -2,11 +2,14 @@
 // (C1.12: about 2 minutes reading a Romanian text, recorded here, or a recording or video she already has). Empty tiles open the camera or the library; a tile
 // shows a ring while it uploads (C1.10); a photo too small or too dark gets the bottom sheet (C1.11). "Make my twin" waits
 // for everything, then starts her twin and her voice by themselves and goes to notifications (C1.13).
+// The same screen is "Edit my twin" (edit): her face photos and her voice as they are, each one she changes kept aside until
+// she confirms; "Redraw my twin" says plainly what will be made again and what it costs, and one click starts it
+// (server/redraw.js), then the preparing screen.
 import { useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Camera, Check, Microphone, Pause, Play, UploadSimple, Warning } from "@phosphor-icons/react";
-import { capi, capiUpload, type Setup } from "../capi";
+import { ArrowsClockwise, Camera, Check, Microphone, Pause, Play, UploadSimple, Warning } from "@phosphor-icons/react";
+import { capi, capiUpload, type Setup, type TwinEdit } from "../capi";
 import { useT } from "../../i18n";
 import { Spinner } from "../../components/Spinner";
 import { Bottom, Screen, Sheet } from "../bits";
@@ -32,9 +35,11 @@ export async function preparePhoto(file: File): Promise<{ blob: Blob; preview: s
   return { blob, preview, problem: Math.min(w, h) < 480 ? "small" : lum < 45 ? "dark" : null };
 }
 
-export function Photos() {
+export function Photos({ edit = false }: { edit?: boolean }) {
   const { t, te } = useT(), nav = useNavigate(), qc = useQueryClient();
-  const q = useQuery({ queryKey: ["setup"], queryFn: () => capi<Setup>("GET", "/setup") });
+  const qk = edit ? ["twinEdit"] : ["setup"], base = edit ? "/twin/edit" : "/setup";
+  const q = useQuery({ queryKey: qk, queryFn: () => capi<Setup & Partial<TwinEdit>>("GET", base) });
+  const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState<Record<string, { p: number; preview: string }>>({});
   const [bad, setBad] = useState<Bad | null>(null), [naming, setNaming] = useState<{ blob: Blob; preview: string } | null>(null), [lookName, setLookName] = useState("");
   const voicePick = useRef<HTMLInputElement>(null), [upFile, setUpFile] = useState<File | null>(null);
@@ -48,8 +53,8 @@ export function Photos() {
     const k = slot === "look" ? `look_${Date.now()}` : slot;
     setBusy((b) => ({ ...b, [k]: { p: 0, preview } })); setErr(null);
     try {
-      const s = await capiUpload<Setup>(`/setup/photo?slot=${slot}${name ? `&name=${encodeURIComponent(name)}` : ""}`, blob, (p) => setBusy((b) => ({ ...b, [k]: { p, preview } })));
-      qc.setQueryData(["setup"], s);
+      const s = await capiUpload<Setup>(`${base}/photo?slot=${slot}${name ? `&name=${encodeURIComponent(name)}` : ""}`, blob, (p) => setBusy((b) => ({ ...b, [k]: { p, preview } })));
+      qc.setQueryData(qk, s);
     } catch (e) { setErr(te(e)); }
     finally { setBusy((b) => { const n = { ...b }; delete n[k]; return n; }); }
   };
@@ -63,7 +68,13 @@ export function Photos() {
     if (slot === "look") { setLookName(""); setNaming({ blob: p.blob, preview: p.preview }); return; }
     upload(slot, p.blob, p.preview);
   };
-  const remove = async (id: string) => { setMenu(null); try { qc.setQueryData(["setup"], await capi<Setup>("DELETE", `/setup/photo/${id}`)); } catch (e) { setErr(te(e)); } };
+  const remove = async (id: string) => { setMenu(null); try { qc.setQueryData(qk, await capi<Setup>("DELETE", `/setup/photo/${id}`)); } catch (e) { setErr(te(e)); } };
+  const redraw = async () => { // "Edit my twin": her one click
+    setMaking(true); setErr(null);
+    try { await capi("POST", "/twin/edit/confirm", {}); qc.removeQueries({ queryKey: ["twinEdit"] }); await qc.invalidateQueries({ queryKey: ["twin"] }); nav("/twin/edit/preparing", { replace: true }); }
+    catch (e) { setErr(te(e)); setMaking(false); setConfirm(false); }
+  };
+  const cancel = async () => { try { await capi("DELETE", "/twin/edit"); } catch { /* nothing was kept */ } qc.removeQueries({ queryKey: qk }); nav("/twin"); };
   const make = async () => {
     setMaking(true); setErr(null);
     try { await capi("POST", "/setup/done", {}); await qc.invalidateQueries({ queryKey: ["cme"] }); nav("/setup/notifications", { replace: true }); }
@@ -73,10 +84,16 @@ export function Photos() {
   const faces: [Slot, "front" | "left" | "right", string][] = [["face_front", "front", "c.ph.front"], ["face_left", "left", "c.ph.left"], ["face_right", "right", "c.ph.right"]];
   const looksBusy = Object.entries(busy).filter(([k]) => k.startsWith("look_"));
   const uploading = Object.keys(busy).length > 0;
-  const missing = d ? [...faces.filter(([, k]) => !d.face[k]).map(([, k]) => t(`c.ph.need.${k}`)), ...(d.looks.length ? [] : [t("c.ph.need.look")]), ...(d.voice ? [] : [t("c.ph.need.voice")])] : [];
+  const missing = d && !edit ? [...faces.filter(([, k]) => !d.face[k]).map(([, k]) => t(`c.ph.need.${k}`)), ...(d.looks.length ? [] : [t("c.ph.need.look")]), ...(d.voice ? [] : [t("c.ph.need.voice")])] : [];
+  const changed = !!d?.changed && Object.values(d.changed).some(Boolean);
   const lookNo = (d?.looks.length || 0) + looksBusy.length + 1;
   return (
-    <Screen bottom={<Bottom>
+    <Screen bottom={edit ? <Bottom>
+      {err ? <p className="caption m-0 text-center font-semibold text-expired" role="alert">{err}</p>
+        : <p className="caption m-0 text-center text-ink-muted">{d?.blocked ? t(d.blocked as never) : changed ? t("c.ed.ready") : t("c.ed.nothing")}</p>}
+      <button className="nd-btn nd-btn--primary nd-btn--block c-btn" onClick={() => setConfirm(true)} disabled={!d || !changed || !!d.blocked || uploading || making} data-edit="review"><ArrowsClockwise />{t("c.ed.review")}</button>
+      <button className="nd-btn nd-btn--ghost nd-btn--block c-btn" onClick={cancel} disabled={making}>{t(changed ? "c.ed.discard" : "c.ed.back")}</button>
+    </Bottom> : <Bottom>
       {err ? <p className="caption m-0 text-center font-semibold text-expired" role="alert">{err}</p>
         : missing.length > 0 && <p className="caption m-0 text-center text-ink-muted">{t("c.ph.still", { what: listOf(missing, t("c.ph.and")) })}</p>}
       <button className="nd-btn nd-btn--primary nd-btn--block c-btn" onClick={make} disabled={!d || missing.length > 0 || uploading || making}>{making && <Spinner />}{t("c.ph.make")}</button>
@@ -85,25 +102,26 @@ export function Photos() {
       <input ref={cam} type="file" accept="image/*" capture="user" hidden onChange={chosen} />
       <input ref={voicePick} type="file" accept={VOICE_ACCEPT} hidden data-testid="voice-file" onChange={(e) => { const f = e.target.files?.[0]; if (f) setUpFile(f); }} />
       <div className="c-pad flex flex-col gap-3 pt-10 pb-4">
-        <h1 className="display-l m-0">{t("c.ph.title")}</h1>
-        <p className="body-s m-0 text-ink-muted">{t("c.ph.sub")}</p>
+        <h1 className="display-l m-0">{t(edit ? "c.ed.title" : "c.ph.title")}</h1>
+        <p className="body-s m-0 text-ink-muted">{t(edit ? "c.ed.sub" : "c.ph.sub")}</p>
         <span className="overline mt-2 text-ink-muted">{t("c.ph.face")}</span>
         <div className="grid grid-cols-3 gap-2.5">
-          {faces.map(([slot, k, label]) => <Tile key={slot} label={t(label)} photo={d?.face[k]?.url} busy={busy[slot]} bad={bad?.slot === slot}
+          {faces.map(([slot, k, label]) => <Tile key={slot} label={t(label)} photo={d?.face[k]?.url} busy={busy[slot]} bad={bad?.slot === slot} fresh={!!d?.face[k]?.changed}
             onEmpty={() => open(slot)} onFilled={() => setMenu({ slot, id: d!.face[k]!.id, url: d!.face[k]!.url })} />)}
         </div>
-        <span className="overline mt-2 text-ink-muted">{t("c.ph.looks")}</span>
+        {edit ? <p className="caption m-0 text-ink-muted">{t("c.ed.looksNote")}</p> : <><span className="overline mt-2 text-ink-muted">{t("c.ph.looks")}</span>
         <div className="grid grid-cols-3 gap-2.5">
           {d?.looks.map((l, i) => <Tile key={l.id} label={l.name || t("c.ph.lookN", { n: i + 1 })} photo={l.url} onFilled={() => setMenu({ slot: "look", id: l.id, url: l.url })} />)}
           {looksBusy.map(([k, b]) => <Tile key={k} label={t("c.ph.uploading")} busy={b} />)}
           {(d?.looks.length || 0) + looksBusy.length < 6 && <Tile label={d?.looks.length ? t("c.ph.another") : t("c.ph.firstLook")} bad={bad?.slot === "look"} onEmpty={() => open("look")} />}
-        </div>
+        </div></>}
         <span className="overline mt-2 text-ink-muted">{t("c.ph.voice")}</span>
         <VoiceCard v={d?.voice || null} onRecord={() => setRec(true)} onUpload={pickVoice} />
       </div>
 
-      <Recorder open={rec} onClose={() => setRec(false)} onDone={(s) => qc.setQueryData(["setup"], s)} onUpload={pickVoice} />
-      <UploadVoice file={upFile} onClose={() => setUpFile(null)} onPick={pickVoice} onDone={(s) => qc.setQueryData(["setup"], s)} />
+      <Recorder open={rec} onClose={() => setRec(false)} onDone={(s) => qc.setQueryData(qk, s)} onUpload={pickVoice} path={`${base}/voice`} />
+      <UploadVoice file={upFile} onClose={() => setUpFile(null)} onPick={pickVoice} onDone={(s) => qc.setQueryData(qk, s)} path={`${base}/voice`} />
+      {edit && <ConfirmRedraw open={confirm} d={d} busy={making} onClose={() => setConfirm(false)} onGo={redraw} />}
 
       <Sheet open={!!bad} onClose={() => setBad(null)} title={t("c.ph.badTitle")} footer={<div className="flex flex-col gap-3 pt-4">
         <button className="nd-btn nd-btn--primary nd-btn--block c-btn" onClick={() => open(bad!.slot, true)}><Camera />{t("c.ph.retake")}</button>
@@ -140,7 +158,7 @@ export function Photos() {
 
 const listOf = (xs: string[], and: string) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} ${and} ${xs.at(-1)}`);
 
-function Tile({ label, photo, busy, bad, onEmpty, onFilled }: { label: string; photo?: string | null; busy?: { p: number; preview: string }; bad?: boolean; onEmpty?: () => void; onFilled?: () => void }) {
+function Tile({ label, photo, busy, bad, fresh, onEmpty, onFilled }: { label: string; photo?: string | null; busy?: { p: number; preview: string }; bad?: boolean; fresh?: boolean; onEmpty?: () => void; onFilled?: () => void }) {
   const { t } = useT();
   const src = busy?.preview || photo;
   return (
@@ -152,7 +170,8 @@ function Tile({ label, photo, busy, bad, onEmpty, onFilled }: { label: string; p
           : <span className="flex flex-col items-center gap-2"><Camera size={22} /><span className="caption font-semibold">{t("c.ph.add")}</span></span>}
         {!src && <span className="pointer-events-none absolute inset-0 rounded-[14px]" style={{ border: `1.5px dashed ${bad ? "var(--expired)" : "var(--ink-muted)"}` }} />}
         {busy && <Ring p={busy.p} />}
-        {photo && !busy && <span className="absolute top-2 right-2 flex h-6 w-6 items-center justify-center rounded-full bg-surface-dark text-ink-inverse"><Check size={14} weight="bold" /></span>}
+        {photo && !busy && !fresh && <span className="absolute top-2 right-2 flex h-6 w-6 items-center justify-center rounded-full bg-surface-dark text-ink-inverse"><Check size={14} weight="bold" /></span>}
+        {photo && !busy && fresh && <span className="caption absolute top-2 right-2 rounded-pill px-2 py-0.5 font-semibold" style={{ background: "var(--accent-soft)", color: "var(--ink)" }} data-fresh="1">{t("c.ed.new")}</span>}
         {bad && <span className="absolute top-2 right-2 flex h-6 w-6 items-center justify-center rounded-full bg-surface text-expired"><Warning size={14} weight="fill" /></span>}
       </button>
       <span className="caption truncate font-medium">{label}</span>
@@ -198,8 +217,31 @@ function VoiceCard({ v, onRecord, onUpload }: { v: Setup["voice"]; onRecord: () 
           <span className="caption text-ink-muted">{t(v.from === "upload" ? "c.up.done" : "c.ph.voiceDone", { len: clock(v.seconds || 0) })} · <button type="button" onClick={onRecord} className="caption cursor-pointer border-0 bg-transparent p-0 font-semibold text-ink underline">{t("c.rec.again")}</button> · <button type="button" onClick={onUpload} className="caption cursor-pointer border-0 bg-transparent p-0 font-semibold text-ink underline">{t("c.up.another")}</button></span>
         </span>
       </div>
+      {v.changed && <p className="caption m-0 font-semibold" data-fresh="1">{t("c.ed.newVoice")}</p>}
       {v.trimmedFrom != null && <p className="caption m-0 text-ink-muted">{t("c.up.trimmed", { len: clock(v.trimmedFrom), keep: clock(v.seconds || 180) })}</p>}
       {(v.seconds || 0) < 60 && <p className="caption m-0 text-ink-muted">{t("c.ph.voiceShortish")}</p>}
     </div>
+  );
+}
+
+/** Before her one click: what will be made again, what it costs, and that nothing is tried again by itself. */
+function ConfirmRedraw({ open, d, busy, onClose, onGo }: { open: boolean; d?: Setup & Partial<TwinEdit>; busy: boolean; onClose: () => void; onGo: () => void }) {
+  const { t } = useT();
+  const q = d?.quote;
+  if (!q) return null;
+  const usd = (n: number) => `$${n.toFixed(2)}`;
+  return (
+    <Sheet open={open} onClose={onClose} title={t("c.ed.confirmTitle")} footer={<div className="flex flex-col gap-3 pt-4">
+      <button className="nd-btn nd-btn--primary nd-btn--block c-btn" disabled={busy} onClick={onGo} data-edit="confirm">{busy ? <Spinner /> : <ArrowsClockwise />}{t("c.ed.go")}</button>
+      <button className="nd-btn nd-btn--outline nd-btn--block c-btn" disabled={busy} onClick={onClose}>{t("c.ed.notNow")}</button>
+    </div>}>
+      <ul className="m-0 flex list-none flex-col gap-3 p-0">
+        {q.photos && <li className="body-s"><strong className="label block pb-0.5">{t(q.looks ? "c.ed.whatTwinLooks" : "c.ed.whatTwin", { n: q.looks })}</strong>
+          <span className="text-ink-muted">{t("c.ed.costTwin", { claude: q.claude, per: usd(q.perSheet), usd: usd(q.usd), drawings: q.drawings })}</span></li>}
+        {q.voice && <li className="body-s"><strong className="label block pb-0.5">{t("c.ed.whatVoice")}</strong>
+          <span className="text-ink-muted">{t("c.ed.costVoice", { chars: q.sampleChars })}</span></li>}
+        <li className="body-s text-ink-muted">{t("c.ed.keep")}</li>
+      </ul>
+    </Sheet>
   );
 }

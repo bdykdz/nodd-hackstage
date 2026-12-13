@@ -4,7 +4,8 @@ import { all, db, getSetting, insert, newId, now, one } from "./db.js";
 import { askJSON } from "./claude.js";
 import { latestBrief, newBrief, startCheck } from "./activations.js";
 import { enqueue, jobView } from "./jobs.js";
-import { readiness, loadTalent, facePhoto, consentsOf } from "./talents.js";
+import { readiness, loadTalent, consentsOf } from "./talents.js";
+import { profileFrame } from "./frames.js";
 import "./match.js";
 import "./tiktok.js";
 import { campaignApi, scriptsOf } from "./agency-campaign.js";
@@ -27,7 +28,7 @@ const STAGES = ["Brief", "Match", "Scripts", "Videos", "Export", "Done"];
 function campaignOf(a) {
   const brand = one("SELECT name FROM brands WHERE id=?", a.brand_id);
   const brief = one("SELECT id FROM briefs WHERE activation_id=? ORDER BY version DESC LIMIT 1", a.id);
-  const talent = one("SELECT t.id, t.name, t.avatar_image_id, t.profile_image_id FROM activation_talents x JOIN talents t ON t.id=x.talent_id WHERE x.activation_id=? ORDER BY x.position LIMIT 1", a.id);
+  const talent = one("SELECT t.* FROM activation_talents x JOIN talents t ON t.id=x.talent_id WHERE x.activation_id=? ORDER BY x.position LIMIT 1", a.id);
   const scripts = one("SELECT status FROM script_runs WHERE activation_id=? ORDER BY created_at DESC LIMIT 1", a.id);
   // task: what the agency has to do next, as the Review tab says it (only when the campaign waits on them)
   let stage, detail, status, task = null;
@@ -52,7 +53,7 @@ function campaignOf(a) {
   else if (cs && talent && cs.stage !== "Match" && (cs.task || (cs.onlyIfIdle && !task))) [detail, status, task] = [cs.detail, cs.status, cs.task ?? task];
   return {
     id: a.id, name: a.title ? `${brand?.name} · ${a.title}` : brand?.name || "", title: a.title || null, brand: brand?.name || "",
-    creator: talent ? { id: talent.id, name: talent.name, photo: facePhoto(talent) } : null,
+    creator: talent ? { id: talent.id, name: talent.name, photo: profileFrame(talent) } : null,
     stage, detail, status, task, due: a.due || null, created_at: a.created_at,
   };
 }
@@ -82,7 +83,7 @@ export async function agencyApi(req, res, url, body, send) {
   }
   if (M === "POST" && p === "/brief/read") { send(res, 200, await readBrief(body?.text, L)); return true; }
   if (M === "GET" && p === "/creators") {
-    send(res, 200, { creators: all("SELECT id, name, handle, avatar_image_id, profile_image_id FROM talents WHERE withdrawn_at IS NULL ORDER BY name").map((t) => ({ id: t.id, name: t.name || "", handle: t.handle || null, photo: facePhoto(t) })) });
+    send(res, 200, { creators: all("SELECT * FROM talents WHERE withdrawn_at IS NULL ORDER BY name").map((t) => ({ id: t.id, name: t.name || "", handle: t.handle || null, photo: profileFrame(t) })) });
     return true;
   }
   { const out = rosterInviteApi(M, p, body, s, lang || "en"); if (out !== undefined) { send(res, 200, out); return true; } } // 2.07 the invite to join
@@ -206,12 +207,12 @@ function briefFacts(a) {
 /** 4.01–4.08: the campaign with its creator, the brief and its rule check, and the scripts. */
 function campaignView(a, L) {
   const b = latestBrief(a.id);
-  const t = one("SELECT t.id, t.name, t.handle, t.avatar_image_id, t.profile_image_id FROM activation_talents x JOIN talents t ON t.id=x.talent_id WHERE x.activation_id=? ORDER BY x.position LIMIT 1", a.id);
+  const t = one("SELECT t.* FROM activation_talents x JOIN talents t ON t.id=x.talent_id WHERE x.activation_id=? ORDER BY x.position LIMIT 1", a.id);
   const check = b && { status: b.check_status, ...(b.check_result ? JSON.parse(b.check_result) : {}) };
   const scripts = scriptsOf(a, L);
   return {
     campaign: campaignOf(a), brief: briefFacts(a), check, brand: campaignBrand(a),
-    creator: t ? { id: t.id, name: t.name, handle: t.handle || null, photo: facePhoto(t), consent: consentPills(t.id) } : null,
+    creator: t ? { id: t.id, name: t.name, handle: t.handle || null, photo: profileFrame(t), consent: consentPills(t.id) } : null,
     scripts, videos: videosOf(a, scripts, t?.name?.split(" ")[0] || ""), cap: getSetting("video.cap_usd"), // the total limit (all films); each video's own cap is on its row (filmCap) and its page
     exported: JSON.parse(one("SELECT exports FROM campaign_exports WHERE activation_id=? ORDER BY created_at DESC LIMIT 1", a.id)?.exports || "null"),
   };

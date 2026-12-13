@@ -24,6 +24,8 @@ import { fileForServe } from "./agency-brands.js";
 import { sessionOf } from "./auth.js";
 import { startWorker } from "./jobs.js";
 import { startLooks } from "./looks.js";
+import { startFrames } from "./frames.js";
+import { startRedraws } from "./redraw.js";
 import { agencyApi } from "./agency.js";
 import { authHandler } from "./auth.js";
 import { creatorApi } from "./creator.js";
@@ -97,7 +99,7 @@ const server = http.createServer(async (req, res) => {
       if (req.method === "POST" && url.pathname === "/api/clips/audio") return send(res, 200, await uploadAudioRef(req, url.searchParams.get("name"))); // raw bytes
       const up = req.method === "POST" && url.pathname.match(/^\/api\/activations\/([^/]+)\/videos$/);
       if (up) return send(res, 200, await uploadVideo(req, up[1], url.searchParams.get("name"), url.searchParams.get("song") ? "song" : "upload")); // raw bytes, streamed to disk
-      if (req.method === "POST" && /^\/api\/creator\/(setup\/(photo|voice)|looks)$/.test(url.pathname)) return send(res, 200, await creatorApi(req, url, null)); // her photo, her recording or a new look's outfit photo, raw bytes
+      if (req.method === "POST" && /^\/api\/creator\/(setup\/(photo|voice)|looks|twin\/edit\/(photo|voice))$/.test(url.pathname)) return send(res, 200, await creatorApi(req, url, null)); // her photo, her recording, a new look's outfit photo, or a new photo or recording for "Edit my twin": raw bytes
       const body = ["POST", "PATCH", "PUT"].includes(req.method) ? await readBody(req) : {};
       if (url.pathname.startsWith("/api/creator/")) { // the creator app: her session only, her own data only (server/creator.js)
         const out = await creatorApi(req, url, body);
@@ -174,4 +176,6 @@ server.listen(PORT, HOST, () => {
   startLive(); // after every module made its tables: the triggers that tell open pages what changed
   startWorker();
   startLooks(); // the looks made by themselves, and the backfill at start (server/looks.js)
+  startFrames(); // every twin sheet split into its three frames for display, and the backfill at start (server/frames.js)
+  startRedraws(); // "Edit my twin": the twin redrawn from her new photos, step by step (server/redraw.js)
 });

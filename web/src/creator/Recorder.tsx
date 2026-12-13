@@ -26,7 +26,7 @@ export function Bars({ levels, n = 40, color = "currentColor", played = -1 }: { 
 }
 
 type Phase = "idle" | "asking" | "recording" | "recorded" | "uploading" | "error";
-export function Recorder({ open, onClose, onDone, onUpload }: { open: boolean; onClose: () => void; onDone: (s: Setup) => void; onUpload?: () => void }) {
+export function Recorder({ open, onClose, onDone, onUpload, path = "/setup/voice" }: { open: boolean; onClose: () => void; onDone: (s: Setup) => void; onUpload?: () => void; path?: string }) {
   const { t, te } = useT();
   const [phase, setPhase] = useState<Phase>("idle"), [secs, setSecs] = useState(0), [levels, setLevels] = useState<number[]>([]);
   const [err, setErr] = useState<string | null>(null), [blob, setBlob] = useState<Blob | null>(null), [prog, setProg] = useState(0), [playing, setPlaying] = useState(false), [played, setPlayed] = useState(0);
@@ -95,7 +95,7 @@ export function Recorder({ open, onClose, onDone, onUpload }: { open: boolean; o
   const upload = async () => {
     if (!blob) return;
     stopPlay(); setPhase("uploading"); setProg(0);
-    try { const s = await capiUpload<Setup>("/setup/voice", blob, setProg); onDone(s); setPhase("idle"); setBlob(null); onClose(); }
+    try { const s = await capiUpload<Setup>(path, blob, setProg); onDone(s); setPhase("idle"); setBlob(null); onClose(); }
     catch (e) { setErr(te(e)); setPhase("recorded"); }
   };
   if (!open) return null;

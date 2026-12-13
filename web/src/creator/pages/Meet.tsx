@@ -12,7 +12,7 @@ import { Stage } from "../Stage";
 
 export function Meet() {
   const { t } = useT(), nav = useNavigate(), qc = useQueryClient(), me = useCMe(), reduce = useReducedMotion();
-  const q = useQuery({ queryKey: ["twin"], queryFn: () => capi<Twin>("GET", "/twin"), refetchInterval: (x) => (x.state.data?.voice?.state === "making" || x.state.data?.sample?.state === "making" ? 10000 : false) });
+  const q = useQuery({ queryKey: ["twin"], queryFn: () => capi<Twin>("GET", "/twin"), refetchInterval: (x) => (x.state.data?.voice?.state === "making" || x.state.data?.sample?.state === "making" || (!!x.state.data?.sheet && !x.state.data.frames) ? 10000 : false) });
   const [unlocked, setUnlocked] = useState(false);
   useEffect(() => { const id = setTimeout(() => setUnlocked(true), reduce ? 300 : 1800); return () => clearTimeout(id); }, [reduce]);
   const go = async () => {
@@ -38,7 +38,7 @@ export function Meet() {
   }
   return (
     <div className="nd c-app c-dark flex min-h-dvh flex-col" style={{ background: "#0B0C0E" }}>
-      <Stage sheet={d.sheet} alt={t("c.tw.alt", { name: d.name })} recording={d.recording?.url} sample={d.sample?.url}>
+      <Stage frames={d.frames} sheet={d.sheet} alt={t("c.tw.alt", { name: d.name })} recording={d.recording?.url} sample={d.sample?.url}>
         <div className="c-pad pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between" style={{ paddingTop: "calc(env(safe-area-inset-top) + 40px)" }}>
           <div><span className="overline" style={{ color: "#3A3B40" }}>{t("c.mt.over")}</span><h1 className="display-m m-0 mt-1" style={{ color: "#111214" }}>{t("c.mt.title")}</h1></div>
           <img src="/c/assets/nodd-symbol.svg" alt="nodd" className="h-8 w-8" />
@@ -51,7 +51,9 @@ export function Meet() {
         {d.voice?.state === "making" && <p className="body-s m-0" style={{ color: "#B9BAC2" }}>{t("c.tw.voiceMaking")}</p>}
         {!!d.looks.length && <>
           <span className="caption" style={{ color: "#B9BAC2" }}>{t("c.mt.looks", { n: d.looks.length })}</span>
-          <div className="flex gap-3">{d.looks.map((l, i) => <img key={l.id} src={l.url || undefined} alt={l.name || ""} title={l.name || ""} className="h-14 w-14 rounded-full object-cover" style={{ boxShadow: i === 0 ? "0 0 0 2px #0B0C0E, 0 0 0 4px #fff" : undefined }} />)}</div>
+          <div className="flex gap-3">{d.looks.map((l, i) => l.thumb /* the front of that look's sheet, never her own outfit photo */
+            ? <img key={l.id} src={l.thumb} alt={l.name || ""} title={l.name || ""} className="h-14 w-14 rounded-full object-cover" style={{ objectPosition: "50% 22%", background: "#D7D6D2", boxShadow: i === 0 ? "0 0 0 2px #0B0C0E, 0 0 0 4px #fff" : undefined }} />
+            : <span key={l.id} title={l.name || ""} className="flex h-14 w-14 items-center justify-center rounded-full" style={{ background: "#2A2C31", boxShadow: i === 0 ? "0 0 0 2px #0B0C0E, 0 0 0 4px #fff" : undefined }}><span className="c-spin h-5 w-5 rounded-full" style={{ border: "2px solid #5A5C63", borderTopColor: "#C9CDFB" }} /></span>)}</div>
         </>}
         <button className="nd-btn nd-btn--block c-btn mt-2" style={{ background: "#F4F3EF", color: "#111214" }} onClick={go}>{t(me.data?.setupDone ? "c.mt.toTwin" : "c.mt.rules")}<CaretRight weight="bold" /></button>
       </div>

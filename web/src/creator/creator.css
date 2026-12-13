@@ -30,3 +30,6 @@ body { position: fixed; inset: 0; -webkit-tap-highlight-color: transparent; }
 .c-pulse { animation: c-pulse 1.4s ease-in-out infinite; }
 @keyframes c-pulse { 50% { opacity: 0.45; } }
 @media (prefers-reduced-motion: reduce) { .c-pulse { animation: none; } }
+.c-spin { animation: c-spin 1.6s linear infinite; }
+@keyframes c-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .c-spin { animation: none; } }

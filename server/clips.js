@@ -862,7 +862,7 @@ on("GET", "/api/clips", async () => {
   let offered = [], modelError = null;
   try { offered = (await models()).map(limits); } catch (e) { modelError = e.message; }
   const talents = all("SELECT id, name, origin FROM talents WHERE withdrawn_at IS NULL ORDER BY name").map((t) => ({
-    ...t, images: all("SELECT id, kind, created_at FROM images WHERE talent_id=? ORDER BY created_at DESC", t.id) }));
+    ...t, images: all("SELECT id, kind, created_at FROM images WHERE talent_id=? AND kind IS NOT 'frame' ORDER BY created_at DESC", t.id) }));
   return {
     offered, modelError, keySet: !!process.env.HIGGSFIELD_API_KEY, keys: { higgsfield: !!process.env.HIGGSFIELD_API_KEY, openrouter: !!process.env.OPENROUTER_API_KEY }, cap: capOf(), committed: committed(),
     spent: committed(),

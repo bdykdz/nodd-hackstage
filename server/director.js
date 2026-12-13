@@ -546,7 +546,7 @@ on("GET", "/api/activations/:id/film", async ({ params }) => {
   const a = live("activations", params.id);
   let offered = [], modelError = null;
   try { offered = (await models()).map(limits); } catch (e) { modelError = e.message; }
-  const talents = talentsOf(a.id).map((t) => ({ id: t.id, name: t.name, images: all("SELECT id, kind, created_at FROM images WHERE talent_id=? ORDER BY created_at DESC", t.id) }));
+  const talents = talentsOf(a.id).map((t) => ({ id: t.id, name: t.name, images: all("SELECT id, kind, created_at FROM images WHERE talent_id=? AND kind IS NOT 'frame' ORDER BY created_at DESC", t.id) }));
   const cost = (id) => one("SELECT COALESCE(SUM(usd),0) usd FROM costs WHERE conversation_id=?", id).usd;
   const conversations = all("SELECT * FROM conversations WHERE activation_id=? AND kind='director' ORDER BY created_at DESC", a.id).map((c) => ({ ...convView(c), usd: cost(c.id) }));
   const films = all("SELECT * FROM films WHERE activation_id=? ORDER BY created_at DESC", a.id).map((f) => ({

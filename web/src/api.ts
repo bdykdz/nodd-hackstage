@@ -106,7 +106,11 @@ export type CreatorPage = RosterRow & {
   past: { id: string; brand: string; title: string }[];
   tiktokProfile: TikTokProfile | null;
   autoTwin: { state: "prompt" | "drawing" | "done" | "failed"; at: string; why: string | null } | null;
-  looks: { id: string; name: string | null; state: "waiting" | "making" | "ready" | "failed"; why: string | null; sheet: string | null; photo: string | null; url: string | null; main: boolean }[];
+  looks: { id: string; name: string | null; state: "waiting" | "making" | "ready" | "failed"; why: string | null; sheet: string | null; photo: string | null; url: string | null; main: boolean;
+    frames: string[] | null }[]; // frames: its sheet cut in three (profile, front, back), server/frames.js
+  twinFrames: string[] | null; // the main twin's three frames
+  redraw: { running: boolean; at: string; photos: boolean; voice: boolean; twin: "prompt" | "drawing" | "looks" | "done" | "failed" | null; why: string | null;
+    voiceState: "making" | "done" | "failed" | null; looks: { done: number; of: number; failed: number } | null; percent: number } | null; // "Edit my twin" (server/redraw.js)
   reading: { status: string; paid: boolean } | null; // reading their TikTok (2.05) still going
   vaulted: boolean;
   onboarding: { photos: { slot: string; name: string | null; url: string }[]; recording: { url: string; seconds: number | null; from: "recorded" | "upload"; trimmedFrom: number | null } | null; done: string | null;
