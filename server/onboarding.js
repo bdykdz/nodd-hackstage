@@ -203,7 +203,7 @@ export async function setupApi(req, t, M, p, body, url, hold) {
     const voice = await autoVoice(one("SELECT * FROM talents WHERE id=?", t.id), rec.audio_id, hold);
     return { ok: true, twin: twin || "started", voice: voice || "started", progress: progressOf(one("SELECT * FROM talents WHERE id=?", t.id)) };
   }
-  if (p === "/setup/notify" && M === "POST") { // C1.13–C1.15: what the phone answered (push sending isn't wired yet)
+  if (p === "/setup/notify" && M === "POST") { // C1.13–C1.15: what the phone answered (the push subscription itself: /push/subscribe, server/push.js)
     const choice = ["granted", "denied", "unsupported", "later"].includes(body?.choice) ? body.choice : "later";
     update("talents", t.id, { notify_at: now(), notify_choice: choice, updated_at: now() });
     return { ok: true, choice };

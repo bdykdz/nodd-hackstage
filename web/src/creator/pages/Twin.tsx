@@ -5,7 +5,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { Microphone, ShieldCheck } from "@phosphor-icons/react";
+import { Bell, Microphone, ShieldCheck } from "@phosphor-icons/react";
 import { capi, type Twin as TwinT } from "../capi";
 import { useT } from "../../i18n";
 import { LangSwitch, TabBar } from "../bits";
@@ -47,6 +47,7 @@ export function Twin() {
         <VoiceRow d={d} />
         <div className="flex items-center gap-3">
           <Link to="/twin/consent" className="body-s inline-flex items-center gap-2 rounded-pill px-4 py-2.5 font-semibold text-white no-underline" style={{ background: "#1C1D21" }}><ShieldCheck size={18} />{t("c.tw.consent")}</Link>
+          <Link to="/settings/notifications" aria-label={t("c.ns.title")} title={t("c.ns.title")} className="inline-flex h-10 w-10 items-center justify-center rounded-full text-white no-underline" style={{ background: "#1C1D21" }}><Bell size={18} /></Link>
           <span className="ml-auto [&_div]:bg-[#1C1D21]"><LangSwitch signedIn /></span>
         </div>
         <TabBar />

@@ -72,7 +72,7 @@ Before tonight: **nothing** (`/c` and `/c/*` answered 404 "Not here yet"). "Toni
 | C1.07 Sign in · email not found | missing | done | creator/pages/SignIn.tsx |
 | C1.08 Consent, hold to agree | missing | done | creator/pages/Consent.tsx (the record names anthropic, openai, higgsfield, elevenlabs, as the 4th promise says; an older hold without ElevenLabs is asked again) |
 | C1.09–C1.12 Photos and voice | missing | done 2026-12-13: face ×3, outfits (named looks, up to 6), upload ring, a first quality check on the phone (too small / too dark → C1.11 sheet), the voice recorded in the browser (2:00 asked, at least 0:10 = ElevenLabs' minimum, a Romanian text to read, timer, listen, record again, upload) or a file she already has (audio or a video with sound, listened to first; past 3:00 only the first 3:00 kept, and she's told) | creator/pages/Photos.tsx, creator/Recorder.tsx, creator/readText.ts, server/onboarding.js |
-| C1.13–C1.15 Notifications | missing | done as screens: the real permission ask, the answer recorded; **push sending isn't wired** (no service worker / VAPID) | creator/pages/Notify.tsx |
+| C1.13–C1.15 Notifications | missing | done as screens: the real permission ask, the answer recorded; **2026-12-13: push wired** (service worker, VAPID, subscribe on "Turn on", iPhone-not-installed said plainly) | creator/pages/Notify.tsx, web/src/push.ts, server/push.js |
 | C1.16 Twin being prepared | missing | done: live from the real steps (face prompt, voice clone, sheet n of 2, ready), failures said plainly | creator/pages/Preparing.tsx |
 | C1.17–C1.19 Meet your twin | missing | done: unlock ring, the sheet on the stage, her looks, "Tap to hear your voice" plays a short line made by itself in her new ElevenLabs voice (eleven_v4, ~100 characters), her recording until then (no hello clip, no word captions) | creator/pages/Meet.tsx, creator/Stage.tsx |
 | C1.20 Set your rules | missing | done (same component as C3.08, "Finish setup") | creator/pages/Rules.tsx |
@@ -109,7 +109,7 @@ Before tonight: **nothing** (`/c` and `/c/*` answered 404 "Not here yet"). "Toni
 | H Export and done | done | export still uses the agency's approval alone; her video answer is stored and shown, not yet required for export (question for the owner) |
 | I The vault | missing → partly | My twin (still), consent, rules, usage; looks, kill switch missing |
 | J Queues | partly | Review done; creator Approvals built tonight |
-| K Notifications and messages | missing | sign-in code email exists; invite email built (not sent tonight); no push, no request emails |
+| K Notifications and messages | missing → mostly | 2026-12-13: Web Push for both apps, every event in section K plus the agency's (server/notify.js), an inbox per person, mute; no request emails (the owner: no emails) |
 
 ## Capabilities (docs/05)
 
@@ -123,10 +123,22 @@ Before tonight: **nothing** (`/c` and `/c/*` answered 404 "Not here yet"). "Toni
 | 6 | Video generation | yes: Higgsfield (Seedance 2.5) through the producer, voice lines re-read by ElevenLabs, auto edit, export | clips.js, higgsfield.js, producer.js, autoedit.js, edits.js |
 | 7 | Sign-in | agency yes; creators built tonight (same Better Auth, emails on talents.email) | server/auth.js |
 | 8 | Email | sign-in code yes (Resend); invite built tonight (not sent tonight); request messages no | server/mail.js |
-| 9 | Push notifications | no | |
+| 9 | Push notifications | yes (2026-12-13): Web Push with VAPID (`web-push`), both PWAs, inbox + mute; fake sender in tests | server/push.js, server/notify.js, web/public{,-c}/sw.js, web/src/push.ts |
 | 10 | Export, labels, audit | yes (visible "Generat cu AI" label, audit log); no C2PA, no paid-partnership tag | edits.js, agency-videos.js |
 | 11 | Private storage of her media | partly: files need the agency session from outside; tonight the creator gets only her own pictures and films through /api/creator/ | server/index.js, server/creator.js |
 | — | Voice (her voice for lines) | yes, ElevenLabs (eleven_v4 readings, voice changer, instant clone); her voice is cloned by itself from her 2-minute app recording (0 credits) and set as her talent voice | voice.js (autoVoice), onboarding.js |
+
+## Push notifications (2026-12-13, the owner's ask; not in the handover's screens)
+
+| Piece | State | Where | Notes |
+|---|---|---|---|
+| Creator: C1.13 asks, subscribes this phone | done | creator/pages/Notify.tsx | iPhone in a tab: plain note + "How to add Nodd" |
+| Creator: Settings · Notifications (switch, pause all, per kind, recent) | done (not drawn) | creator/pages/NotifySettings.tsx, the bell on C3.01 | built in the DS (nd-card, nd-switch) |
+| Agency: bell with the inbox | done (not drawn) | components/Notifications.tsx (InboxBell) | 10-messages.md said no staff messages; the owner asked for them |
+| Agency: user menu, turn on / off, pause, per kind | done (not drawn) | components/Notifications.tsx (UserMenu) | the avatar opens it |
+| Agency app installable (manifest, icons) | done | web/public/manifest.webmanifest | needed for push on iPad/iPhone |
+| Events (creator 11, agency 16 kinds) | done | server/notify.js | look events fire from looks.js once that branch is merged |
+| Email fallback when push is off | missing | | the owner: no emails |
 
 ## After the merge (screens that need files other agents own tonight)
 

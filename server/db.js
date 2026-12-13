@@ -228,8 +228,12 @@ export function update(table, id, fields) {
   run(`UPDATE ${table} SET ${keys.map((k) => `${k}=?`).join(",")} WHERE id=?`,
     ...keys.map((k) => (fields[k] === undefined ? null : fields[k])), id);
 }
+const eventHooks = [];
+/** Code that wants to know when something is logged (server/notify.js: push notifications). A hook never breaks the caller. */
+export const onEvent = (fn) => { eventHooks.push(fn); };
 export function logEvent(talentId, kind, detail = {}) {
   insert("events", { id: newId("ev"), talent_id: talentId, at: now(), kind, detail: JSON.stringify(detail) });
+  for (const f of eventHooks) try { f(talentId, kind, detail); } catch (e) { console.error(`event hook (${kind}): ${e.message}`); }
 }
 
 export const getSetting = (key) => { const r = one("SELECT value FROM settings WHERE key=?", key); return r ? JSON.parse(r.value) : null; };

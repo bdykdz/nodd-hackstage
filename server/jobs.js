@@ -55,11 +55,17 @@ async function runJob(job) {
   try {
     const result = await HANDLERS[job.kind](JSON.parse(job.payload), job);
     update("jobs", job.id, { status: "done", result: JSON.stringify(result ?? {}), error: null, finished_at: now() });
+    ended(job, "done", result);
   } catch (e) {
     console.error(`job ${job.id} (${job.kind}) failed:`, e.message);
     update("jobs", job.id, { status: "failed", error: e.message, finished_at: now() });
+    ended(job, "failed", null);
   }
 }
+const endHooks = [];
+/** Code that wants to know when a job has finished (server/notify.js: push notifications). A hook never breaks the worker. */
+export const onJobEnd = (fn) => { endHooks.push(fn); };
+function ended(job, status, result) { for (const f of endHooks) try { f(job, status, result); } catch (e) { console.error(`job end hook (${job.kind}): ${e.message}`); } }
 
 /** Picture of the talent, as a Claude image block, only if consent allows and the hash matches. */
 function talentPictures(t, ids) {
