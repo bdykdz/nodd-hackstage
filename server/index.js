@@ -23,11 +23,13 @@ import { sessionOf } from "./auth.js";
 import { startWorker } from "./jobs.js";
 import { agencyApi } from "./agency.js";
 import { authHandler } from "./auth.js";
+import { creatorApi } from "./creator.js";
 
 const PUBLIC = path.join(ROOT, "public");
 const WEB = path.join(ROOT, "web", "dist"); // the agency app (npm run build in web/), served at /app
+const WEB_C = path.join(ROOT, "web", "dist-c"); // the creator app (built with it), served at /c, open past Cloudflare Access
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml",
-  ".png": "image/png", ".jpg": "image/jpeg", ".woff2": "font/woff2", ".json": "application/json; charset=utf-8" };
+  ".png": "image/png", ".jpg": "image/jpeg", ".woff2": "font/woff2", ".json": "application/json; charset=utf-8", ".webmanifest": "application/manifest+json", ".webp": "image/webp", ".ico": "image/x-icon" };
 
 function send(res, status, body, type = "application/json; charset=utf-8") {
   res.writeHead(status, { "content-type": type, "cache-control": "no-store" });
@@ -89,6 +91,12 @@ const server = http.createServer(async (req, res) => {
       const up = req.method === "POST" && url.pathname.match(/^\/api\/activations\/([^/]+)\/videos$/);
       if (up) return send(res, 200, await uploadVideo(req, up[1], url.searchParams.get("name"), url.searchParams.get("song") ? "song" : "upload")); // raw bytes, streamed to disk
       const body = ["POST", "PATCH", "PUT"].includes(req.method) ? await readBody(req) : {};
+      if (url.pathname.startsWith("/api/creator/")) { // the creator app: her session only, her own data only (server/creator.js)
+        const out = await creatorApi(req, url, body);
+        if (out?.__file) return sendFile(req, res, out.__file);
+        if (out?.__image) { res.writeHead(200, { "content-type": out.__image.mime, "cache-control": "private, max-age=3600" }); return res.end(out.__image.buf); }
+        return send(res, 200, out);
+      }
       if (await agencyApi(req, res, url, body, send)) return;
       return send(res, 200, await handleApi(req, url, body));
     }
@@ -120,12 +128,13 @@ const server = http.createServer(async (req, res) => {
     const am = url.pathname.match(/^\/a\/([a-f0-9]{48})(?:\/(film|approved))?$/);
     if (am && am[2]) return sendFile(req, res, approvalFile(am[1], am[2]));
     if (am) return send(res, 200, fs.readFileSync(path.join(PUBLIC, "approve.html")), TYPES[".html"]);
-    // /c/ is open past Cloudflare Access (the creators' bypass): nothing is served there until the creator app exists
-    if (url.pathname === "/c" || url.pathname.startsWith("/c/")) return send(res, 404, "Not here yet.", "text/plain; charset=utf-8");
-    if (url.pathname === "/app" || url.pathname.startsWith("/app/")) { // the agency app: its files, else its index.html (client-side routes)
-      let f = path.normalize(path.join(WEB, url.pathname.slice(4) || "/"));
-      if (!f.startsWith(WEB) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) f = path.join(WEB, "index.html");
-      if (!fs.existsSync(f)) return send(res, 503, "The agency app isn't built yet (cd web && npm run build).", "text/plain; charset=utf-8");
+    // the creator app at /c (open past Cloudflare Access: the creators' bypass) and the agency app at /app: their files, else index.html (client-side routes)
+    const appRoot = url.pathname === "/c" || url.pathname.startsWith("/c/") ? WEB_C : url.pathname === "/app" || url.pathname.startsWith("/app/") ? WEB : null;
+    if (appRoot) {
+      const prefix = appRoot === WEB_C ? 2 : 4;
+      let f = path.normalize(path.join(appRoot, url.pathname.slice(prefix) || "/"));
+      if (!(f === appRoot || f.startsWith(appRoot + path.sep)) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) f = path.join(appRoot, "index.html");
+      if (!fs.existsSync(f)) return send(res, 503, "The app isn't built yet (cd web && npx vite build).", "text/plain; charset=utf-8");
       const hashed = /\/assets\/.+-[A-Za-z0-9_-]{8,}\.(js|css)$/.test(f);
       res.writeHead(200, { "content-type": TYPES[path.extname(f)] || "application/octet-stream", "cache-control": hashed ? "public, max-age=31536000, immutable" : "no-store" });
       return res.end(fs.readFileSync(f));

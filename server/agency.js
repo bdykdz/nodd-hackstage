@@ -13,6 +13,7 @@ import { videoStage, videosApi, videosOf } from "./agency-videos.js";
 import { httpError } from "./media.js";
 import { sessionOf } from "./auth.js";
 import { E, LANGS, T, langOf, setLang } from "./i18n.js";
+import { campaignCreatorApi, campaignInviteView, canSignIn, creatorStage, declinedOn, inviteToCampaign, rosterInviteApi } from "./creator.js";
 
 db.exec("DROP TABLE IF EXISTS agency_codes; DROP TABLE IF EXISTS agency_sessions;"); // the first sign-in, before Better Auth
 
@@ -43,6 +44,9 @@ function campaignOf(a) {
   }
   else if (scripts?.status === "failed") [stage, detail, status, task] = ["Scripts", T("st.scriptsStopped"), "review", T("task.writeAgain")];
   else [stage, detail, status, task] = ["Scripts", T("st.noScripts"), "review", T("task.write")];
+  const cs = creatorStage(a); // the creator app's side: an invite waiting or declined, her requests, things waiting on her
+  if (cs && !talent && cs.stage === "Match") [stage, detail, status, task] = [cs.stage, cs.detail, cs.status, cs.task];
+  else if (cs && talent && cs.stage !== "Match" && (cs.task || (cs.onlyIfIdle && !task))) [detail, status, task] = [cs.detail, cs.status, cs.task ?? task];
   return {
     id: a.id, name: a.title ? `${brand?.name} · ${a.title}` : brand?.name || "", title: a.title || null, brand: brand?.name || "",
     creator: talent ? { id: talent.id, name: talent.name, photo: facePhoto(talent) } : null,
@@ -76,6 +80,7 @@ export async function agencyApi(req, res, url, body, send) {
     send(res, 200, { creators: all("SELECT id, name, handle, avatar_image_id, profile_image_id FROM talents WHERE withdrawn_at IS NULL ORDER BY name").map((t) => ({ id: t.id, name: t.name || "", handle: t.handle || null, photo: facePhoto(t) })) });
     return true;
   }
+  { const out = rosterInviteApi(M, p, body, s, lang || "en"); if (out !== undefined) { send(res, 200, out); return true; } } // 2.07 the invite to join
   if (p === "/roster" || p.startsWith("/roster/")) { const out = await rosterApi(M, p, body, L, lang); if (out !== undefined) { send(res, 200, out); return true; } }
   if (M === "POST" && p === "/campaigns") { send(res, 200, createCampaign(body || {}, L)); return true; }
   const mm = p.match(/^\/campaigns\/([\w-]+)\/(match|pick)$/);
@@ -91,6 +96,8 @@ export async function agencyApi(req, res, url, body, send) {
     const a = one("SELECT * FROM activations WHERE id=?", cm[1]);
     if (!a) throw E(404, "err.noCampaign", {}, "No such campaign.");
     if (M === "GET" && !cm[2]) { send(res, 200, campaignView(a, L)); return true; }
+    const cc = campaignCreatorApi(a, M, cm[2] || "", body); // the creator app's side: invite, scripts sent, her answers
+    if (cc !== undefined) { send(res, 200, cc); return true; }
     const v = videosApi(a, M, cm[2] || "", body, () => { const t = one("SELECT t.name FROM activation_talents x JOIN talents t ON t.id=x.talent_id WHERE x.activation_id=? ORDER BY x.position LIMIT 1", a.id); return { scripts: scriptsOf(a), who: t?.name?.split(" ")[0] || "" }; });
     if (v !== undefined) { send(res, 200, v); return true; }
     const out = campaignApi(a, M, cm[2] || "", body, L);
@@ -180,6 +187,7 @@ function matchView(a) {
     campaign: campaignOf(a), picked: picked || null,
     brief: briefFacts(a),
     job: j ? { id: j.id, status: j.status, steps: Array.isArray(j.live) ? j.live : [], result: j.result, error: j.error } : null,
+    invite: campaignInviteView(a.id), declined: declinedOn(a.id), // 4.01 / 4.02
   };
 }
 /** Invite (for now: pick). Creators can't sign in to Nodd yet, so the pick takes effect at once and the rule check runs with them.
@@ -195,6 +203,7 @@ function pick(a, talentId, manual = false) {
   } else if (!list.some((c) => c.id === talentId)) throw E(400, "err.fromShortlist", {}, "Pick a creator from the shortlist.");
   const t = loadTalent(talentId);
   if (!readiness(t).usable) throw E(409, "err.notReady", { name: t.name }, `${t.name} isn't ready any more; find creators again.`);
+  if (canSignIn(t)) { inviteToCampaign(a, t); return { ok: true, invited: true }; } // she answers in the creator app (C2.02); 4.01 meanwhile
   insert("activation_talents", { activation_id: a.id, talent_id: t.id, position: 0 });
   db.prepare("UPDATE activations SET updated_at=? WHERE id=?").run(now(), a.id);
   startCheck(latestBrief(a.id));

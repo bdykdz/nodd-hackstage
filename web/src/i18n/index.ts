@@ -3,11 +3,13 @@
 import { useSyncExternalStore } from "react";
 import { en, type Dict } from "./en";
 import { ro } from "./ro";
+import { creatorEn } from "./creator.en";
+import { creatorRo } from "./creator.ro";
 import { ApiError } from "../api";
 
 export type Lang = "en" | "ro";
 export const LANGS: { id: Lang; label: string }[] = [{ id: "en", label: "English" }, { id: "ro", label: "Română" }];
-const DICTS: Record<Lang, Dict> = { en, ro };
+const DICTS: Record<Lang, Dict> = { en: { ...en, ...creatorEn }, ro: { ...ro, ...creatorRo } }; // the creator app's words (and the agency's about creators) live in creator.*.ts
 const KEY = "nodd.lang";
 
 let current: Lang = (() => {
@@ -50,7 +52,7 @@ function translate(lang: Lang, key: string, v0: Vars = {}): string {
   if (key === "raw") return String(v0.text ?? "");
   const v: Vars = {}; // a value that is itself a code (e.g. the reason inside "Left out X: …") is put into words first
   for (const [k, x] of Object.entries(v0)) v[k] = x && typeof x === "object" && "k" in (x as object) ? translate(lang, (x as Code).k, (x as Code).v) : x;
-  const e = (DICTS[lang] as Record<string, Entry>)[key] ?? (en as Record<string, Entry>)[key];
+  const e = (DICTS[lang] as Record<string, Entry>)[key] ?? (DICTS.en as Record<string, Entry>)[key];
   if (e == null) return key;
   const h = helpers(lang);
   let s: string;

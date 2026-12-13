@@ -24,6 +24,8 @@ CREATE TABLE IF NOT EXISTS campaign_exports( -- 5.08: the videos the agency chos
   id TEXT PRIMARY KEY, activation_id TEXT NOT NULL, exports TEXT NOT NULL, created_at TEXT NOT NULL);
 `);
 
+if (!db.prepare("PRAGMA table_info(video_requests)").all().some((c) => c.name === "by")) db.exec("ALTER TABLE video_requests ADD COLUMN by TEXT"); // 'creator': her approval of the script started it
+
 // Busy: a video being made, or waiting on something it asked (a failed one holds nothing; "Go on" checks again).
 const OPEN = "status IN ('running','stopped','paused') AND phase <> 'done'";
 const runOf = (r) => ({ ...r, options: JSON.parse(r.options || "{}"), state: JSON.parse(r.state || "{}") });
@@ -44,6 +46,7 @@ function startNext(aid) {
     state: JSON.stringify({ treatment_conv: q.conversation_id, treatment_id: t.id, scripts: sr?.id || null, request: q.id }), created_at: now(), updated_at: now() });
   insert("producer_steps", { id: newId("pst"), run_id: run.id, at: now(), step: "start", action: q.test ? "test video" : "make the video",
     why: q.test ? "A test video, by the agency's click: test cards, a made-up film, nothing bought."
+      : q.by === "creator" ? `By the creator's approval of this script (version ${t.version}), which the agency had approved and sent (the owner's decision, 2026-12-12): her approval buys this film (the video and her readings), at most the cap${capUsd() != null ? ` ($${capUsd()})` : ""}; the voice allowance still holds.`
       : `By the agency's click on “Make the video” for this approved script (version ${t.version}): that click buys this film (the video and the creator's readings), at most the cap${capUsd() != null ? ` ($${capUsd()})` : ""}; the voice allowance still holds.`, detail: null });
   update("video_requests", q.id, { run_id: run.id, started_at: now() });
   enqueue("producer", null, { runId: run.id }, aid);
@@ -79,7 +82,7 @@ function stopOf(r) {
   return null;
 }
 const answerOf = (runId) => one("SELECT * FROM video_answers WHERE run_id=? ORDER BY created_at DESC LIMIT 1", runId);
-function exportOf(r) {
+export function exportOf(r) {
   const id = r.state.edit?.export;
   const x = id && one("SELECT id, status, file, checks, probe, created_at FROM exports WHERE id=?", id);
   if (!x || x.status !== "done") return null;
@@ -184,7 +187,7 @@ export function videosApi(a, M, rest, body, ctx) {
     if (one("SELECT 1 FROM video_requests WHERE activation_id=? AND conversation_id=? AND run_id IS NULL", a.id, s.conversation)) throw E(409, "err.videoWaiting", {}, "This video is already waiting its turn.");
     const open = runsOf(a.id, s.conversation).find((r) => ["running", "stopped", "paused", "failed"].includes(r.status) && r.phase !== "done");
     if (open) throw E(409, "err.videoOpen", {}, "This script's video isn't finished; go on with it or end it first.");
-    insert("video_requests", { id: newId("vrq"), activation_id: a.id, conversation_id: s.conversation, treatment_id: s.approved.id, test: body?.test ? 1 : 0, created_at: now() });
+    insert("video_requests", { id: newId("vrq"), activation_id: a.id, conversation_id: s.conversation, treatment_id: s.approved.id, test: body?.test ? 1 : 0, by: body?.by === "creator" ? "creator" : null, created_at: now() });
     startNext(a.id);
     return { ok: true };
   }

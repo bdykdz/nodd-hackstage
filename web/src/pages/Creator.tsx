@@ -13,6 +13,7 @@ import { Face, ReadyBadge } from "./Roster";
 import { first } from "./Campaign";
 import { compact } from "./AddCreator";
 import { useT } from "../i18n";
+import { CreatorInvite } from "../components/CreatorInvite";
 
 export function Creator() {
   const { id = "" } = useParams(), qc = useQueryClient(), { t, te, dayMonth, dayMonthYear, lang } = useT();
@@ -83,6 +84,7 @@ export function Creator() {
           </section>
 
           <section className="flex min-w-0 flex-[1_1_520px] flex-col gap-6 p-8">
+            <CreatorInvite id={d.id} name={d.name} />
             {!d.ready && (
               <div className="nd-card flex flex-col gap-4 p-6">
                 <span className="label">{t("creator.setupTitle")}</span>
