@@ -74,12 +74,13 @@ def ramp(n):
     return np.sin(np.linspace(0, np.pi / 2, n)) ** 2 if n > 0 else np.zeros(0)
 
 
-def room_tone(orig, sr, a, b, at):
-    """The quiet background next to the stretch: a 0.4 s window (yours, or the quietest within 3 s each side)."""
+def room_tone(orig, sr, a, b, at, spans=None):
+    """The quiet background next to the stretch: a 0.4 s window (yours, or the quietest within 3 s each side).
+    Yours may sit between two stretches (e.g. a pause between two lines of the same shot), as long as it touches none."""
     L = int(sr * 0.4)
     if at is not None:
         s = int(round(at * sr))
-        if s < 0 or s + L > len(orig) or (s < b and s + L > a): fail("The background you chose must be 0.4 s outside the stretch, inside the clip.")
+        if s < 0 or s + L > len(orig) or any(s < y and s + L > x for x, y in (spans or [(a, b)])): fail("The background you chose must be 0.4 s outside every stretch, inside the clip.")
         return s, "your choice"
     best = None
     step = int(sr * 0.05)
@@ -174,7 +175,7 @@ if J["job"] == "fix":
     out = orig.copy()
     rep = {"sample_rate": sr, "channels": ch, "codec_in": codec, "from": round(A / sr, 3), "to": round(B / sr, 3), "mode": J["mode"], "lines": []}
     if J["mode"] == "fill":  # the same room sound for every line: one 0.4 s of quiet background outside all the stretches
-        s0, why = room_tone(orig, sr, A, B, J.get("fill_at"))
+        s0, why = room_tone(orig, sr, A, B, J.get("fill_at"), spans)
         tone = orig[s0:s0 + int(sr * 0.4)]
         rep["fill"] = {"from": round(s0 / sr, 3), "to": round((s0 + len(tone)) / sr, 3), "why": why, "level_db": round(rms_db(tone), 1)}
     else:
