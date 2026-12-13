@@ -112,6 +112,13 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { "content-type": img.mime, "cache-control": "private, max-age=31536000, immutable" });
       return res.end(buf);
     }
+    const fo = url.pathname.match(/^\/fonts\/((?:SourceSans3|Liberation[A-Za-z]*)-[A-Za-z]+\.ttf)$/); // the overlay fonts (video editor): the same files for the preview and the render
+    if (fo) {
+      const f = path.join(fo[1].startsWith("SourceSans3") ? path.join(ROOT, "assets/fonts") : "/usr/share/fonts/truetype/liberation", fo[1]);
+      if (!fs.existsSync(f)) return send(res, 404, { error: "No such font." });
+      res.writeHead(200, { "content-type": "font/ttf", "cache-control": "public, max-age=86400" });
+      return res.end(fs.readFileSync(f));
+    }
     const fm = url.pathname.match(/^\/files\/((?:file|bas)_[a-f0-9]+)$/); // brand assets and campaign files (agency app)
     if (fm) {
       const { f, buf } = fileForServe(fm[1]);

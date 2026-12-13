@@ -17,7 +17,8 @@
   "homepage": "https://github.com/bdykdz/nodd-hackstage#readme",
   "dependencies": {
     "@anthropic-ai/sdk": "^1.20.0",
-    "better-auth": "^1.7.30"
+    "better-auth": "^1.7.30",
+    "playwright-core": "^1.66.0"
   },
   "private": true
 }

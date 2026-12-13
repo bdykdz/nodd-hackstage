@@ -58,7 +58,7 @@ export type BrandRow = { id: string; name: string; category: string | null; prod
 export type BrandPage = BrandRow & { restrictions: string | null; rules: string[]; past: { id: string; title: string | null; at: string; done: boolean }[] };
 /** The creator's consent records, read as pills (never from a script's prose). */
 export type Consent = { synthetic: true } | { synthetic: false; any: boolean; image: boolean; voice: boolean; until: string | null };
-export type Film = { id: string; url: string; at: string; seconds: number | null; label: boolean; required: { line: string; on: boolean }[]; safe: boolean; sound: boolean | null; stills: string[] };
+export type Film = { id: string; url: string; at: string; seconds: number | null; label: boolean; required: { line: string; on: boolean }[]; safe: boolean; sound: boolean | null; stills: string[]; edited?: boolean };
 export type Video = { id: string; n: number; test: boolean; status: string; phase: string; at: string; steps: Step[]; progress: Progress | null; live: Code | null;
   stop: (Code & { detail?: string | null; more?: string | null; retry?: boolean; answer?: boolean; ended?: boolean }) | null; film: Film | null; approved: boolean };
 export type VideoRow = { key: string; conversation: string; title: string; scriptApproved: { id: string; n: number } | null;

@@ -16,6 +16,7 @@ import { ScriptEditor } from "./pages/ScriptEditor";
 import { Export } from "./pages/Export";
 import { ScriptsSend } from "./pages/ScriptsSend";
 import { Brands, BrandPage } from "./pages/Brands";
+import { VideoEditor } from "./pages/VideoEditor";
 
 export function useMe() {
   const q = useQuery({ queryKey: ["me"], queryFn: () => api<Me>("GET", "/me"), staleTime: 60_000 });
@@ -44,6 +45,7 @@ export function App() {
       <Route path="/campaigns/:id/match" element={<Signed><Match /></Signed>} />
       <Route path="/campaigns/:id" element={<Signed><Campaign /></Signed>} />
       <Route path="/campaigns/:id/export" element={<Signed><Export /></Signed>} />
+      <Route path="/campaigns/:id/videos/:videoId/edit" element={<Signed><VideoEditor /></Signed>} />
       <Route path="/campaigns/:id/scripts" element={<Signed><ScriptsSend /></Signed>} />
       <Route path="/campaigns/:id/scripts/:conv" element={<Signed><ScriptEditor /></Signed>} />
       <Route path="/review" element={<Signed><Review /></Signed>} />

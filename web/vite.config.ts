@@ -14,5 +14,7 @@ const alsoCreator = (): Plugin => ({
 export default defineConfig({
   base: "/app/",
   plugins: [react(), tailwindcss(), alsoCreator()],
+  // render.html: the page the export opens in headless Chromium to draw the video editor's layers (server/overlay-render.js)
+  build: { rollupOptions: { input: { main: path.join(import.meta.dirname, "index.html"), render: path.join(import.meta.dirname, "render.html") } } },
   server: { port: 5317, proxy: { "/api": "http://127.0.0.1:4317", "/media": "http://127.0.0.1:4317" } },
 });

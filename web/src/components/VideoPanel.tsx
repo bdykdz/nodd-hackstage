@@ -1,5 +1,6 @@
 // 5.01 a video being made · 5.02 / 5.07 the agency's quality check · the start ("Make the video", which buys it, within the cap).
-// The film is the producer's export: the AI label in the first frame, the creator's voice, the edit. Nothing here edits it.
+// The film is the producer's export: the AI label in the first frame, the creator's voice, the edit. "Edit" opens it in the
+// video editor (pages/VideoEditor); an export made there becomes the film and comes back to this check.
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -87,6 +88,8 @@ export function VideoPanel({ cid, row, who, photo, cap }: { cid: string; row: Vi
               <video key={v.film.id} src={v.film.url} controls playsInline preload="metadata" className="block h-full w-full object-cover" poster={v.film.stills[0]} />
             </div>
             <span className="nd-ai-label self-start"><Sparkle weight="fill" />{t("v.madeWith", { name: who })}</span>
+            <Link className="nd-btn nd-btn--outline self-start" to={`/campaigns/${cid}/videos/${v.id}/edit?key=${encodeURIComponent(row.key)}`}><PencilSimple />{t("v.editIt")}</Link>
+            {v.film.edited && <span className="caption text-ink-muted">{t("v.editedNote")}</span>}
           </div>
           <div className="flex min-w-0 flex-[1_1_300px] flex-col gap-4">
             <ul className="m-0 flex list-none flex-col gap-2 p-0">

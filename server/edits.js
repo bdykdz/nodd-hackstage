@@ -27,6 +27,8 @@ import { OLD_SECTIONS, PROVIDERS, SECTIONS, loadTalent, sectionLabel, talentCont
 import { latestBrief, talentsOf } from "./activations.js";
 import { today } from "./dates.js";
 import { musicOf, musicRecord } from "./music.js";
+import { cleanEditor, heardAudio, shownLayers } from "./editor-spec.js";
+import { renderOverlayFrames } from "./overlay-render.js";
 
 export const VIDEO_DIR = path.join(DATA, "videos");
 const EXPORT_DIR = path.join(DATA, "exports");
@@ -229,6 +231,9 @@ export function cleanSpec(aid, s = {}) {
     if (slow < 1 || slow > 2) throw httpError(400, `Piece ${i + 1}: slow by 1 to 2 times (never stretch speech).`);
     if (slow !== 1) out.slow = slow;
     if (it.soften) out.soften = true;
+    const gain = r2(Number(it.gain) || 0); // the piece's own sound, in dB (the video editor)
+    if (gain < -60 || gain > 12) throw httpError(400, `Piece ${i + 1}: its sound level is −60 to +12 dB.`);
+    if (gain) out.gain = gain;
     return out;
   });
   const texts = (Array.isArray(s.texts) ? s.texts : []).slice(0, 60).map((t, i) => {
@@ -278,7 +283,8 @@ export function cleanSpec(aid, s = {}) {
   const music_in_film = musicOf(aid).kind === "scene"; // made by the video model with the voices; it can't be taken out
   let treatment_id = s.treatment_id || null;
   if (treatment_id && !one("SELECT 1 FROM treatments WHERE id=? AND activation_id=?", treatment_id, aid)) throw httpError(400, "That treatment isn't on this activation.");
-  return { spec: { size, fps, items, texts, music, music_in_film, treatment_id }, notices };
+  const editor = s.editor ? cleanEditor(aid, s.editor, null, sourceRow, notices) : null; // the video editor's layers and sound (server/editor-spec.js)
+  return { spec: { size, fps, items, texts, music, music_in_film, treatment_id, ...(editor ? { editor } : {}) }, notices };
 }
 /** How long a piece runs in the film: whole frames (the doc's join), slowed, plus any held frame. */
 export function pieceFrames(it, fps) {
@@ -306,7 +312,7 @@ function editJSON(e, v, extra = {}) {
   const spec = JSON.parse(v.spec);
   return JSON.stringify({ edit: e.name, edit_id: e.id, version: v.version, ...extra, size: spec.size, fps: spec.fps || DEFAULT_FPS, treatment_id: spec.treatment_id,
     pieces: spec.items, texts: spec.texts.map((t) => ({ ...t, font_file: path.basename(FONTS[t.font || TEXT_FONT].file) })), safe_area: safeFor(spec.size),
-    music: spec.music || null, music_in_film: !!spec.music_in_film }, null, 2);
+    music: spec.music || null, music_in_film: !!spec.music_in_film, ...(spec.editor ? { editor: spec.editor } : {}) }, null, 2);
 }
 export function newVersion(e, spec, fields) {
   const v = (one("SELECT MAX(version) n FROM edit_versions WHERE edit_id=?", e.id).n || 0) + 1;
@@ -440,12 +446,14 @@ on("POST", "/api/exports/:id/again", ({ params }) => { // a failed render: run t
 });
 
 /** The ffmpeg arguments for a spec: the doc's join(), then its overlay() for each text, then the label (no fade, no end). */
-export function ffmpegArgs(spec, inputs, overlays, labelsPng, out, music = null, cleanAudio = null) {
+export function ffmpegArgs(spec, inputs, overlays, labelsPng, out, music = null, cleanAudio = null, extra = {}) {
   const [W, H] = spec.size.split("x").map(Number);
   const fps = spec.fps || DEFAULT_FPS;
   const T = total(spec);
   const args = ["-y", "-v", "error"];
   const f = [];
+  let aoutName = "aout";
+  const renameAout = (n) => { aoutName = n; };
   spec.items.forEach((it, i) => {
     const { n, hold, d } = pieceFrames(it, fps);
     const k = it.slow || 1;
@@ -457,7 +465,7 @@ export function ffmpegArgs(spec, inputs, overlays, labelsPng, out, music = null,
     f.push(`[${i}:v:0]${v.join(",")},${pictureChain(it, W, H)},format=yuv420p[v${i}]`);
     const tail = `aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,apad,atrim=0:${d},afade=in:d=0.01,afade=out:st=${Math.max(0, d - 0.01)}:d=0.01[a${i}]`;
     f.push(inputs[i].probe.sound
-      ? `[${i}:a:0]atrim=${it.in}:${it.out},asetpts=PTS-STARTPTS,aresample=48000,${k !== 1 ? `atempo=${Math.round((1 / k) * 10000) / 10000},` : ""}${tail}`
+      ? `[${i}:a:0]atrim=${it.in}:${it.out},asetpts=PTS-STARTPTS,aresample=48000,${k !== 1 ? `atempo=${Math.round((1 / k) * 10000) / 10000},` : ""}${it.gain ? `volume=${it.gain}dB,` : ""}${tail}`
       : `anullsrc=r=48000:cl=stereo,${tail}`);
   });
   const N = spec.items.length;
@@ -472,15 +480,37 @@ export function ffmpegArgs(spec, inputs, overlays, labelsPng, out, music = null,
     f.push(`[${prev}][t${j}]overlay=x=${o.x}:y=${o.y}:enable='between(t,${o.start},${end})':eof_action=pass[o${j}]`);
     prev = `o${j}`; k++;
   });
+  if (extra.overlaySeq) { // the video editor's layers, drawn frame by frame by Chromium (server/overlay-render.js), transparent PNGs
+    args.push("-framerate", String(fps), "-start_number", "0", "-i", extra.overlaySeq);
+    f.push(`[${k}:v]format=rgba,setpts=N/(${fps}*TB)[ovl]`, `[${prev}][ovl]overlay=0:0:eof_action=pass:format=auto[ovo]`);
+    prev = "ovo"; k++;
+  }
   args.push("-loop", "1", "-framerate", String(fps), "-t", String(T), "-i", labelsPng);
   f.push(`[${prev}][${k}:v]overlay=0:0,format=yuv420p[vout]`); // the AI label: no fade, no enable — from the first frame to the last
   k++;
+  // the video editor's sound: the film's own sound level, then extra sound clips (each with its level and fades, at its time)
+  const ed = spec.editor;
+  if (ed && (ed.film?.muted || ed.film?.gain)) { f.push(`[aout]volume=${ed.film.muted ? 0 : `${ed.film.gain}dB`}[afg]`); renameAout("afg"); }
+  const clips = (extra.audio || []);
+  if (clips.length) {
+    const labels = [];
+    clips.forEach((c, j) => {
+      const len = r2(Math.min(c.out - c.in, Math.max(0.05, T - c.at)));
+      if (len <= 0 || c.at >= T) return;
+      args.push("-i", c.path);
+      const fi = Math.min(c.fade_in || 0, len / 2), fo = Math.min(c.fade_out || 0, len / 2);
+      f.push(`[${k}:a:0]atrim=${c.in}:${r2(c.in + len)},asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,volume=${c.gain || 0}dB`
+        + `${fi ? `,afade=in:d=${fi}` : ""}${fo ? `,afade=out:st=${r2(len - fo)}:d=${fo}` : ""},adelay=${Math.round(c.at * 1000)}:all=1,apad,atrim=0:${T}[ex${j}]`);
+      labels.push(`[ex${j}]`); k++;
+    });
+    if (labels.length) { f.push(`[${aoutName}]${labels.join("")}amix=inputs=${labels.length + 1}:duration=first:normalize=0[aed]`); renameAout("aed"); }
+  }
   // the music track (added in editing): its fragment, level and fades, placed at its time, lowered under the film's own sound
-  let amap = "[aout]";
+  let amap = `[${aoutName}]`;
   if (spec.music && music) {
     const m = spec.music, len = r2(Math.min(m.to - m.from, Math.max(0.1, T - m.at)));
     args.push("-i", music.path);
-    f.push(`[aout]asplit=3[afilm][akey][aclean]`);
+    f.push(`[${aoutName}]asplit=3[afilm][akey][aclean]`);
     f.push(`[${k}:a:0]atrim=${m.from}:${r2(m.from + len)},asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,volume=${m.level}dB`
       + `${m.fade_in ? `,afade=in:d=${Math.min(m.fade_in, len / 2)}` : ""}${m.fade_out ? `,afade=out:st=${r2(Math.max(0, len - Math.min(m.fade_out, len / 2)))}:d=${Math.min(m.fade_out, len / 2)}` : ""}`
       + `,adelay=${Math.round(m.at * 1000)}:all=1,apad,atrim=0:${T}[mus]`);
@@ -488,7 +518,7 @@ export function ffmpegArgs(spec, inputs, overlays, labelsPng, out, music = null,
     else f.push(`[akey]anullsink;[mus]anull[mduck]`);
     f.push(`[afilm][mduck]amix=inputs=2:duration=first:normalize=0[amix]`);
     amap = "[amix]";
-  } else if (cleanAudio) f.push(`[aout]asplit=2[amain][aclean]`), (amap = "[amain]");
+  } else if (cleanAudio) f.push(`[${aoutName}]asplit=2[amain][aclean]`), (amap = "[amain]");
   args.push("-filter_complex", f.join(";"), "-map", "[vout]", "-map", amap,
     "-c:v", "libx264", "-preset", "medium", "-crf", "17", "-pix_fmt", "yuv420p", "-r", String(fps),
     "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2", "-movflags", "+faststart", "-t", String(T), out);
@@ -517,7 +547,8 @@ from PIL import Image
 lab = Image.open(sys.argv[2]).convert("RGBA"); fr = Image.open(sys.argv[3]).convert("L")
 bb = lab.getbbox(); pts = [(x, y) for x in range(bb[0], bb[2]) for y in range(bb[1], bb[3]) if lab.getpixel((x, y)) == (255, 255, 255, 255)]
 print(json.dumps({"pixels": len(pts), "lum": sum(fr.getpixel(p) for p in pts) / max(1, len(pts))}))`, PY, labelsPng, f0])).out);
-  const onScreen = (line) => { const l = line.normalize("NFC"); const j = spec.texts.findIndex((t) => t.text.replace(/\s+/g, " ").includes(l.replace(/\s+/g, " "))); return j < 0 ? null : j + 1; };
+  const shown = [...spec.texts.map((t) => t.text), ...shownLayers(spec.editor).filter((l) => l.text).map((l) => l.kind === "caption" && l.words?.length ? l.words.map((w) => w.w).join(" ") : l.text.value)];
+  const onScreen = (line) => { const l = line.normalize("NFC"); const j = shown.findIndex((t) => t.replace(/\s+/g, " ").includes(l.replace(/\s+/g, " "))); return j < 0 ? null : j + 1; };
   return {
     size: { got: `${pr.width}×${pr.height}`, ok: pr.width === W && pr.height === H },
     seconds: { got: pr.seconds, expected: r2(expected), ok: Math.abs(pr.seconds - expected) < 1.5 / fps + 0.05 },
@@ -529,6 +560,9 @@ print(json.dumps({"pixels": len(pts), "lum": sum(fr.getpixel(p) for p in pts) / 
     texts: report.texts.map((r, j) => ({ n: j + 1, edge: r.edge, inside_safe: r.inside_safe })),
   };
 }
+/** Other modules hear when an export is done (the video editor makes its export the video's film). */
+const doneHooks = [];
+export const onExportDone = (fn) => doneHooks.push(fn);
 registerHandler("export_render", async ({ exportId }, job) => {
   const x = live("exports", exportId, "export");
   if (x.status === "done") return { done: true };
@@ -558,7 +592,16 @@ registerHandler("export_render", async ({ exportId }, job) => {
     const inFilm = spec.music_in_film || musicOf(x.activation_id).kind === "scene";
     const music = spec.music ? { path: sourcePath({ source: "video", id: spec.music.id }) } : null;
     const cleanAudio = inFilm ? null : path.join(work, "clean.m4a");
-    await runFile("ffmpeg", ffmpegArgs(spec, inputs, overlays, tj.labels.file, tmpOut, music, cleanAudio), 60 * 60 * 1000);
+    // the video editor's layers: drawn by Chromium from the same React component as the editor's preview, frame by frame
+    const layers = shownLayers(spec.editor);
+    let ovr = null;
+    if (layers.length) {
+      setLive(job.id, "drawing the layers, frame by frame");
+      ovr = await renderOverlayFrames({ W, H, fps: spec.fps, frames: Math.round(total(spec) * spec.fps), layers, safe: safeFor(spec.size) }, path.join(work, "layers"), (n, of) => setLive(job.id, `drawing the layers, frame ${n} of ${of}`));
+    }
+    const audio = heardAudio(spec.editor).map((c) => ({ ...c, path: sourcePath({ source: c.source, id: c.src }) }));
+    setLive(job.id, `joining at ${W}×${H}, ${spec.fps} fps`);
+    await runFile("ffmpeg", ffmpegArgs(spec, inputs, overlays, tj.labels.file, tmpOut, music, cleanAudio, { overlaySeq: ovr?.pattern, audio }), 60 * 60 * 1000);
     // the clean file, for posting where a platform sound is added: the same picture (copied), the film's sound without the music added in editing
     let clean = null;
     if (cleanAudio) {
@@ -572,11 +615,14 @@ registerHandler("export_render", async ({ exportId }, job) => {
     setLive(job.id, "checking the export");
     const b = latestBrief(x.activation_id);
     const checks = await checkExport(tmpOut, spec, total(spec), tj.labels.file, b ? JSON.parse(b.required) : [], report, work);
+    if (ovr) checks.layers = ovr.boxes; // each layer: where it sits at its middle, inside the safe area or not
+    if (spec.editor) checks.editor = { layers: layers.length, frames_drawn: ovr?.drawn ?? 0, sound_clips: audio.length, film_gain: spec.editor.film };
     checks.music = JSON.parse(x.music || "null");
     checks.clean = clean ? { made: true, picture_same: true, seconds: clean.probe.seconds, ok: Math.abs(clean.probe.seconds - checks.seconds.got) < 0.1, without: spec.music ? `without “${spec.music.name}”` : "no music was added in editing, so it sounds the same as the complete one" }
       : { made: false, why: "Music is in the scene: the video model made it with the voices and it can't be taken out, so there is no clean version." };
     setLive(job.id, "stills of each text moment and the label");
-    const stills = [{ what: "the label, first frame", t: 0 }, ...spec.texts.map((t, j) => ({ what: `text ${j + 1}`, t: r2(Math.min(total(spec) - 0.05, (t.start + t.end) / 2)) }))];
+    const stills = [{ what: "the label, first frame", t: 0 }, ...spec.texts.map((t, j) => ({ what: `text ${j + 1}`, t: r2(Math.min(total(spec) - 0.05, (t.start + t.end) / 2)) })),
+      ...layers.filter((l) => l.kind !== "caption").slice(0, 12).map((l) => ({ what: `layer ${l.name || l.text?.value?.slice(0, 40) || l.image?.name || l.kind}`, t: r2(Math.min(total(spec) - 0.05, (l.start + l.end) / 2)) }))];
     checks.stills = [];
     for (const [n, s] of stills.entries()) {
       const tmp = path.join(work, `still-${n}.png`);
@@ -592,6 +638,7 @@ registerHandler("export_render", async ({ exportId }, job) => {
     if (clean) storeOnce(clean.tmp, path.join(EXPORT_DIR, cleanFile));
     update("exports", x.id, { status: "done", file, sha256: sha, bytes, probe: JSON.stringify(pr), report: JSON.stringify(report), checks: JSON.stringify(checks), finished_at: now(),
       clean_file: cleanFile, clean_sha256: clean?.sha || null, clean_bytes: clean?.bytes || null, clean_note: clean ? checks.clean.without : checks.clean.why });
+    for (const fn of doneHooks) { try { fn(x.id); } catch (e) { console.error("export done hook:", e.message); } }
     return { file, seconds: pr.seconds };
   } catch (e) {
     update("exports", x.id, { status: "failed", error: e.message, finished_at: now() });

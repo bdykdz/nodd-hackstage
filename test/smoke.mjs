@@ -9,7 +9,7 @@ const ROOT = path.resolve(import.meta.dirname, "..");
 const PORT = Number(process.env.SMOKE_PORT) || 4391, B = `http://127.0.0.1:${PORT}`;
 const DATA = path.join(ROOT, ".cache", `test-data-${PORT}`);
 fs.rmSync(DATA, { recursive: true, force: true });
-const srv = spawn("node", ["server/index.js"], { cwd: ROOT, env: { ...process.env, PORT, NODD_DATA: DATA, NODD_VIDEO_MODELS: "test/fixtures/video-models.json", OPENROUTER_API_KEY: "dummy-smoke-never-sent", HIGGSFIELD_API_KEY: "dummy-smoke-never-sent", AGENCY_EMAILS: "as@smoke.test", NODD_NO_EMAIL: "1", NODD_FAKE_OPENROUTER: "1", NODD_NO_CLAUDE: "1", ELEVENLABS_API_KEY: "dummy-smoke-never-sent", NODD_FAKE_ELEVENLABS: "1", CREATORINTEL_URL: "off", NODD_FAKE_CREATORINTEL: "1" }, stdio: ["ignore", "pipe", "inherit"] });
+const srv = spawn("node", ["server/index.js"], { cwd: ROOT, env: { ...process.env, PORT, NODD_DATA: DATA, NODD_VIDEO_MODELS: "test/fixtures/video-models.json", OPENROUTER_API_KEY: "dummy-smoke-never-sent", HIGGSFIELD_API_KEY: "dummy-smoke-never-sent", AGENCY_EMAILS: "as@smoke.test", NODD_NO_EMAIL: "1", NODD_FAKE_OPENROUTER: "1", NODD_NO_CLAUDE: "1", ELEVENLABS_API_KEY: "dummy-smoke-never-sent", NODD_FAKE_ELEVENLABS: "1", CREATORINTEL_URL: "off", NODD_FAKE_CREATORINTEL: "1", NODD_FAKE_EDITOR_AI: "1", NODD_FAKE_EDITOR_STT: "1" }, stdio: ["ignore", "pipe", "inherit"] });
 let srvOut = ""; srv.stdout.on("data", (d) => { srvOut += d; });
 await new Promise((r) => srv.stdout.on("data", (d) => String(d).includes("running") && r()));
 
@@ -1022,6 +1022,50 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
         && wrongFilm.status === 409 && v4.videos[0].latest.approved && v4.campaign.stage === "Export" && v4.campaign.task?.k === "task.export"
         && none.status === 400 && x.done?.exports[0] === "exp_aaaaaaaaaaaa" && x.log.some((l) => l.k === "log.exported") && v5.campaign.stage === "Done" && v5.exported?.[0] === "exp_aaaaaaaaaaaa" && other.status === 404,
         JSON.stringify({ ns: noScript.status, go: go.status, tw: twice.status, tj, L1, st1: v1.campaign, en: ended.status, ea: endAgain.status, L2: L2 && { id: L2.id, n: L2.n }, v3: v3.videos?.[0]?.latest, t3: v3.campaign?.task, wf: wrongFilm.status, v4: v4.campaign, none: none.status, x, v5: v5.campaign }).slice(0, 3000));
+    }
+    { // 5.03–5.06 the video editor: a finished film opens on a timeline; a save is a new edit version; an export with a layer
+      // drawn by the overlay page (headless Chromium) becomes the video's film; Nodd's proposal is asked once per film (fake here)
+      const { DatabaseSync } = await import("node:sqlite");
+      const edb = new DatabaseSync(path.join(DATA, "nodd.db")), at = new Date().toISOString(), erun = "prod_smkeditor1";
+      edb.prepare("INSERT INTO producer_runs(id,activation_id,status,phase,options,state,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)").run(erun, actId, "done", "done", "{}", JSON.stringify({ edit: { version: x1.version_id, export: x1.id } }), at, at);
+      edb.close();
+      const EP = `/agency/campaigns/${actId}/videos/${erun}/editor`;
+      const ev = await (await A("GET", EP, null, cookie)).json();
+      check("editor: the film opens with its pieces, its letters.py texts as layers (the corner one kept as it is), the AI label as the export draws it, its material",
+        ev.film?.export === x1.id && ev.project?.items?.length === 2 && ev.project.editor.layers.length === 4 && ev.project.editor.layers.every((l) => l.kind === "text") && ev.project.fixed_texts.length === 1
+        && /^data:image\/png;base64,/.test(ev.label) && ev.sources.some((x) => x.id === vid.id) && ev.fonts.includes("Source Sans 3") && ev.anims.includes("typewriter"),
+        JSON.stringify({ f: ev.film, n: ev.project?.items?.length, l: ev.project?.editor?.layers?.length, fx: ev.project?.fixed_texts?.length, e: ev.error }).slice(0, 500));
+      const layer = { id: "Lsmk1", kind: "text", track: 1, start: 0.5, end: 3, x: 50, y: 50, w: 70, rot: 0, opacity: 1, in: { kind: "pop", d: 0.3 }, out: { kind: "fade", d: 0.3 }, from: "you", note: null,
+        text: { value: "ZMEU SMOKE", font: "Source Sans 3", size: 6, weight: 900, color: "#ffe000", stroke: null, strokeW: 0, shadow: false, bg: "#000000", bgOpacity: 1, align: "center", italic: false, upper: false, lineHeight: 1.1, spacing: 0 } };
+      const spec = { size: ev.project.size, fps: ev.project.fps, items: ev.project.items, texts: ev.project.fixed_texts, music: null, music_in_film: false, treatment_id: ev.project.treatment_id,
+        editor: { ...ev.project.editor, layers: [layer], audio: [], film: { gain: -2, muted: false } } };
+      const saved = await (await A("PUT", EP, { spec }, cookie)).json();
+      const bad = await A("PUT", EP, { spec: { ...spec, editor: { ...spec.editor, layers: [{ ...layer, kind: "html", text: undefined, html: { source: "<div onclick=\"x()\">hi</div><script>alert(1)</script>", params: {}, width: 400, height: 200, speed: 1, name: "bad" } }] } } }, cookie);
+      check("editor: a save is a new edit version from the editor; an HTML layer with a script or an event attribute is refused",
+        saved.version > 3 && /^ev_/.test(saved.version_id) && bad.status === 400, JSON.stringify({ saved, bad: bad.status }));
+      const pj = await (await A("POST", `${EP}/propose`, { spec, auto: true }, cookie)).json();
+      let pr; for (let i = 0; i < 80; i++) { await new Promise((res) => setTimeout(res, 250)); pr = await (await A("GET", `${EP}/jobs/${pj.id}`, null, cookie)).json(); if (["done", "failed"].includes(pr.status)) break; }
+      const pj2 = await (await A("POST", `${EP}/propose`, { spec, auto: true }, cookie)).json();
+      check("editor: Nodd proposes once per film when it opens (a made-up answer here: nothing is sent), its words are exactly the brief's required wording, never asked again by itself",
+        pr.status === "done" && pr.result?.fake && pr.result.layers.some((l) => l.kind === "text") && pr.result.layers.filter((l) => l.kind === "text").every((l) => l.text.value === "Exact line.  Two spaces.") && pj2.id === pj.id, JSON.stringify({ pr, pj2: pj2.id }).slice(0, 600));
+      const xr = await (await A("POST", `${EP}/export`, { spec }, cookie)).json();
+      let xs; for (let i = 0; i < 480; i++) { await new Promise((res) => setTimeout(res, 500)); xs = await (await A("GET", `${EP}/exports/${xr.export}`, null, cookie)).json(); if (xs.status === "failed" || (xs.status === "done" && xs.applied)) break; }
+      const xrow = new DatabaseSync(path.join(DATA, "nodd.db")).prepare("SELECT file FROM exports WHERE id=?").get(xr.export);
+      const xf = xrow && path.join(DATA, "exports", xrow.file);
+      const secs = xf ? Number(execFileSync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", xf]).toString()) : 0;
+      const decodes = xf ? (() => { try { execFileSync("ffmpeg", ["-v", "error", "-i", xf, "-f", "null", "-"]); return true; } catch { return false; } })() : false;
+      // the overlay frame: at 1.5 s the yellow words on black sit across the middle of the picture; at 4 s they are gone
+      const x1f = path.join(DATA, "exports", x1.file);
+      const yellowAt = (t, f = xf) => { const raw = execFileSync("ffmpeg", ["-v", "error", "-ss", String(t), "-i", f, "-frames:v", "1", "-vf", "scale=72:128", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]); let n = 0;
+        for (let i = 0; i < raw.length; i += 3) if (raw[i] > 200 && raw[i + 1] > 180 && raw[i + 2] < 90) n++; return n; };
+      // against the film before the edit (its test picture has yellow of its own): many more yellow pixels while the layer shows, the same after
+      const y15 = xf ? yellowAt(1.5) - yellowAt(1.5, x1f) : 0, y4 = xf ? Math.abs(yellowAt(4.2) - yellowAt(4.2, x1f)) : 0;
+      const vpage = await (await A("GET", `/agency/campaigns/${actId}/videos/${erun}`, null, cookie)).json();
+      const ev2 = await (await A("GET", EP, null, cookie)).json();
+      check("editor: the export renders the layer into the film (it plays, its length is the film's, the overlay frame is there and leaves when the layer ends), checks it against the safe area, and becomes the video's film, back in the check",
+        xs.status === "done" && xs.applied && decodes && Math.abs(secs - 4.75) < 0.1 && y15 > 200 && y4 < y15 / 10 && xs.checks.layers.length === 1 && xs.checks.layers[0].inside_safe === true && xs.checks.label
+        && vpage.film?.id === xr.export && vpage.film.edited && !vpage.approved && ev2.versions.length === 2 && ev2.versions[1].by === "editor" && ev2.versions[1].current,
+        JSON.stringify({ label: xs.checks?.label, edited: vpage.film?.edited, approved: vpage.approved, st: xs.status, err: xs.error, ap: xs.applied, decodes, secs, y15, y4, layers: xs.checks?.layers, film: vpage.film?.id, vers: ev2.versions }).slice(0, 900));
     }
     { // 4.03 / 5.01: progress estimated by the server from the steps and earlier runs; the live line as a code; money so far
       const { progressOf, liveCode } = await import(path.join(ROOT, "server/eta.js"));

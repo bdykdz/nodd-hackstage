@@ -90,7 +90,8 @@ export function exportOf(r) {
   if (!x || x.status !== "done") return null;
   const c = JSON.parse(x.checks || "{}");
   return { id: x.id, url: `/exports/${x.id}`, at: x.created_at, seconds: c.seconds?.got ?? null, label: !!c.label?.first_frame,
-    required: (c.required || []).map((q) => ({ line: q.line, on: !!q.on_screen })), safe: (c.texts || []).every((t) => t.inside_safe !== false),
+    required: (c.required || []).map((q) => ({ line: q.line, on: !!q.on_screen })), safe: [...(c.texts || []), ...(c.layers || [])].every((t) => t.inside_safe !== false),
+    edited: one("SELECT 1 FROM editor_exports WHERE export_id=?", x.id) ? true : undefined,
     sound: c.sound ? c.sound.ok : null, stills: (c.stills || []).map((s) => s.url) };
 }
 function videoView(r, who, n) {
