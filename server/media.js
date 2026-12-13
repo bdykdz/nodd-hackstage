@@ -60,11 +60,15 @@ export function httpError(status, message) {
 // ---- other files (activation uploads): same rule, stored once with a hash, refused if changed ----
 export function storeFile(buf, name, fields) {
   const id = newId("file");
+  return insert("files", { id, ...writeBlob(buf, name, id), name: String(name || id).slice(0, 200), created_at: now(), ...fields });
+}
+/** The bytes of an uploaded file, written once (read-only) under data/files; the row that points to it is the caller's. */
+export function writeBlob(buf, name, id) {
   const ext = (path.extname(name || "").toLowerCase().replace(/[^.a-z0-9]/g, "") || ".bin").slice(0, 8);
   const file = `${id}${ext}`;
   fs.mkdirSync(path.join(MEDIA, "..", "files"), { recursive: true });
   fs.writeFileSync(path.join(MEDIA, "..", "files", file), buf, { flag: "wx", mode: 0o444 });
-  return insert("files", { id, file, name: String(name || file).slice(0, 200), bytes: buf.length, sha256: sha256(buf), created_at: now(), ...fields });
+  return { file, bytes: buf.length, sha256: sha256(buf) };
 }
 export function readVerifiedFile(f) {
   const p = path.join(MEDIA, "..", "files", f.file);

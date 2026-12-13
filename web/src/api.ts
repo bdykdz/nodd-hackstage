@@ -24,11 +24,14 @@ export type Campaign = {
 };
 export type Campaigns = { campaigns: Campaign[]; stages: Stage[]; review: number };
 export type Review = { items: Campaign[]; campaigns: Campaign[]; review: number };
-export type BriefRead = { brand: string; product: string; category: string; goal: string; placement: string; title: string; summary: string };
+export type BriefRules = { required: string[]; show: string[]; never: string[]; format: string[] };
+export type BriefRead = { brand: string; product: string; category: string; goal: string; placement: string; title: string; summary: string; rules?: BriefRules };
 export type Creator = { id: string; name: string; handle: string | null; photo: string | null };
 /** Where a campaign opens: matching while it has no creator, otherwise its own page. */
 export const campaignHref = (c: { id: string; stage: Stage }) => (c.stage === "Match" ? `/campaigns/${c.id}/match` : `/campaigns/${c.id}`);
 export type Step = Code & { state: "done" | "now" | "todo" };
+/** The server's estimate for long work: share done, seconds left, since when, how many earlier runs it's from. */
+export type Progress = { started_at: string; pct: number; eta_s: number; step_eta_s: number; est: number[]; from_past: number | null };
 export type Pick = { id: string; name: string; handle: string | null; photo: string | null; score: number; line: string; why: string[]; tags: { k: string; v: string }[]; allow: Code[]; possible: string[]; named: boolean };
 export type MatchResult = { brand: string; checked: number; shortlist: Pick[]; leftOut: { id: string; name: string; handle?: string | null; photo?: string | null; why: Code }[]; notReady: { id: string; name: string }[];
   named: { id: string; name: string; eligible: boolean; why: Code | null } | null; reasons: { why: Code; names: string[] }[]; help: (Code & { fits: number })[] };
@@ -38,20 +41,31 @@ export type Match = { campaign: Campaign; picked: { id: string; name: string } |
 export type Card = { status: "done" | "running" | "failed"; angle?: string; hook?: string; format?: string; emotion?: string; persona?: string; look?: string; claims?: string[]; product?: string; placement?: string; length?: string };
 export type Version = { id: string; n: number; source: "nodd" | "you"; at: string; title: string; line: string; text?: string; card?: Card | null };
 export type Script = { key: string; conversation: string | null; differs: string; idea: string; status: string; versions: Version[]; latest: (Version & { text: string }) | null; approved: { id: string; n: number } | null };
-export type Audience = { country: string; age: string; gender: string };
+/** Older campaigns: one of each; newer: several countries and ages, a gender, groups in the agency's words. */
+export type Audience = { country: string; age: string; gender: string; countries?: string[]; ages?: string[]; groups?: string[]; text?: string };
 export type Brief = { summary: string; product: string; goal: string; placement: string; audience: Audience | null; rules: string[]; due: string | null; text?: string };
 export type CampaignPage = {
-  campaign: Campaign; brief: Brief | null; creator: { id: string; name: string; handle: string | null; photo: string | null } | null;
+  campaign: Campaign; brief: Brief | null; creator: { id: string; name: string; handle: string | null; photo: string | null; consent?: Consent } | null;
   check: { status: string; stops?: { talent: string; rule: string; why: string }[]; notices?: { talent: string; rule: string; why: string }[] } | null;
-  scripts: { run: string; status: "running" | "ready" | "failed"; error: string | null; steps: Step[]; live: string | null; scripts: Script[]; answered: number } | null;
-  videos: VideoRow[]; cap: number | null; exported: string[] | null;
+  scripts: { run: string; status: "running" | "ready" | "failed"; error: string | null; steps: Step[]; live: string | null; liveCode: Code | null; progress: Progress | null; scripts: Script[]; answered: number } | null;
+  videos: VideoRow[]; cap: number | null; exported: string[] | null; brand: CampaignBrand | null;
 };
+// ---------- brands and their assets ----------
+export type Role = "logo" | "product" | "context" | "other";
+export type Asset = { id: string; role: Role | null; name: string; mime: string; url: string; image: boolean; asset?: string | null };
+export type CampaignBrand = { id: string; name: string; logo: string | null; files: Asset[]; done: boolean };
+export type BrandRow = { id: string; name: string; category: string | null; products: string | null; logo: string | null; assets: Asset[]; campaigns: number };
+export type BrandPage = BrandRow & { restrictions: string | null; rules: string[]; past: { id: string; title: string | null; at: string; done: boolean }[] };
+/** The creator's consent records, read as pills (never from a script's prose). */
+export type Consent = { synthetic: true } | { synthetic: false; any: boolean; image: boolean; voice: boolean; until: string | null };
 export type Film = { id: string; url: string; at: string; seconds: number | null; label: boolean; required: { line: string; on: boolean }[]; safe: boolean; sound: boolean | null; stills: string[] };
-export type Video = { id: string; n: number; test: boolean; status: string; phase: string; at: string; steps: Step[];
+export type Video = { id: string; n: number; test: boolean; status: string; phase: string; at: string; steps: Step[]; progress: Progress | null; live: Code | null;
   stop: (Code & { detail?: string | null; more?: string | null; retry?: boolean; answer?: boolean; ended?: boolean }) | null; film: Film | null; approved: boolean };
 export type VideoRow = { key: string; conversation: string; title: string; scriptApproved: { id: string; n: number } | null;
   waiting: { test: boolean; behind: boolean } | null; latest: Video | null; versions: number };
 export type VideoPage = Video & { conversation: string; script: { id: string; text: string } | null;
+  pictures: { name: string; url: string }[]; shots: { name: string; status: string; done: boolean; url: string | null; test: boolean }[];
+  spent: { usd: number; claude: number; video: number; held: boolean; cap: number | null; used: number };
   lines: { who: string; line: string; verdict: string; heard: string | null; reread: boolean; likeness: number | null }[];
   versions: { id: string; n: number; test: boolean; ready: boolean; at: string }[]; critic?: Critic };
 /** The critic (docs/craft/critic.md): its rounds with the director before the card, the review of the film, the owner's ★ / ✗. The notes are the critic's own words (English). */

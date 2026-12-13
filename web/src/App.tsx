@@ -15,6 +15,7 @@ import { Campaign } from "./pages/Campaign";
 import { ScriptEditor } from "./pages/ScriptEditor";
 import { Export } from "./pages/Export";
 import { ScriptsSend } from "./pages/ScriptsSend";
+import { Brands, BrandPage } from "./pages/Brands";
 
 export function useMe() {
   const q = useQuery({ queryKey: ["me"], queryFn: () => api<Me>("GET", "/me"), staleTime: 60_000 });
@@ -49,6 +50,8 @@ export function App() {
       <Route path="/roster" element={<Signed><Roster /></Signed>} />
       <Route path="/roster/new" element={<Signed><AddCreator /></Signed>} />
       <Route path="/roster/:id" element={<Signed><Creator /></Signed>} />
+      <Route path="/brands" element={<Signed><Brands /></Signed>} />
+      <Route path="/brands/:id" element={<Signed><BrandPage /></Signed>} />
       <Route path="*" element={<Navigate to="/campaigns" replace />} />
     </Routes>
   );

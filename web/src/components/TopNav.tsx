@@ -6,7 +6,7 @@ import { useMe } from "../App";
 import { useT } from "../i18n";
 import { LangPicker } from "./LangPicker";
 
-const TABS = [{ to: "/campaigns", key: "nav.campaigns" }, { to: "/review", key: "nav.review" }, { to: "/roster", key: "nav.roster" }];
+const TABS = [{ to: "/campaigns", key: "nav.campaigns" }, { to: "/review", key: "nav.review" }, { to: "/roster", key: "nav.roster" }, { to: "/brands", key: "nav.brands" }];
 
 export function TopNav({ review, end }: { review?: number; end?: React.ReactNode }) {
   const me = useMe(), { t } = useT();

@@ -94,6 +94,12 @@ export function brandText(brand) {
   return [`Brand: ${brand.name}`, brand.category && `Category: ${brand.category}`, brand.products && `Products: ${brand.products}`,
     brand.restrictions && `The brand's restrictions:\n${brand.restrictions}`].filter(Boolean).join("\n");
 }
+/** The audience the agency picked in the new brief (3.03), as one line; null when none was picked. */
+export function audienceText(activationId) {
+  const raw = one("SELECT audience FROM activations WHERE id=?", activationId)?.audience;
+  if (!raw) return null;
+  try { const a = JSON.parse(raw); return a.text || [a.country, a.age, a.gender].filter(Boolean).join(" · ") || null; } catch { return null; }
+}
 /** The brief block every model gets: verbatim brief, then the three lists exactly as typed. */
 export function briefText(b) {
   const bv = briefView(b);
@@ -104,6 +110,7 @@ export function briefText(b) {
     "ALLOWED — may be said, needn't be:", list(bv.allowed), "",
     "NOT TO BE CLAIMED — this limits claims, not imagination:", list(bv.not_claimed),
     ...(bv.brand_rules.length ? ["", "THE BRAND'S RULES, as the agency typed them:", list(bv.brand_rules)] : []),
+    ...(audienceText(b.activation_id) ? ["", `THE AUDIENCE, as the agency picked it: ${audienceText(b.activation_id)}`] : []),
   ].join("\n");
 }
 /**
@@ -113,18 +120,22 @@ export function briefText(b) {
 export function briefJSON(b) {
   const v = briefView(b);
   return JSON.stringify({ brief: v.text, required: v.required, allowed: v.allowed, notToClaim: v.not_claimed,
-    language: v.language, lengthS: v.length_s, assumed: v.assumed, ...(v.brand_rules.length ? { brandRules: v.brand_rules } : {}) }, null, 2);
+    language: v.language, lengthS: v.length_s, assumed: v.assumed, ...(v.brand_rules.length ? { brandRules: v.brand_rules } : {}),
+    ...(audienceText(v.activation_id) ? { audience: audienceText(v.activation_id) } : {}) }, null, 2);
 }
 export function wishesText(activationId) {
   const ws = all("SELECT * FROM wishes WHERE activation_id=? AND deleted_at IS NULL ORDER BY created_at", activationId);
   return ws.length ? `The user's wishes, in their own words:\n${ws.map((w) => `- ${w.text}`).join("\n")}` : "";
 }
+/** What a brand asset is (its label in the agency app), as the models are told: "logo.png (the logo)". */
+export const ROLE_TEXT = { logo: "the logo", product: "a product picture", context: "context / mood", other: "another brand asset" };
+export const fileLabel = (f) => `${f.name}${f.role && ROLE_TEXT[f.role] ? ` (${ROLE_TEXT[f.role]})` : ""}`;
 /** One uploaded file as content blocks (text inline, PDF as a document, pictures as images); hash checked. */
 export function fileBlock(f) {
   const buf = readVerifiedFile(f);
-  if (f.mime === "application/pdf") return [{ type: "document", source: { type: "base64", media_type: "application/pdf", data: buf.toString("base64") }, title: f.name, _ref: { file: f.id } }];
-  if (/^image\/(png|jpeg|webp|gif)$/.test(f.mime)) return [{ type: "text", text: `File uploaded by the user: ${f.name}` }, { ...imageBlock(buf, f.mime), _ref: { file: f.id } }];
-  return [{ type: "text", text: `File uploaded by the user: ${f.name}\n<<<FILE\n${buf.toString("utf8")}\nFILE>>>` }];
+  if (f.mime === "application/pdf") return [{ type: "document", source: { type: "base64", media_type: "application/pdf", data: buf.toString("base64") }, title: fileLabel(f), _ref: { file: f.id } }];
+  if (/^image\/(png|jpeg|webp|gif)$/.test(f.mime)) return [{ type: "text", text: `File uploaded by the user: ${fileLabel(f)}` }, { ...imageBlock(buf, f.mime), _ref: { file: f.id } }];
+  return [{ type: "text", text: `File uploaded by the user: ${fileLabel(f)}\n<<<FILE\n${buf.toString("utf8")}\nFILE>>>` }];
 }
 export function fileBlocks(activationId) {
   return all("SELECT * FROM files WHERE activation_id=? AND deleted_at IS NULL ORDER BY created_at", activationId).flatMap(fileBlock);

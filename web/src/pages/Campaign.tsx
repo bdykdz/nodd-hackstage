@@ -4,11 +4,14 @@ import { Navigate, Link, useParams, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
 import { ArrowLeft, Check, CheckCircle, Clock, DownloadSimple, NotePencil, PencilSimple, Sparkle, Warning } from "@phosphor-icons/react";
-import { api, type CampaignPage as Data, type ExportPage, type Review, type Script } from "../api";
+import { useState } from "react";
+import { api, type Asset, type CampaignBrand, type CampaignPage as Data, type ExportPage, type Review, type Role, type Script } from "../api";
+import { Lightbox, Thumb, Uploader, fileChips } from "../components/Assets";
 import { TopNav } from "../components/TopNav";
 import { Spinner } from "../components/Spinner";
-import { ScriptText } from "../components/ScriptText";
-import { Steps, BriefCard, ScriptCard } from "../components/Bits";
+import { Steps, BriefCard, ProgressLine } from "../components/Bits";
+import { ScriptPanel } from "../components/ScriptPanel";
+import { Inline, plain } from "../components/Markdown";
 import { VideoPanel, useVideoState } from "../components/VideoPanel";
 import { useT } from "../i18n";
 
@@ -18,6 +21,9 @@ export function Campaign() {
   const { id = "" } = useParams(), qc = useQueryClient(), { t, te, dayShort } = useT();
   const [params, setParams] = useSearchParams();
   const vstate = useVideoState();
+  const [open, setOpen] = useState<Asset | null>(null);
+  const label = useMutation({ mutationFn: ({ a, role }: { a: Asset; role: Role }) => api("PATCH", `/campaigns/${id}/files/${a.id}`, { role }), onSuccess: () => qc.invalidateQueries({ queryKey: ["campaign", id] }) });
+  const drop = useMutation({ mutationFn: (a: Asset) => api("DELETE", `/campaigns/${id}/files/${a.id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ["campaign", id] }) });
   const review = useQuery({ queryKey: ["review"], queryFn: () => api<Review>("GET", "/review") });
   const q = useQuery({
     queryKey: ["campaign", id], queryFn: () => api<Data>("GET", `/campaigns/${id}`),
@@ -41,6 +47,8 @@ export function Campaign() {
   return (
     <div className="nd flex min-h-screen flex-col bg-bg">
       <TopNav review={review.data?.review} />
+      <Lightbox a={open} onClose={() => setOpen(null)} onRole={d?.brand && !d.brand.done ? (a, role) => { label.mutate({ a, role }); setOpen({ ...a, role }); } : undefined}
+        onRemove={d?.brand && !d.brand.done ? (a) => drop.mutate(a) : undefined} />
       {q.isPending ? <main className="flex-1" aria-busy="true" /> : q.isError ? <main className="p-8"><p className="body text-changes" role="alert">{te(q.error)}</p></main> : d && (
         <div className="flex min-w-0 flex-1 flex-wrap">
           <section className="flex min-w-0 flex-[1_1_460px] flex-col gap-6 p-8">
@@ -59,6 +67,8 @@ export function Campaign() {
                 <span className="nd-status nd-status--approved"><Check weight="bold" />{t("camp.picked")}</span>
               </div>
             </Block>
+
+            {d.brand && <BrandBlock id={id} brand={d.brand} onOpen={setOpen} />}
 
             <Block label={t("camp.scripts").toUpperCase()} right={ready.length ? t("st.answered", { done: sc!.answered, n: ready.length }) : ""}>
               {!sc ? (
@@ -79,12 +89,12 @@ export function Campaign() {
                 <div className="flex flex-col gap-4 px-3 py-2">
                   <span className="label">{t("camp.writing", { name: who })}</span>
                   <Steps steps={sc.steps} />
-                  <span className="caption text-ink-muted">{t("camp.usually")}</span>
+                  <ProgressLine p={sc.progress} live={sc.liveCode} />
                   {!!sc.scripts.length && (
                     <div className="grid gap-3" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(180px, 1fr))" }}>
                       {sc.scripts.map((s) => (
                         <motion.div key={s.key} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className="nd-card flex flex-col gap-1.5 p-4">
-                          <span className="label">{t("camp.concept", { key: s.key })}</span><span className="body-s text-ink-muted">{s.differs}</span>
+                          <span className="label">{t("camp.concept", { key: s.key })}</span><span className="body-s text-ink-muted"><Inline text={s.differs} /></span>
                         </motion.div>
                       ))}
                     </div>
@@ -102,7 +112,7 @@ export function Campaign() {
                         background: s === sel ? "var(--surface)" : "transparent", boxShadow: s === sel ? "var(--shadow-hairline)" : "none" }}>
                       {d.creator?.photo ? <img src={d.creator.photo} alt="" className="block h-[52px] w-10 object-cover" style={{ objectPosition: "center 30%", borderRadius: "8px 8px 8px 3px" }} /> : <span />}
                       <span className="flex min-w-0 flex-col gap-0.5"><span className="label">{t("camp.script", { key: s.key })}</span>
-                        <span className="body-s truncate text-ink-muted">“{s.latest?.title}{s.latest?.line ? ` · ${s.latest.line}` : ""}”</span></span>
+                        <span className="body-s truncate text-ink-muted">“{plain(s.latest?.title || "")}{s.latest?.line ? ` · ${plain(s.latest.line)}` : ""}”</span></span>
                       <ScriptStatus s={s} />
                     </button>
                   ))}
@@ -144,31 +154,7 @@ export function Campaign() {
             {vshow ? <VideoPanel key={vshow.key} cid={id} row={vshow} who={who} photo={d.creator?.photo || null} cap={d.cap} />
             : isDone && !sel ? <DonePanel id={id} />
             : sel && sel.latest ? (
-              <AnimatePresence mode="wait">
-                <motion.div key={sel.key + sel.latest.id} className="flex flex-1 flex-col gap-5" initial={{ opacity: 0, x: 8 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.16 }}>
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <h2 className="display-m m-0">{t("camp.script", { key: sel.key })}</h2>
-                    <span className="caption text-ink-muted">v{sel.latest.n} · {sel.latest.source === "you" ? t("camp.editedByYou") : t("camp.writtenBy", { name: who })}</span>
-                  </div>
-                  {sel.differs && <p className="body-s m-0 text-ink-muted"><Sparkle weight="fill" className="mr-1.5 inline text-accent" />{sel.differs}</p>}
-                  <ScriptCard card={sel.latest.card} part="top" />
-                  <div className="flex flex-wrap gap-6">
-                    {d.creator?.photo && <div className="flex flex-[0_0_160px] flex-col gap-2">
-                      <img src={d.creator.photo} alt="" className="block h-[213px] w-[160px] object-cover" style={{ objectPosition: "center 30%", borderRadius: "var(--radius-m) var(--radius-m) var(--radius-m) var(--radius-tail)" }} />
-                      <span className="caption text-ink-muted">{t("camp.twin", { name: d.creator.name })}</span></div>}
-                    <div className="max-h-[56vh] min-w-0 flex-[1_1_280px] overflow-y-auto pr-2"><ScriptText text={sel.latest.text} /></div>
-                  </div>
-                  <ScriptCard card={sel.latest.card} part="bottom" />
-                  <div className="mt-auto flex flex-wrap items-center gap-3 border-t border-line pt-5">
-                    <span className="body-s flex-[1_1_220px] text-ink-muted">{t("camp.inEditor")}</span>
-                    <Link className="nd-btn nd-btn--outline" to={`/campaigns/${id}/scripts/${sel.conversation}`}><PencilSimple />{t("camp.openEditor")}</Link>
-                    {sel.approved?.id === sel.latest.id ? <span className="nd-status nd-status--approved"><CheckCircle weight="fill" />{t("camp.approvedV", { n: sel.approved.n })}</span> : (
-                      <button className="nd-btn nd-btn--primary" disabled={approve.isPending || sel.status === "running"} onClick={() => approve.mutate(sel)}>{approve.isPending ? <Spinner /> : <Check />}{sel.approved ? t("camp.approveV", { n: sel.latest.n }) : t("camp.approve")}</button>
-                    )}
-                  </div>
-                  {approve.isError && <span className="body-s text-changes" role="alert">{te(approve.error)}</span>}
-                </motion.div>
-              </AnimatePresence>
+              <ScriptPanel key={sel.key + sel.latest.id} cid={id} s={sel} creator={d.creator} decorate={d.brand ? fileChips(d.brand.files, setOpen) : undefined} approving={approve.isPending} onApprove={() => approve.mutate(sel)} error={approve.isError ? te(approve.error) : undefined} />
             ) : d.brief && <BriefCard brief={d.brief} />}
           </section>
         </div>
@@ -203,6 +189,37 @@ function DonePanel({ id }: { id: string }) {
         {out.length < x.videos.length && <Link className="nd-btn nd-btn--outline" to={`/campaigns/${id}/export`}><DownloadSimple />{t("v.exportMore")}</Link>}
       </div>
     </div>
+  );
+}
+
+/** The campaign's brand: its name and logo, every asset as a small picture (opens full size), and adding more. */
+function BrandBlock({ id, brand, onOpen }: { id: string; brand: CampaignBrand; onOpen: (a: Asset) => void }) {
+  const { t, te } = useT(), qc = useQueryClient();
+  const add = useMutation({ mutationFn: async (files: { name: string; dataUrl: string; role: Role }[]) => { for (const f of files) await api("POST", `/campaigns/${id}/assets`, f); },
+    onSettled: () => qc.invalidateQueries({ queryKey: ["campaign", id] }) });
+  return (
+    <Block label={t("camp.brand").toUpperCase()} right={brand.files.length ? t("asset.n", { n: brand.files.length }) : ""}>
+      <div className="flex flex-col gap-3 px-3 py-2">
+        <div className="flex items-center gap-3">
+          {brand.logo ? <img src={brand.logo} alt="" className="h-10 w-10 flex-none rounded-full bg-surface object-contain p-1" style={{ boxShadow: "var(--shadow-hairline)" }} />
+            : <span className="nd-avatar flex-none">{brand.name[0]}</span>}
+          <span className="label min-w-0 flex-1 truncate">{brand.name}</span>
+          <Link to={`/brands/${brand.id}`} className="body-s font-semibold text-ink-muted">{t("camp.brandPage")}</Link>
+        </div>
+        {brand.files.length ? (
+          <div className="flex flex-wrap gap-2.5">
+            {brand.files.map((f) => (
+              <div key={f.id} className="flex w-14 flex-col items-center gap-1">
+                <Thumb a={f} onOpen={onOpen} />
+                <span className="caption w-full truncate text-center text-ink-muted">{f.role ? t(`role.short.${f.role}`) : t("asset.unlabelled")}</span>
+              </div>
+            ))}
+          </div>
+        ) : <span className="body-s text-ink-muted">{t("camp.noAssets")}</span>}
+        {!brand.done && <Uploader compact busy={add.isPending} onAdd={(fs) => add.mutateAsync(fs)} />}
+        {add.isError && <span className="body-s text-changes" role="alert">{te(add.error)}</span>}
+      </div>
+    </Block>
   );
 }
 

@@ -6,27 +6,36 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowRight, CalendarBlank, CaretRight, Check, MagnifyingGlass, Plus, X } from "@phosphor-icons/react";
+import { ArrowRight, CalendarBlank, CaretRight, Check, MagnifyingGlass, Plus, Sparkle, X } from "@phosphor-icons/react";
 import { api, type BriefRead, type Creator, type Review } from "../api";
+import { Calendar } from "../components/Calendar";
+import { Thumb, Lightbox, Uploader } from "../components/Assets";
+import type { Asset, BrandRow, Role } from "../api";
+import { useAudience } from "../components/Bits";
 import { TopNav } from "../components/TopNav";
 import { Spinner } from "../components/Spinner";
 import { useT } from "../i18n";
 
-type Form = { text: string; due: string; dueMode: "this" | "next" | "pick" | ""; country: string; age: string; gender: string; rules: string[]; named: "no" | "yes"; creator: string };
-const COUNTRIES = ["Romania", "Moldova", "Anywhere"], AGES = ["18–24", "25–34", "35+"], GENDERS = ["All", "Mostly women", "Mostly men"];
+/** A brand rule: read from the brief (by kind) or added by the agency ("other"). Required words go to the brief's REQUIRED list. */
+export type Rule = { kind: "required" | "show" | "never" | "format" | "other"; text: string };
+type Form = { text: string; due: string; dueMode: "this" | "next" | "pick" | ""; countries: string[]; ages: string[]; gender: string; groups: string[]; rules: Rule[]; named: "no" | "yes"; creator: string };
+const COUNTRIES = ["Romania", "Moldova"], AGES = ["18–24", "25–34", "35–44", "45+"], GENDERS = ["All", "Mostly women", "Mostly men"];
+const KINDS: Rule["kind"][] = ["required", "show", "never", "format", "other"];
+const rulesFromRead = (r?: BriefRead["rules"]): Rule[] => (r ? (["required", "show", "never", "format"] as const).flatMap((k) => (r[k] || []).filter((x) => x.trim()).map((text) => ({ kind: k, text: text.trim() }))) : []);
 
+const norm = (x: string) => x.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const parse = (s: string) => new Date(`${s}T12:00:00`);
 const plusDays = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n, 12);
 const fridayAfter = (d: Date) => plusDays(d, ((5 - d.getDay() + 7) % 7) || 7);
 
 export function NewBrief() {
-  const nav = useNavigate(), qc = useQueryClient(), { t, te, dayLong, month } = useT();
+  const nav = useNavigate(), qc = useQueryClient(), { t, te, dayLong, month } = useT(), aud = useAudience();
   const preset = new URLSearchParams(useLocation().search).get("creator") || ""; // "Start a campaign with …" on a creator's page
   const review = useQuery({ queryKey: ["review"], queryFn: () => api<Review>("GET", "/review") });
   const today = new Date(), thisFri = fridayAfter(today), nextFri = plusDays(thisFri, 7);
   const { register, watch, setValue } = useForm<Form>({
-    defaultValues: { text: "", due: iso(thisFri), dueMode: "this", country: "Romania", age: "18–24", gender: "All", rules: [], named: preset ? "yes" : "no", creator: preset },
+    defaultValues: { text: "", due: iso(thisFri), dueMode: "this", countries: ["Romania"], ages: ["18–24"], gender: "All", groups: [], rules: [], named: preset ? "yes" : "no", creator: preset },
   });
   const f = watch();
   const [step, setStep] = useState(0);
@@ -41,13 +50,24 @@ export function NewBrief() {
     return () => clearTimeout(h);
   }, [f.text]); // eslint-disable-line react-hooks/exhaustive-deps
   const fresh = read && read.text === f.text ? read.data : null;
-  const brand = fresh?.brand || read?.data.brand || "";
+  // 3.04 is filled from the brief's own rules as read; once the agency changes the list, a new read doesn't overwrite it
+  const [rulesTouched, setRulesTouched] = useState(false);
+  useEffect(() => { if (fresh && !rulesTouched) setValue("rules", rulesFromRead(fresh.rules)); }, [fresh]); // eslint-disable-line react-hooks/exhaustive-deps
+  // the brand: one on file (its assets come with it) or a new one under the name read from the brief
+  const brandsQ = useQuery({ queryKey: ["brands"], queryFn: () => api<{ brands: BrandRow[] }>("GET", "/brands") });
+  const [brandPick, setBrandPick] = useState<string | null>(null); // null: as read (a brand on file with that name, else new)
+  const [pending, setPending] = useState<{ name: string; dataUrl: string; role: Role }[]>([]);
+  const readName = fresh?.brand || read?.data.brand || "";
+  const known = brandsQ.data?.brands.find((b) => norm(b.name) === norm(readName)) || null;
+  const picked = brandPick === null ? known : brandsQ.data?.brands.find((b) => b.id === brandPick) || null;
+  const brand = picked?.name || readName;
   const who = brand || t("brief.theBrand");
 
   const create = useMutation({
     mutationFn: () => api<{ id: string }>("POST", "/campaigns", {
-      text: f.text, read: fresh, due: f.due, audience: { country: f.country, age: f.age, gender: f.gender },
-      brand_rules: f.rules, named_talent_id: f.named === "yes" ? f.creator : null,
+      text: f.text, read: fresh, due: f.due, brand_id: picked?.id || null, assets: pending, audience: { countries: f.countries, ages: f.ages, gender: f.gender, groups: f.groups },
+      brand_rules: f.rules.filter((r) => r.kind !== "required").map((r) => r.text), required: f.rules.filter((r) => r.kind === "required").map((r) => r.text),
+      named_talent_id: f.named === "yes" ? f.creator : null,
     }),
     onSuccess: ({ id }) => { qc.invalidateQueries(); nav(`/campaigns/${id}/match`); },
   });
@@ -56,8 +76,8 @@ export function NewBrief() {
   const go = (to: number) => { if (to < 0 || to > 4) return; setDir(to > step ? 1 : -1); setStep(to); };
   const next = () => { if (!can || create.isPending) return; if (step === 4) create.mutate(); else go(step + 1); };
 
-  const keys = useRef({ next, back: () => go(step - 1), skip: () => step === 3 && (setValue("rules", []), go(4)) });
-  keys.current = { next, back: () => go(step - 1), skip: () => step === 3 && (setValue("rules", []), go(4)) };
+  const keys = useRef({ next, back: () => go(step - 1), skip: () => step === 3 && go(4) });
+  keys.current = { next, back: () => go(step - 1), skip: () => step === 3 && go(4) };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement, typing = !!el.closest?.("input, textarea, [contenteditable]");
@@ -73,8 +93,8 @@ export function NewBrief() {
   const answers = [
     fresh?.summary || "",
     f.due ? dayLong(f.due) : "",
-    [t(`aud.${f.country}`), t(`aud.${f.age}`), t(`aud.list.${f.gender}`)].join(" · "),
-    f.rules.length ? f.rules.join(" ") : t("brief.none"),
+    aud({ country: "", age: "", gender: f.gender, countries: f.countries, ages: f.ages, groups: f.groups }),
+    f.rules.length ? t("brief.nRules", { n: f.rules.length }) : t("brief.none"),
   ];
 
   return (
@@ -116,6 +136,7 @@ export function NewBrief() {
                   </div>
                 </Question>
               )}
+              {step === 0 && fresh?.brand && <BrandPick readName={readName} brands={brandsQ.data?.brands || []} picked={picked} pick={(id) => setBrandPick(id)} pending={pending} setPending={setPending} />}
               {step === 1 && (
                 <Question title={t("brief.q1")} sub={t("brief.q1sub")}>
                   <div className="nd-chips flex flex-wrap gap-2">
@@ -124,22 +145,12 @@ export function NewBrief() {
                     ))}
                     <Chip on={f.dueMode === "pick"} onClick={() => { setValue("dueMode", "pick"); }}><CalendarBlank className="!block" />{f.dueMode === "pick" && f.due ? dayLong(f.due) : t("brief.pickDate")}</Chip>
                   </div>
-                  {f.dueMode === "pick" && (
-                    <label className="nd-field max-w-[320px]"><span className="label">{t("brief.date")}</span>
-                      <input type="date" autoFocus className="nd-input" min={iso(plusDays(today, 1))} value={f.due} onChange={(e) => setValue("due", e.target.value)} /></label>
-                  )}
+                  {f.dueMode === "pick" && <Calendar label={t("brief.date")} min={iso(plusDays(today, 1))} value={f.due} onChange={(d) => setValue("due", d)} />}
                   {f.due && <div className="body text-ink-muted"><Gives due={f.due} /></div>}
                 </Question>
               )}
-              {step === 2 && (
-                <Question title={t("brief.q2")} sub={t("brief.q2sub")}>
-                  {([["country", COUNTRIES], ["age", AGES], ["gender", GENDERS]] as const).map(([k, opts]) => (
-                    <div key={k} role="radiogroup" aria-label={t(`brief.${k}`)}><div className="overline pb-2.5 text-ink-muted">{t(`brief.${k}`).toUpperCase()}</div>
-                      <div className="nd-chips flex flex-wrap gap-2">{opts.map((o) => <Chip key={o} on={f[k] === o} onClick={() => setValue(k, o)}>{t(`aud.${o}`)}</Chip>)}</div></div>
-                  ))}
-                </Question>
-              )}
-              {step === 3 && <Rules who={who} rules={f.rules} set={(r) => setValue("rules", r)} />}
+              {step === 2 && <AudienceStep f={f} set={(k, v) => setValue(k, v as never)} />}
+              {step === 3 && <Rules who={who} rules={f.rules} fromRead={!!fresh?.rules && !rulesTouched && f.rules.length > 0} set={(r) => { setRulesTouched(true); setValue("rules", r); }} />}
               {step === 4 && <CreatorStep who={who} named={f.named} creator={f.creator} set={(k, v) => setValue(k, v as never)} />}
             </motion.div>
           </AnimatePresence>
@@ -159,6 +170,38 @@ export function NewBrief() {
   function readLine(r: BriefRead) {
     return (["product", "category", "goal", "placement"] as const).filter((k) => r[k]).map((k) => `${t(`brief.f.${k}`)} ${r[k]}`).join(", ") || `${t("brief.f.brand")} ${r.brand}`;
   }
+}
+
+/** 3.01, under the read: which brand this is (one on file, whose kept assets come along, or a new one), and its assets. */
+function BrandPick({ readName, brands, picked, pick, pending, setPending }: { readName: string; brands: BrandRow[]; picked: BrandRow | null; pick: (id: string) => void;
+  pending: { name: string; dataUrl: string; role: Role }[]; setPending: (p: { name: string; dataUrl: string; role: Role }[]) => void }) {
+  const { t } = useT();
+  const [open, setOpen] = useState<Asset | null>(null);
+  const preview = pending.map((p, i): Asset => ({ id: `new${i}`, role: p.role, name: p.name, mime: p.dataUrl.slice(5, p.dataUrl.indexOf(";")), url: p.dataUrl, image: p.dataUrl.startsWith("data:image/") }));
+  return (
+    <div className="flex max-w-[820px] flex-col gap-4">
+      <Lightbox a={open} onClose={() => setOpen(null)} />
+      <div className="flex flex-col gap-2.5">
+        <span className="overline text-ink-muted">{t("brief.brand").toUpperCase()}</span>
+        <div className="flex flex-wrap items-center gap-2">
+          {picked ? <span className="nd-chip min-h-11 px-4" aria-pressed="true"><Check />{t("brief.brandOnFile", { name: picked.name })}</span>
+            : <span className="nd-chip min-h-11 px-4" aria-pressed="true"><Check />{t("brief.brandNew", { name: readName })}</span>}
+          <select className="nd-input h-11 pr-8" style={{ width: "auto" }} aria-label={t("brief.brandOther")} value="" onChange={(e) => pick(e.target.value)}>
+            <option value="" disabled>{t("brief.brandOther")}</option>
+            {brands.filter((b) => b.id !== picked?.id).map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+          </select>
+        </div>
+        <span className="body-s text-ink-muted">{picked ? t("brief.brandOnFileSub", { n: picked.assets.length }) : t("brief.brandNewSub")}</span>
+      </div>
+      {(!!picked?.assets.length || !!pending.length) && (
+        <div className="flex flex-wrap gap-2">
+          {picked?.assets.map((a) => <Thumb key={a.id} a={a} onOpen={setOpen} />)}
+          {preview.map((a) => <Thumb key={a.id} a={a} onOpen={setOpen} />)}
+        </div>
+      )}
+      <Uploader compact onAdd={(fs) => setPending([...pending, ...fs])} />
+    </div>
+  );
 }
 
 /** "That gives the creator until Wednesday to answer scripts, and until Thursday for videos." */
@@ -181,33 +224,85 @@ function Chip({ on, onClick, children }: { on: boolean; onClick: () => void; chi
   return <button type="button" className="nd-chip min-h-14 px-[22px] text-[18px]" aria-pressed={on} onClick={onClick}><Check />{children}</button>;
 }
 
-function Rules({ who, rules, set }: { who: string; rules: string[]; set: (r: string[]) => void }) {
+function Rules({ who, rules, set, fromRead }: { who: string; rules: Rule[]; set: (r: Rule[]) => void; fromRead: boolean }) {
   const { t } = useT();
-  const [draft, setDraft] = useState<string | null>(rules.length ? null : "");
-  const add = () => { const t = (draft || "").trim(); if (t) set([...rules, t]); setDraft(""); };
   return (
     <Question title={t("brief.q3", { brand: who })} sub={t("brief.q3sub", { brand: who })}>
-      {!!rules.length && (
-        <ol className="m-0 flex max-w-[760px] list-none flex-col gap-2.5 p-0">
-          {rules.map((r, i) => (
-            <motion.li layout key={r + i} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className="flex items-center gap-3.5 rounded-[16px] bg-surface px-5 py-4" style={{ boxShadow: "var(--shadow-hairline)" }}>
-              <span className="timecode text-ink-muted">{i + 1}</span>
-              <span className="flex-1" style={{ font: "500 20px/1.35 var(--font-sans)" }}>{r}</span>
-              <button type="button" className="nd-btn nd-btn--ghost nd-btn--icon" aria-label={t("brief.removeRule")} onClick={() => set(rules.filter((_, j) => j !== i))}><X /></button>
-            </motion.li>
+      {fromRead && <p className="body-s m-0 flex max-w-[760px] items-center gap-2 text-ink-muted"><Sparkle weight="fill" className="flex-none text-accent" />{t("brief.rulesRead", { brand: who })}</p>}
+      <div className="flex max-w-[860px] flex-col gap-5">
+        {KINDS.map((k) => {
+          const mine = rules.map((r, i) => ({ r, i })).filter(({ r }) => r.kind === k);
+          return (
+            <div key={k} className="flex flex-col gap-2.5">
+              <div className="overline text-ink-muted">{t(`rule.${k}`).toUpperCase()}</div>
+              <div className="flex flex-wrap items-center gap-2">
+                <AnimatePresence initial={false}>
+                  {mine.map(({ r, i }) => (
+                    <motion.span layout key={r.text + i} initial={{ opacity: 0, scale: 0.96 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.96 }}
+                      className="inline-flex min-h-11 max-w-full items-center gap-1 rounded-pill bg-surface py-1.5 pr-1.5 pl-4" style={{ boxShadow: "var(--shadow-hairline)" }}>
+                      <span className="body min-w-0" style={{ fontWeight: 500 }}>{k === "required" ? `„${r.text.replace(/^[„"“]|[”"]$/g, "")}”` : r.text}</span>
+                      <button type="button" className="nd-btn nd-btn--ghost nd-btn--icon h-8 w-8 flex-none" aria-label={t("brief.removeRule")} onClick={() => set(rules.filter((_, j) => j !== i))}><X /></button>
+                    </motion.span>
+                  ))}
+                </AnimatePresence>
+                <AddChip label={t(`rule.add.${k}`)} placeholder={t(`rule.ph.${k}`, { brand: who })} onAdd={(text) => set([...rules, { kind: k, text }])} />
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </Question>
+  );
+}
+
+/** "+ Add …" that turns into a small input; Enter adds, Escape closes. Keeps the step's own Enter from going on. */
+function AddChip({ label, placeholder, onAdd }: { label: string; placeholder: string; onAdd: (text: string) => void }) {
+  const { t } = useT();
+  const [draft, setDraft] = useState<string | null>(null);
+  const add = () => { const x = (draft || "").trim(); if (x) onAdd(x); setDraft(""); };
+  if (draft === null) return <button type="button" className="nd-chip min-h-11 px-4" onClick={() => setDraft("")}><Plus className="!block" />{label}</button>;
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <input autoFocus className="nd-input h-11" style={{ width: 300 }} placeholder={placeholder} value={draft} aria-label={label}
+        onChange={(e) => setDraft(e.target.value)} onBlur={() => { if (!draft.trim()) setDraft(null); }}
+        onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.metaKey && !e.ctrlKey) { e.preventDefault(); e.stopPropagation(); add(); } if (e.key === "Escape") setDraft(null); }} />
+      <button type="button" className="nd-btn nd-btn--outline h-11" disabled={!draft.trim()} onMouseDown={(e) => e.preventDefault()} onClick={add}><Plus />{t("common.add")}</button>
+    </span>
+  );
+}
+
+/** 3.03: several countries (and any other, typed), several age bands, a gender, and particular groups in your words. */
+function AudienceStep({ f, set }: { f: Form; set: (k: "countries" | "ages" | "gender" | "groups", v: string[] | string) => void }) {
+  const { t } = useT();
+  const toggle = (k: "countries" | "ages", x: string) => set(k, f[k].includes(x) ? f[k].filter((y) => y !== x) : [...f[k], x]);
+  const w = (x: string) => { const k = `aud.${x}`, v = t(k); return v === k ? x : v; };
+  const extra = f.countries.filter((c) => !COUNTRIES.includes(c));
+  return (
+    <Question title={t("brief.q2")} sub={t("brief.q2sub")}>
+      <div role="group" aria-label={t("brief.country")}><div className="overline pb-2.5 text-ink-muted">{t("brief.countries").toUpperCase()}</div>
+        <div className="nd-chips flex flex-wrap items-center gap-2">
+          {[...COUNTRIES, ...extra].map((c) => <Chip key={c} on={f.countries.includes(c)} onClick={() => toggle("countries", c)}>{w(c)}</Chip>)}
+          <Chip on={!f.countries.length} onClick={() => set("countries", [])}>{t("aud.Anywhere")}</Chip>
+          <AddChip label={t("brief.addCountry")} placeholder={t("brief.countryPh")} onAdd={(x) => !f.countries.includes(x) && set("countries", [...f.countries, x])} />
+        </div></div>
+      <div role="group" aria-label={t("brief.age")}><div className="overline pb-2.5 text-ink-muted">{t("brief.ages").toUpperCase()}</div>
+        <div className="nd-chips flex flex-wrap gap-2">
+          {AGES.map((a) => <Chip key={a} on={f.ages.includes(a)} onClick={() => toggle("ages", a)}>{a}</Chip>)}
+          <Chip on={!f.ages.length} onClick={() => set("ages", [])}>{t("aud.allAges")}</Chip>
+        </div></div>
+      <div role="radiogroup" aria-label={t("brief.gender")}><div className="overline pb-2.5 text-ink-muted">{t("brief.gender").toUpperCase()}</div>
+        <div className="nd-chips flex flex-wrap gap-2">{GENDERS.map((o) => <Chip key={o} on={f.gender === o} onClick={() => set("gender", o)}>{t(`aud.${o}`)}</Chip>)}</div></div>
+      <div role="group" aria-label={t("brief.groups")}><div className="overline pb-1 text-ink-muted">{t("brief.groups").toUpperCase()}</div>
+        <p className="body-s m-0 pb-2.5 text-ink-muted">{t("brief.groupsSub")}</p>
+        <div className="flex flex-wrap items-center gap-2">
+          {f.groups.map((g) => (
+            <span key={g} className="inline-flex min-h-11 items-center gap-1 rounded-pill bg-surface-dark py-1.5 pr-1.5 pl-4 text-ink-inverse">
+              <span className="body" style={{ fontWeight: 500 }}>{g}</span>
+              <button type="button" className="nd-btn nd-btn--icon h-8 w-8 bg-transparent text-ink-inverse" aria-label={t("brief.removeGroup", { g })} onClick={() => set("groups", f.groups.filter((x) => x !== g))}><X /></button>
+            </span>
           ))}
-        </ol>
-      )}
-      {draft === null ? (
-        <button type="button" className="nd-btn nd-btn--ghost self-start" onClick={() => setDraft("")}><Plus />{t("brief.addRule")}</button>
-      ) : (
-        <div className="flex max-w-[760px] gap-2">
-          <label className="sr-only" htmlFor="rule">{t("brief.ruleFrom", { brand: who })}</label>
-          <input id="rule" autoFocus className="nd-input flex-1" placeholder={t("brief.rulePh")} value={draft}
-            onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.metaKey && !e.ctrlKey) { e.preventDefault(); e.stopPropagation(); add(); } if (e.key === "Escape") setDraft(null); }} />
-          <button type="button" className="nd-btn nd-btn--outline" disabled={!draft.trim()} onClick={add}><Plus />{t("common.add")}</button>
-        </div>
-      )}
+          <AddChip label={t("brief.addGroup")} placeholder={t("brief.groupPh")} onAdd={(x) => !f.groups.includes(x) && set("groups", [...f.groups, x])} />
+        </div></div>
     </Question>
   );
 }

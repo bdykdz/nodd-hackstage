@@ -9,6 +9,7 @@ import { api, type CampaignPage, type Review, type ScriptEdit } from "../api";
 import { TopNav } from "../components/TopNav";
 import { Spinner } from "../components/Spinner";
 import { ScriptText } from "../components/ScriptText";
+import { Markdown } from "../components/Markdown";
 import { first } from "./Campaign";
 import { ScriptCard } from "../components/Bits";
 import { useT } from "../i18n";
@@ -107,8 +108,9 @@ export function ScriptEditor() {
               {d.chat.map((m, i) => (
                 <motion.div key={i} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className={m.who === "you" ? "flex flex-col gap-1 self-end" : "flex flex-col gap-1"}>
                   <span className="overline text-ink-muted">{m.who === "you" ? `${(m.on ? t("ed.askedOn", { n: m.on }) : t("ed.asked")).toUpperCase()} · ${when(m.at).toUpperCase()}` : "NODD"}</span>
-                  {m.text && <div className={`body max-w-[460px] whitespace-pre-wrap rounded-m px-4 py-3 ${m.who === "you" ? "bg-surface-dark text-ink-inverse" : "bg-surface-sunk"}`}>{m.text}</div>}
-                  {m.questions && <div className="body max-w-[460px] whitespace-pre-wrap rounded-m bg-accent-soft px-4 py-3"><strong>{t("ed.asks")}</strong> {m.questions}</div>}
+                  {m.text && (m.who === "you" ? <div className="body max-w-[460px] whitespace-pre-wrap rounded-m bg-surface-dark px-4 py-3 text-ink-inverse">{m.text}</div>
+                    : <div className="max-w-[460px] rounded-m bg-surface-sunk px-4 py-3"><Markdown text={m.text} compact /></div>)}
+                  {m.questions && <div className="flex max-w-[460px] flex-col gap-1.5 rounded-m bg-accent-soft px-4 py-3"><strong className="label">{t("ed.asks")}</strong><Markdown text={m.questions} compact /></div>}
                   {m.version && <button className="nd-btn nd-btn--soft self-start" onClick={() => { const x = d.versions.find((y) => y.n === m.version); if (x) setPick(x.id); }}>{t("ed.see", { n: m.version })}</button>}
                 </motion.div>
               ))}
