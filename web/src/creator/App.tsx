@@ -2,10 +2,12 @@
 // consent (C1.08), her photos and voice (C1.09–C1.12), notifications (C1.13–C1.15), her twin being made (C1.16), the
 // reveal (C1.17–C1.19), her rules (C1.20, "Finish setup"), then the four tabs: My twin, Approvals, Rules, Usage.
 // The server says which step comes next (/me.step); a phone browser gets the install screen first (C1.02/C1.03).
-import { Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { capi, type CMe } from "./capi";
+import { inv, useLiveUpdates, type LiveEvent } from "../live";
+import type { QueryClient } from "@tanstack/react-query";
 import { installKind, needsInstall } from "./platform";
 import { Photos } from "./pages/Photos";
 import { Notify } from "./pages/Notify";
@@ -24,6 +26,8 @@ import { LookPreparing } from "./pages/LookPreparing";
 import { MyConsent } from "./pages/MyConsent";
 import { Rules } from "./pages/Rules";
 import { Usage } from "./pages/Usage";
+import { NotifySettings } from "./pages/NotifySettings";
+import { resync, useSwMessages } from "../push";
 
 export function useCMe() {
   const q = useQuery({ queryKey: ["cme"], queryFn: () => capi<CMe>("GET", "/me"), staleTime: 30_000 });
@@ -32,6 +36,7 @@ export function useCMe() {
     if (q.data.lang) setLang(q.data.lang);
     else capi("PUT", "/me", { lang: getLang() }).catch(() => {});
   }, [q.data?.lang, q.data?.email]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (q.data?.id) resync("/c/", capi); }, [q.data?.id]); // this phone's push subscription, given to her account again
   return q;
 }
 
@@ -50,8 +55,29 @@ function Signed({ children, setup }: { children: React.ReactNode; setup?: SetupS
   return <>{children}</>;
 }
 
+/** What each live event refreshes. The server sends her only her own talent and her campaigns (server/live.js). */
+function onLive(evs: LiveEvent[], qc: QueryClient) {
+  const keys = new Set<string>();
+  for (const e of evs) {
+    if (e.t === "campaign" || e.t === "run") ["queue", "item", "cme", "usage"].forEach((k) => keys.add(k));
+    else if (e.t === "talent" || e.t === "job") ["twin", "setup", "look", "cme", "consent", "rules", "usage", "queue"].forEach((k) => keys.add(k));
+    if (e.t === "job" && e.activation) ["queue", "item"].forEach((k) => keys.add(k));
+  }
+  for (const k of keys) inv(qc, [k]);
+}
+/** Her live stream, open while she is signed in. */
+function Live() {
+  const me = useCMe();
+  useLiveUpdates(me.data ? "/api/creator/events" : null, onLive, (qc) => inv(qc, ["cme"]));
+  return null;
+}
+
 export function CreatorApp() {
+  const nav = useNavigate();
+  useSwMessages("/c/", (path) => nav(path)); // a tapped notification opens its screen here
   return (
+    <>
+    <Live />
     <Routes>
       <Route path="/i/:code" element={<Invite />} />
       <Route path="/install" element={<Install />} />
@@ -70,7 +96,9 @@ export function CreatorApp() {
       <Route path="/twin/looks/:lookId" element={<Signed><LookPreparing /></Signed>} />
       <Route path="/rules" element={<Signed><Rules /></Signed>} />
       <Route path="/usage" element={<Signed><Usage /></Signed>} />
+      <Route path="/settings/notifications" element={<Signed><NotifySettings /></Signed>} />
       <Route path="*" element={<Navigate to="/twin" replace />} />
     </Routes>
+    </>
   );
 }

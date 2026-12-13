@@ -11,7 +11,7 @@ import { useT } from "../i18n";
 export type SentScript = { key: string; conversation: string; treatment_id: string; n: number; sent_at: string; opened_at: string | null; revised: boolean;
   answer: { answer: "approve" | "changes"; reasons: string[]; note: string; at: string; result?: { started: boolean; why?: string } | null } | null };
 export type CreatorStatus = { app: boolean; name: string; scripts: SentScript[]; videos: { key: string; run: string; n: number; export_id: string; answer: SentScript["answer"] }[] };
-export const useCreatorStatus = (id: string) => useQuery({ queryKey: ["creatorStatus", id], queryFn: () => api<CreatorStatus>("GET", `/campaigns/${id}/creator`), refetchInterval: 15_000 });
+export const useCreatorStatus = (id: string) => useQuery({ queryKey: ["creatorStatus", id], queryFn: () => api<CreatorStatus>("GET", `/campaigns/${id}/creator`), refetchInterval: 60_000 }); // live updates (web/src/live.ts) carry her answers; this is a backstop
 
 export function CreatorScript({ id, conv, viewing, working, allApproved }: { id: string; conv: string; viewing: { id: string; n: number }; working: boolean; allApproved: boolean }) {
   const { t, te, dayMonth, time } = useT(), qc = useQueryClient();

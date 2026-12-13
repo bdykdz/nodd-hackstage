@@ -80,12 +80,11 @@ export const creatorEn: Dict = {
   // C1.13–C1.15 notifications
   "c.no.title": "Know the moment your twin is ready", "c.no.sub": "Making your twin takes a few minutes. We'll tell you when it's done, and whenever something waits for your yes.",
   "c.no.now": "now", "c.no.ago": "2 h ago", "c.no.ex1": "Your twin is ready. Come and say hi.", "c.no.ex2t": "Nodd · a campaign", "c.no.ex2": "You have 3 scripts to approve.",
-  "c.no.without": "Without notifications, requests arrive as a message with a link.", "c.no.turnOn": "Turn on notifications", "c.no.notNow": "Not now",
+  "c.no.without": "Without notifications, you'll see what waits for you when you open Nodd.", "c.no.turnOn": "Turn on notifications", "c.no.notNow": "Not now",
   "c.no.onTitle": "Notifications are on", "c.no.onSub": "We'll only tell you about three things:",
   "c.no.on1": "Your twin is ready, or a new look is", "c.no.on2": "A brand invites you to a campaign", "c.no.on3": "A script or video waits for your yes",
-  "c.no.notWired": "Your phone said yes. Nodd's own push messages are still being set up; until then, requests come by email.",
-  "c.no.offTitle": "Notifications are off", "c.no.offSub": "That's fine. Each request will arrive as a message with a link, and opens straight on the right card.",
-  "c.no.offLater": "You can turn them on later in your phone's Settings, under Nodd.", "c.no.offUnsupported": "On iPhone, notifications work once Nodd is on your Home Screen. You can turn them on there later.",
+  "c.no.offTitle": "Notifications are off", "c.no.offSub": "That's fine. Everything that waits for you shows in Approvals when you open Nodd.",
+  "c.no.offLater": "You can turn them on any time: My twin, then the bell. If your phone blocked them, allow them in its Settings, under Nodd.", "c.no.offUnsupported": "On iPhone, notifications work once Nodd is on your Home Screen. You can turn them on there later.",
   "c.no.next": "Next: we make your twin.", "c.no.continue": "Continue",
   // C1.16 being made · C1.17–C1.19 the reveal · the stage
   "c.pr.over": "Making your twin", "c.pr.title": "Your twin is on the way",

@@ -33,7 +33,7 @@ export function AddCreator() {
   const add = useMutation({ mutationFn: (o: { without?: boolean; max?: number }) => api<{ id: string | null; job: unknown; quote?: Quote }>("POST", "/roster/add", { ...f, without: !!o.without, ...(o.max != null ? { buy: true, max: o.max } : {}) }),
     onSuccess: (r) => { if (r.quote) { setQuote(r.quote); return; } qc.invalidateQueries({ queryKey: ["roster"] }); if (r.job && r.id) setId(r.id); else if (r.id) nav(`/roster/${r.id}`); } });
   const reading = useQuery({ queryKey: ["reading", id], enabled: !!id, queryFn: () => api<Reading>("GET", `/roster/${id}/reading`),
-    refetchInterval: (q) => (q.state.data?.job && ["done", "failed"].includes(q.state.data.job.status) ? false : 1500) });
+    refetchInterval: (q) => (q.state.data?.job && ["done", "failed"].includes(q.state.data.job.status) ? false : 3000) });
   const j = reading.data?.job, pl = reading.data?.pipeline;
   const shown = (j?.steps || []).filter((s) => s.state !== "info"), info = (j?.steps || []).filter((s) => s.state === "info");
   const steps: Step[] = j?.status === "done" ? [...(pl?.usd != null ? [{ k: "add.pRead", state: "done", v: { usd: usd(pl.usd) } }] : []), { k: "add.found", state: "done", v: {} }, { k: "add.rows", state: "done" }, { k: "add.phrases", state: "done" }].map((s) => ({ ...s, v: s.v || {} })) as Step[]

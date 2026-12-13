@@ -21,6 +21,7 @@ import { addMessage, apiMessages, convView, messagesOf, newConversation, startTr
 import { addFilmPicture, filmOf, startDirector } from "./director.js";
 import { findPicture, givenImageId, givenPictures, startPictures, steerPictures, versionsOf } from "./pictures.js";
 import { approveClip, clipView, makeCard } from "./clips.js";
+import { capCheck } from "./filmcap.js";
 import { filmClips, graphicLine, graphicWords, sameWords, startAuto } from "./autoedit.js";
 import { sourcePath } from "./edits.js";
 import { approveVoiceCard, readingCard } from "./voice.js";
@@ -33,6 +34,7 @@ import { afterDirector, criticBlocksFor, criticView, precardRound, startReview }
 import { noOverlap, transcribe } from "./stt.js";
 import { castVoices } from "./cast.js";
 import { plannedLines } from "./review-numbers.js";
+import { notifyEvents } from "./notify.js";
 
 db.exec(`CREATE TABLE IF NOT EXISTS producer_runs(
   id TEXT PRIMARY KEY, activation_id TEXT NOT NULL, idea_id TEXT, status TEXT NOT NULL, stop TEXT, phase TEXT NOT NULL,
@@ -43,7 +45,7 @@ CREATE TABLE IF NOT EXISTS producer_steps(
 const MAX_AGAIN = 2;
 const live = (table, id) => { const r = one(`SELECT * FROM ${table} WHERE id=?`, id); if (!r) throw httpError(404, "Not found."); return r; };
 const runOf = (id) => { const r = live("producer_runs", id); return { ...r, options: JSON.parse(r.options || "{}"), state: JSON.parse(r.state || "{}") }; };
-const save = (run, f = {}) => { update("producer_runs", run.id, { state: JSON.stringify(run.state), updated_at: now(), ...f }); Object.assign(run, f); };
+const save = (run, f = {}) => { update("producer_runs", run.id, { state: JSON.stringify(run.state), updated_at: now(), ...f }); Object.assign(run, f); if (f.status) notifyEvents.videoRun(run.id); }; // done / stopped / asking: a push to the agency (server/notify.js)
 const log = (run, step, action, why = null, detail = null) => insert("producer_steps", { id: newId("pst"), run_id: run.id, at: now(), step, action, why, detail: detail ? JSON.stringify(detail) : null });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const required = (aid) => (briefView(latestBrief(aid))?.required || []).map((r) => String(r.text ?? r)).filter(Boolean);
@@ -384,6 +386,9 @@ async function produce(run, job) {
             save(run, { phase: "director" });
             break;
           }
+          // the whole film within both limits before any shot is bought (server/filmcap.js); each card is checked again under the lock
+          const fits = capCheck(run, cards.filter((c) => c.status === "card").reduce((s, c) => s + c.max_usd, 0), "This film's video");
+          if (fits.over) throw new Error(`${fits.text} Nothing was bought.`);
           for (const c of cards) if (c.status === "card") await approveClip(c.id, c.approval_code);
           S.bought = cards.map((c) => ({ clip: c.id, shot: c.shot_name, max_usd: c.max_usd })); save(run);
           log(run, "video", "bought", `By your click on “Generate” for this script: ${cards.map((c) => `“${c.shot_name}” at most $${Number(c.max_usd).toFixed(2)}`).join(", ")}. It goes on by itself when the film comes back.`, { bought: S.bought });

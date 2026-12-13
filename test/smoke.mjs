@@ -8,8 +8,10 @@ import assert from "node:assert/strict";
 const ROOT = path.resolve(import.meta.dirname, "..");
 const PORT = Number(process.env.SMOKE_PORT) || 4391, B = `http://127.0.0.1:${PORT}`;
 const DATA = path.join(ROOT, ".cache", `test-data-${PORT}`);
+process.env.NODD_FAKE_PUSH = "1"; // push notifications are recorded, never sent (the server and anything imported here)
+process.env.AGENCY_EMAILS = "as@smoke.test"; // the same agency list here as in the test server (code imported here reads it)
 fs.rmSync(DATA, { recursive: true, force: true });
-const srv = spawn("node", ["server/index.js"], { cwd: ROOT, env: { ...process.env, PORT, NODD_DATA: DATA, NODD_VIDEO_MODELS: "test/fixtures/video-models.json", OPENROUTER_API_KEY: "dummy-smoke-never-sent", HIGGSFIELD_API_KEY: "dummy-smoke-never-sent", AGENCY_EMAILS: "as@smoke.test", NODD_NO_EMAIL: "1", NODD_FAKE_OPENROUTER: "1", NODD_NO_CLAUDE: "1", ELEVENLABS_API_KEY: "dummy-smoke-never-sent", NODD_FAKE_ELEVENLABS: "1", CREATORINTEL_URL: "off", NODD_FAKE_CREATORINTEL: "1",
+const srv = spawn("node", ["server/index.js"], { cwd: ROOT, env: { ...process.env, PORT, NODD_DATA: DATA, NODD_VIDEO_MODELS: "test/fixtures/video-models.json", OPENROUTER_API_KEY: "dummy-smoke-never-sent", HIGGSFIELD_API_KEY: "dummy-smoke-never-sent", AGENCY_EMAILS: "as@smoke.test", NODD_NO_EMAIL: "1", NODD_FAKE_OPENROUTER: "1", NODD_NO_CLAUDE: "1", ELEVENLABS_API_KEY: "dummy-smoke-never-sent", NODD_FAKE_ELEVENLABS: "1", CREATORINTEL_URL: "off", NODD_FAKE_CREATORINTEL: "1", NODD_LIVE_HEARTBEAT_MS: "1500",
   NODD_FAKE_CLAUDE: "look sheet prompt,look pick,voice cast", ...(process.argv.includes("--codex") ? {} : { NODD_FAKE_CODEX: "1" }) }, stdio: ["ignore", "pipe", "inherit"] });
 let srvOut = ""; srv.stdout.on("data", (d) => { srvOut += d; });
 await new Promise((r) => srv.stdout.on("data", (d) => String(d).includes("running") && r()));
@@ -225,14 +227,14 @@ try {
   let rc = (await call("POST", "/api/clips/cards", omni)).body;
   check("a real card shows the cap and the maximum", rc.mode === "real" && rc.status === "card" && rc.max_usd >= rc.estimate_usd && rc.cap.over === true);
   r = await call("POST", `/api/clips/${rc.id}/approve`, { code: rc.approval_code });
-  check("no buying without a cap", r.status === 409 && /cap/.test(r.body.error));
+  check("no buying without a total limit (all films)", r.status === 409 && /No total limit \(all films\)/.test(r.body.error));
   await call("PUT", "/api/clips/cap", { usd: 0.01 });
   r = await call("POST", `/api/clips/${rc.id}/approve`, { code: rc.approval_code });
-  check("a card over the cap can't be approved", r.status === 409 && /over your cap/.test(r.body.error));
+  check("a card over the total limit (all films) can't be approved, and says which limit", r.status === 409 && /over the total limit \(all films\)/.test(r.body.error));
   await call("PUT", "/api/clips/cap", { usd: rc.max_usd * 1.5 });
   const rc2 = (await call("POST", "/api/clips/cards", { ...omni, prompt: "Another test." })).body;
   const both = await Promise.all([rc, rc2].map((c) => call("POST", `/api/clips/${c.id}/approve`, { code: c.approval_code })));
-  check("two clicks at once can't both pass the cap", both.filter((x) => x.status === 200).length === 1 && both.some((x) => x.status === 409 && /over your cap/.test(x.body.error)), JSON.stringify(both.map((x) => x.status)));
+  check("two clicks at once can't both pass the cap", both.filter((x) => x.status === 200).length === 1 && both.some((x) => x.status === 409 && /over the total limit/.test(x.body.error)), JSON.stringify(both.map((x) => x.status)));
   const boughtId = both[0].status === 200 ? rc.id : rc2.id;
   clips = (await call("GET", "/api/clips")).body;
   check("an approved clip is written down at its maximum at once", Math.abs(clips.committed - rc.max_usd) < 1e-9);
@@ -972,6 +974,9 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
     const again = await A("POST", "/auth/sign-in/email-otp", { email: "as@smoke.test", otp: code });
     const other = await A("POST", "/auth/sign-in/email-otp", { email: "someone@else.test", otp: "123456" });
     const camp = await (await A("GET", "/agency/campaigns", null, cookie)).json();
+    // a push subscription for this agency user's browser (fake: NODD_FAKE_PUSH records what would be sent)
+    const fakeSub = (name) => ({ endpoint: `https://push.smoke.test/${name}`, keys: { p256dh: "B" + "x".repeat(86), auth: "a".repeat(22) } });
+    const agencySub = await A("POST", "/agency/push/subscribe", fakeSub("agency-as"), cookie);
     check("agency sign-in (Better Auth): nothing without a session; a code only for listed emails; a wrong code refused; the right one once; then campaigns",
       no.status === 401 && sent.success && !/code for someone@else/.test(srvOut) && wrong.status >= 400 && good.status === 200 && /HttpOnly/i.test(good.headers.get("set-cookie") || "")
       && again.status >= 400 && other.status >= 400 && Array.isArray(camp.campaigns) && camp.stages?.length === 6 && camp.campaigns.every((c) => camp.stages.includes(c.stage)),
@@ -1131,6 +1136,61 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
         JSON.stringify({ p0, p1, run: run && { progress: run.progress, live: run.live }, spent: det?.spent, sc: cv.scripts && { progress: cv.scripts.progress, liveCode: cv.scripts.liveCode } }));
       check("the script card's consent pills come from the creator's records (an invented creator: none needed)", cv.creator?.consent?.synthetic === true, JSON.stringify(cv.creator));
     }
+    { // the owner, 2026-12-13: "cap per film, editable per film". Each video has its own cap (default film.cap_usd = 15); a
+      // purchase must fit it and the total limit (all films); the agency edits it (never below what the film spent or holds), logged
+      const { DatabaseSync } = await import("node:sqlite");
+      const P = `/agency/campaigns/${made.id}`, at = new Date().toISOString(), fdb = new DatabaseSync(path.join(DATA, "nodd.db"));
+      const totalBefore = (await call("GET", "/api/clips")).body.cap;
+      fdb.prepare("INSERT INTO films(id,activation_id,conversation_id,model,raw,shots,created_at) VALUES(?,?,?,?,?,?,?)").run("film_cap_smk", made.id, "conv_dir_cap_smk", omni.model, "x", "[]", at);
+      fdb.prepare("INSERT INTO producer_runs(id,activation_id,status,phase,options,state,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)").run("prod_cap_smk", made.id, "paused", "price", JSON.stringify({ auto: true }), JSON.stringify({ film_id: "film_cap_smk", director_conv: "conv_dir_cap_smk", treatment_conv: "conv_cap_smk" }), at, at);
+      const dflt = fdb.prepare("SELECT value FROM settings WHERE key='film.cap_usd'").get()?.value;
+      await call("PUT", "/api/clips/cap", { usd: 100 });
+      const card = (await call("POST", "/api/clips/cards", { ...omni, prompt: "A film's shot." })).body;
+      fdb.prepare("UPDATE clips SET film_id='film_cap_smk' WHERE id=?").run(card.id);
+      const d0 = await (await A("GET", `${P}/videos/prod_cap_smk`, null, cookie)).json();
+      const low = Math.floor(card.max_usd * 50) / 100; // half the card's maximum: the film's cap is too low, the total has room
+      const setLow = await A("PUT", `${P}/videos/prod_cap_smk/cap`, { usd: low }, cookie);
+      const cardView = (await call("GET", "/api/clips")).body.real.find((x) => x.id === card.id);
+      const overFilm = await call("POST", `/api/clips/${card.id}/approve`, { code: card.approval_code });
+      check("a film without a cap of its own gets the default (film.cap_usd, made with 15); a purchase over the film's cap stops even when the total has room, and says it is the film's cap",
+        dflt === "15" && d0.spent?.film?.cap === 15 && d0.spent.film.spent === 0 && d0.spent.total?.cap === 100 && setLow.status === 200
+        && cardView.cap?.over === true && cardView.cap.limit === "film" && overFilm.status === 409 && /over this film's cap/.test(overFilm.body.error) && /Nothing was sent/.test(overFilm.body.error),
+        JSON.stringify({ dflt, d0: d0.spent, setLow: setLow.status, cv: cardView.cap, overFilm: overFilm.body }).slice(0, 800));
+      const bad = await Promise.all([0, -3, 201, "abc", null].map(async (usd) => { const r = await A("PUT", `${P}/videos/prod_cap_smk/cap`, { usd }, cookie); return [r.status, (await r.json()).key]; }));
+      const raise = await A("PUT", `${P}/videos/prod_cap_smk/cap`, { usd: Math.ceil(card.max_usd * 120) / 100 }, cookie);
+      const bought = await call("POST", `/api/clips/${card.id}/approve`, { code: card.approval_code });
+      const below = await A("PUT", `${P}/videos/prod_cap_smk/cap`, { usd: 0.01 }, cookie), belowJ = await below.json();
+      const d1 = await (await A("GET", `${P}/videos/prod_cap_smk`, null, cookie)).json();
+      check("editing a film's cap: a positive amount up to $200 (the error says so), never below what the film already spent or holds; raising it lets the purchase through",
+        bad.every(([st, k]) => st === 400 && k === "err.filmCapRange") && raise.status === 200 && bought.status === 200
+        && below.status === 409 && belowJ.key === "err.filmCapBelow" && d1.spent.film.spent > 0 && d1.spent.film.spent <= card.max_usd + 0.006, JSON.stringify({ bad, raise: raise.status, bought: bought.body, belowJ, d1: d1.spent }).slice(0, 800));
+      // the total still stops: the film has room, the total (all films) hasn't
+      const card2 = (await call("POST", "/api/clips/cards", { ...omni, prompt: "A film's second shot." })).body;
+      fdb.prepare("UPDATE clips SET film_id='film_cap_smk' WHERE id=?").run(card2.id);
+      await A("PUT", `${P}/videos/prod_cap_smk/cap`, { usd: 150 }, cookie);
+      const used = (await call("GET", "/api/clips")).body.committed;
+      await call("PUT", "/api/clips/cap", { usd: Math.floor((used + card2.max_usd / 2) * 100) / 100 });
+      const overTotal = await call("POST", `/api/clips/${card2.id}/approve`, { code: card2.approval_code });
+      check("the total limit (all films) still stops a film's purchase when the film's cap has room, and the message names the total",
+        overTotal.status === 409 && /over the total limit \(all films\)/.test(overTotal.body.error) && !/film's cap/.test(overTotal.body.error), JSON.stringify(overTotal.body));
+      const steps = fdb.prepare("SELECT * FROM producer_steps WHERE run_id='prod_cap_smk' AND step='cap' ORDER BY at, rowid").all().map((x) => JSON.parse(x.detail));
+      check("every change of a film's cap is in its log: who, from, to, when (refused changes aren't)",
+        steps.length === 3 && steps.every((x) => x.by === "as@smoke.test" && x.at) && steps[0].from === 15 && steps[0].to === low && steps[1].from === low && steps[2].to === 150, JSON.stringify(steps));
+      // a stop at a limit says which one; "Try again" stays the only way on
+      const failAt = (why) => { fdb.prepare("INSERT INTO producer_steps(id,run_id,at,step,action,why) VALUES(?,?,?,?,?,?)").run(`pst_cap_${Math.random().toString(16).slice(2, 10)}`, "prod_cap_smk", new Date().toISOString(), "price", "failed", why); fdb.prepare("UPDATE producer_runs SET status='failed' WHERE id='prod_cap_smk'").run(); };
+      failAt(`This film's video would go over this film's cap: $0.00 already spent or held for this film + at most $16.00 = $16.00, the film's cap $15.00. Nothing was bought.`);
+      const sF = (await (await A("GET", `${P}/videos/prod_cap_smk`, null, cookie)).json()).stop;
+      failAt(`This card would go over the total limit (all films): $29.00 already spent or held + at most $5.72 = $34.72, total limit $30.00. Nothing was sent.`);
+      const sT = (await (await A("GET", `${P}/videos/prod_cap_smk`, null, cookie)).json()).stop;
+      const preBad = await A("PUT", `${P}/scripts/conv_smk/video/cap`, { usd: 0 }, cookie);
+      const pre = await A("PUT", `${P}/scripts/conv_smk/video/cap`, { usd: 22 }, cookie);
+      const row = (await (await A("GET", P, null, cookie)).json()).videos.find((v) => v.conversation === "conv_smk");
+      check("a stop at a limit says which (this film's cap, or the total), and can be tried again; a script's cap can be set before its video starts",
+        sF?.k === "v.fail.filmCap" && sF.retry && sT?.k === "v.fail.totalCap" && sT.retry && preBad.status === 400 && pre.status === 200 && row?.filmCap === 22, JSON.stringify({ sF, sT, row: row && { filmCap: row.filmCap } }));
+      fdb.prepare("UPDATE producer_runs SET status='ended' WHERE id='prod_cap_smk'").run();
+      fdb.close();
+      await call("PUT", "/api/clips/cap", { usd: totalBefore });
+    }
     { // 2.04: a handle and a name are needed; a handle the TikTok package doesn't have gets a quote (no error, nothing made or
       // bought); the click on "Read from TikTok · at most $5" makes the creator and runs the pipeline once (here the fake one,
       // which buys nothing): the held maximum is replaced by the pipeline's own costs, and the profile is read from the package
@@ -1227,6 +1287,9 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
       const codeOf = (e) => [...srvOut.matchAll(new RegExp(`code for ${e.replace(".", "\\.")}: (\\d{6})`, "g"))].at(-1)?.[1];
       const signIn = async (e) => { const r = await A("POST", "/auth/sign-in/email-otp", { email: e, otp: codeOf(e) }); return (r.headers.getSetCookie?.() || []).map((c) => c.split(";")[0]).join("; "); };
       const cA = await signIn("ana@creator.test"), cB = await signIn("bea@creator.test");
+      // her phone turns notifications on (fake push service); Bea too; the body can't say whose it is
+      const subA = await C("POST", "/push/subscribe", { ...fakeSub("ana"), talent_id: cb.id, user_id: cb.id }, cA);
+      const subB = await C("POST", "/push/subscribe", fakeSub("bea"), cB);
       const meA = await (await C("GET", "/me", null, cA)).json();
       check("creator sign-in: a code only for an email on the roster (C1.07 otherwise), once a minute; she signs in and is herself",
         unknown.status === 404 && (await unknown.json()).key === "c.err.notFound" && okA.status === 200 && tooSoon.status === 429 && !/code for nobody@creator/.test(srvOut) && direct.status < 500
@@ -1280,9 +1343,39 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
       check("4.08 → C2.01 / C2.04: the agency-approved scripts go to her in one request; only she sees them, as one item",
         notYet.status === 409 && sent.sent === 1 && qA.items.length === 1 && qA.items[0].id === `scr_${act.id}` && qA.items[0].n === 1 && qB.items.length === 0 && peek.status === 404
         && item.scripts[0].text.includes("Hello there.") && item.scripts[0].n === 1, JSON.stringify({ sent, qA, item }).slice(0, 500));
+      // live updates (server/live.js): streams open before her answer; the agency hears it, she hears her own, Bea hears nothing of Ana's
+      const sse = async (p, ck) => {
+        const ac = new AbortController(), r = await fetch(B + p, { headers: ck ? { cookie: ck } : {}, signal: ac.signal });
+        const s = { status: r.status, type: r.headers.get("content-type") || "", cache: r.headers.get("cache-control") || "", events: [], pings: 0, hello: false, close: () => ac.abort() };
+        if (r.ok) (async () => { let buf = ""; const dec = new TextDecoder(); try { for await (const c of r.body) { buf += dec.decode(c, { stream: true }); let i;
+          while ((i = buf.indexOf("\n\n")) >= 0) { const block = buf.slice(0, i); buf = buf.slice(i + 2);
+            if (block.startsWith(": ping")) s.pings++; if (block.includes("event: hello")) s.hello = true;
+            const d = block.split("\n").find((l) => l.startsWith("data: ")); if (d && !block.includes("event:")) s.events.push(...JSON.parse(d.slice(6)).map((e) => ({ ...e, at: Date.now() }))); } } } catch { /* closed */ } })();
+        else await r.body?.cancel();
+        return s;
+      };
+      const until = async (f, ms) => { const end = Date.now() + ms; while (Date.now() < end && !f()) await new Promise((res) => setTimeout(res, 50)); return f(); };
+      const sAg = await sse("/api/events", cookie), sA = await sse("/api/creator/events", cA), sB = await sse("/api/creator/events", cB);
+      const noAuth = await sse("/api/events"), noAuthC = await sse("/api/creator/events"), creatorAsAgency = await sse("/api/events", cA);
+      noAuth.close(); noAuthC.close(); creatorAsAgency.close();
+      check("live: an unsigned request (agency or creator stream) is refused, and a creator's session doesn't open the agency's stream",
+        noAuth.status === 401 && noAuthC.status === 401 && creatorAsAgency.status === 401 && sAg.status === 200 && sA.status === 200 && sB.status === 200, `${noAuth.status} ${noAuthC.status} ${creatorAsAgency.status}`);
+      await until(() => sAg.hello && sA.hello && sB.hello, 2000);
+      check("live: streams are text/event-stream, not cached, and say hello", /text\/event-stream/.test(sAg.type) && /no-cache/.test(sAg.cache) && sAg.hello && sA.hello && sB.hello);
       const ch0 = await C("POST", `/approvals/scr_${act.id}/answer`, { conversation: conv.id, treatment_id: tr1.id, answer: "changes" }, cA);
       const ch = await C("POST", `/approvals/scr_${act.id}/answer`, { conversation: conv.id, treatment_id: tr1.id, answer: "changes", reasons: ["salesy", "nonsense"], note: "Slower." }, cA);
       const twice = await C("POST", `/approvals/scr_${act.id}/answer`, { conversation: conv.id, treatment_id: tr1.id, answer: "approve" }, cA);
+      const answeredAt = Date.now();
+      const heard = await until(() => sAg.events.some((e) => e.t === "campaign" && e.id === act.id), 2000);
+      const lag = heard ? sAg.events.find((e) => e.t === "campaign" && e.id === act.id).at - answeredAt : null;
+      await until(() => sA.events.some((e) => e.t === "campaign" && e.id === act.id), 1000);
+      check("live: her answer reaches the agency's stream as a campaign event within 2 s (and her own stream)",
+        heard && sA.events.some((e) => e.t === "campaign" && e.id === act.id) && sAg.events.some((e) => e.t === "talent" && e.id === ca.id), JSON.stringify({ lag, ag: sAg.events.slice(-6), a: sA.events.slice(-4) }));
+      await until(() => sB.pings > 0 && sAg.pings > 0, 4000);
+      check("live: another creator's stream hears nothing of hers (campaign, talent, jobs, runs)",
+        !sB.events.some((e) => e.id === act.id || e.activation === act.id || e.id === ca.id || e.talent === ca.id), JSON.stringify(sB.events));
+      check("live: a heartbeat (comment) arrives on the streams", sB.pings > 0 && sAg.pings > 0 && sA.pings > 0, `${sAg.pings} ${sA.pings} ${sB.pings}`);
+      sAg.close(); sA.close(); sB.close();
       const st = await (await A("GET", `/agency/campaigns/${act.id}/creator`, null, cookie)).json();
       const row = (await (await A("GET", "/agency/campaigns", null, cookie)).json()).campaigns.find((c) => c.id === act.id);
       check("C2.05 → 4.10: her request (reasons from the fixed list, her note) reaches the agency, and Review gets the task; she can't answer the same version twice",
@@ -1292,8 +1385,13 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
       const sent2 = await A("POST", `/agency/campaigns/${act.id}/scripts/${conv.id}/send`, { treatment_id: tr2.id }, cookie);
       const item2 = await (await C("GET", `/approvals/scr_${act.id}`, null, cA)).json();
       const stale = await C("POST", `/approvals/scr_${act.id}/answer`, { conversation: conv.id, treatment_id: tr1.id, answer: "approve" }, cA);
+      const preCap = await A("PUT", `/agency/campaigns/${act.id}/scripts/${conv.id}/video/cap`, { usd: 9.5 }, cookie); // the agency sets this video's cap before she approves
       const ok2 = await (await C("POST", `/approvals/scr_${act.id}/answer`, { conversation: conv.id, treatment_id: tr2.id, answer: "approve" }, cA)).json();
       const vr = tdb.prepare("SELECT * FROM video_requests WHERE activation_id=?").all(act.id);
+      let capRun = null; for (let i = 0; i < 40 && !capRun; i++) { const q = tdb.prepare("SELECT run_id FROM video_requests WHERE activation_id=?").get(act.id); capRun = q?.run_id ? tdb.prepare("SELECT * FROM run_caps WHERE run_id=?").get(q.run_id) : null; if (!capRun) await new Promise((res) => setTimeout(res, 100)); }
+      const capWhy = capRun && tdb.prepare("SELECT why FROM producer_steps WHERE run_id=? AND step='start'").get(capRun.run_id)?.why;
+      check("the cap the agency set on a script before the creator approved it is that video's cap when her approval makes it",
+        preCap.status === 200 && capRun?.cap_usd === 9.5 && /this film's cap \(\$9\.50\)/.test(capWhy || ""), JSON.stringify({ pre: preCap.status, capRun, capWhy }));
       const ans = tdb.prepare("SELECT * FROM script_answers WHERE conversation_id=? ORDER BY created_at DESC").get(conv.id);
       check("4.12 → C2.06 → its video: a revised version goes back (the agency's approval with it), shown as revised; her approval of it starts the video by the agency's own path",
         sent2.status === 200 && ans.treatment_id === tr2.id && item2.scripts[0].revised && item2.scripts[0].n === 2 && stale.status === 409 && ok2.video?.started === true
@@ -1321,6 +1419,7 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
       await C("POST", "/sign-in/code", { email: "cora@creator.test" });
       await new Promise((res) => setTimeout(res, 300));
       const cC = await signIn("cora@creator.test");
+      await C("POST", "/push/subscribe", fakeSub("cora"), cC);
       const raw = (pth, buf, cookie, type = "application/octet-stream") => fetch(`${B}/api/creator${pth}`, { method: "POST", headers: { "content-type": type, origin: B, ...(cookie ? { cookie } : {}) }, body: buf });
       const before = await raw("/setup/photo?slot=face_front", png, cC);
       await C("POST", "/consent", {}, cC);
@@ -1491,6 +1590,101 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
       const otherPic = await C("GET", `/media/${imgB.id}`, null, cA), film = await C("GET", "/films/exp_000000000000", null, cA);
       const cpage = await fetch(`${B}/c/approvals`);
       check("her own pictures and films only; /c serves the creator app (not 'Not here yet')", otherPic.status === 404 && film.status === 404 && cpage.status !== 404, `${otherPic.status} ${film.status} ${cpage.status}`);
+
+      // push notifications (server/push.js, server/notify.js): subscriptions per signed-in person, one push per event to the right
+      // person with the right link, mute, a gone device removed. NODD_FAKE_PUSH: nothing leaves the machine.
+      {
+        const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
+        const subs = (app, uid) => tdb.prepare("SELECT * FROM push_subs WHERE app=? AND user_id=?").all(app, uid);
+        const agencyUid = tdb.prepare("SELECT user_id FROM push_subs WHERE endpoint=?").get("https://push.smoke.test/agency-as")?.user_id;
+        const pushes = (app, uid, kind) => tdb.prepare("SELECT s.*, n.kind, n.key, n.url, n.body nbody FROM push_sends s JOIN notifications n ON n.id=s.notification_id WHERE s.app=? AND s.user_id=? AND n.kind=? ORDER BY s.at").all(app, uid, kind).map((x) => ({ ...x, p: JSON.parse(x.payload) }));
+        const noSession = await fetch(`${B}/api/creator/push/subscribe`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(fakeSub("x")) });
+        const noAgency = await fetch(`${B}/api/agency/push/subscribe`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(fakeSub("y")) });
+        const creatorAsAgency = await A("POST", "/agency/push/subscribe", fakeSub("z"), cA);
+        const badSub = await C("POST", "/push/subscribe", { endpoint: "http://insecure.test/x", keys: fakeSub("q").keys }, cA);
+        const beaDrops = await C("POST", "/push/unsubscribe", { endpoint: "https://push.smoke.test/ana" }, cB);
+        check("push: subscribing needs a session (creator 401, agency 401, a creator can't use the agency's), an https endpoint; each lands on the signed-in person only (a body naming someone else is ignored); nobody removes another's device",
+          agencySub.status === 200 && subA.status === 200 && subB.status === 200 && noSession.status === 401 && noAgency.status === 401 && creatorAsAgency.status === 401 && badSub.status === 400
+          && beaDrops.status === 200 && subs("creator", ca.id).length === 1 && subs("creator", cb.id).length === 1 && !!agencyUid && agencyUid !== ca.id && subs("agency", agencyUid).length === 1
+          && tdb.prepare("SELECT COUNT(*) n FROM push_subs WHERE endpoint LIKE '%/z' OR endpoint LIKE '%/x' OR endpoint LIKE '%/y'").get().n === 0,
+          JSON.stringify({ a: subA.status, ns: noSession.status, na: noAgency.status, ca: creatorAsAgency.status, bad: badSub.status, agencyUid }));
+
+        // the events the flows above caused: one push each, to the right person, with the right link
+        const sSent = pushes("creator", ca.id, "scripts_sent"), sRev = pushes("creator", ca.id, "script_revised");
+        const aChg = pushes("agency", agencyUid, "script_changes"), aOk = pushes("agency", agencyUid, "script_approved");
+        const aDec = pushes("agency", agencyUid, "invite_declined"), aAcc = pushes("agency", agencyUid, "invite_accepted");
+        const vStop = pushes("agency", agencyUid, "video_stopped");
+        const tik = ["tiktok_done", "tiktok_failed"].flatMap((k) => pushes("agency", agencyUid, k));
+        check("push events: scripts sent → her (C2.04 link), revised → her, her request → the agency with her reasons, her approval → the agency (video started), declined / accepted → the agency, a stopped video, TikTok readings and scripts ending → the agency; once each",
+          sSent.length === 1 && sSent[0].p.url === `/c/approvals/scr_${act.id}` && /1 script to approve/.test(sSent[0].p.body) && sSent[0].p.title === "Smokebrand · Spring" && sSent[0].fake === 1 && sSent[0].status === "sent"
+          && sRev.length === 1 && /Script A v2/.test(sRev[0].p.body) && sRev[0].p.url === `/c/approvals/scr_${act.id}`
+          && aChg.length === 1 && /Too salesy|Prea comercial/.test(aChg[0].p.body) && /Slower/.test(aChg[0].p.body) && aChg[0].p.url === `/app/campaigns/${act.id}/scripts/${conv.id}` && /^Ana .*\bA$/.test(aChg[0].p.title)
+          && aOk.length === 1 && /video has started|clipul a pornit/.test(aOk[0].p.body)
+          && aDec.length === 1 && aDec[0].p.url === `/app/campaigns/${act2.id}/match` && /Not enough time|Nu am destul timp/.test(aDec[0].p.body) && aAcc.length === 1 && aAcc[0].p.url === `/app/campaigns/${act3.id}`
+          && vStop.some((x) => x.p.url === `/app/campaigns/${made.id}?video=A`) && vStop.every((x) => /^\/app\/campaigns\/act_\w+\?video=[A-C]$/.test(x.p.url)) && new Set(vStop.map((x) => x.key)).size === vStop.length
+          && pushes("creator", cb.id, "scripts_sent").length === 0
+          && tik.length >= 1 && tik.every((x) => x.p.url.startsWith("/app/roster/")),
+          JSON.stringify({ tik: tik.map((x) => x.p.title), sSent: sSent.map((x) => x.p), sRev: sRev.map((x) => x.p.body), aChg: aChg.map((x) => x.p), aOk: aOk.length, aDec: aDec.map((x) => x.p), aAcc: aAcc.length, vStop: vStop.map((x) => x.p.url) }).slice(0, 900));
+        // her voice made by itself → her; the twin couldn't be made here (Claude is off) → her and the agency (the twin step looks every 15 s)
+        // (with the fake Claude/Codex from the looks work the twin may now be made; either ending notifies her and the agency once)
+        const twOf = () => [...pushes("creator", cc.id, "twin_failed"), ...pushes("creator", cc.id, "twin_ready")];
+        // the looks test above marks her twin done by hand (no event); a twin push is owed only when the server itself ended it
+        const twEnded = () => tdb.prepare("SELECT COUNT(*) n FROM events WHERE talent_id=? AND kind IN ('autotwin.done','autotwin.failed')").get(cc.id).n;
+        let tw = []; for (let i = 0; i < 40 && !tw.length; i++) { tw = twOf(); if (!tw.length) await sleep(250); }
+        const twOwed = twEnded();
+        const vr = pushes("creator", cc.id, "voice_ready"), twA = [...pushes("agency", agencyUid, "twin_failed_agency"), ...pushes("agency", agencyUid, "twin_done")].filter((x) => x.url === `/app/roster/${cc.id}`);
+        check("push events: her voice ready → her (My twin), her twin made or not → her and the agency (the creator's page)",
+          vr.length === 1 && vr[0].p.url === "/c/twin" && tw.length === twOwed && twA.length === twOwed && tw.every((x) => x.p.url === "/c/twin"), JSON.stringify({ twOwed, vr: vr.map((x) => x.p), tw: tw.map((x) => x.p), twA: twA.length, at: tdb.prepare("SELECT value FROM settings WHERE key=?").get(`autotwin:${cc.id}`)?.value, ev: tdb.prepare("SELECT kind FROM events WHERE talent_id=? ORDER BY rowid").all(cc.id).map((e) => e.kind).join(",") }));
+
+        // the language is hers: Romanian words once she picked Romanian
+        await C("PUT", "/me", { lang: "ro" }, cB);
+        // a campaign invite waiting two days: Remind → a push to her (with a gone device that's removed on its 410)
+        await C("POST", "/push/subscribe", fakeSub("gone"), cB);
+        const act4 = tin("activations", { id: "act_csmoke4", brand_id: brand.id, title: "Autumn", created_at: tnow(), updated_at: tnow() });
+        const kinv4 = tin("campaign_invites", { id: "kinv_csmoke4", activation_id: act4.id, talent_id: cb.id, status: "waiting", created_at: new Date(Date.now() - 2 * 864e5).toISOString(), reminders: "[]" });
+        const rem = await A("POST", `/agency/campaigns/${act4.id}/invite/remind`, {}, cookie);
+        const remP = pushes("creator", cb.id, "invite_reminder");
+        check("push: the agency's Remind reaches her once per device in her language with the invite's link; a device the push service says is gone (410) is removed",
+          rem.status === 200 && remP.length === 2 && remP.every((x) => x.p.url === `/c/approvals/inv_${kinv4.id}`) && remP.some((x) => x.status === "gone" && x.http === 410) && remP.some((x) => x.status === "sent")
+          && /Încă așteaptă răspunsul tău/.test(remP[0].p.body) && remP[0].p.lang === "ro" && subs("creator", cb.id).length === 1 && !subs("creator", cb.id).some((x) => /gone/.test(x.endpoint)),
+          JSON.stringify(remP.map((x) => ({ s: x.status, h: x.http, b: x.p.body }))));
+
+        // mute: per kind (her scripts) and all (the agency paused): still in the inbox, never pushed; on again → pushed
+        const muteA = await (await C("PUT", "/push/prefs", { groups: { scripts: false } }, cA)).json();
+        const tr3 = tin("treatments", { id: "trt_csmoke3", activation_id: act.id, version: 3, text: "**Script one**\n\nHello, third.", source: "author", conversation_id: conv.id, created_at: tnow() });
+        await A("PUT", "/agency/push/prefs", { paused: true }, cookie);
+        await A("POST", `/agency/campaigns/${act.id}/scripts/${conv.id}/send`, { treatment_id: tr3.id }, cookie);
+        await C("POST", `/approvals/scr_${act.id}/answer`, { conversation: conv.id, treatment_id: tr3.id, answer: "changes", reasons: ["long"] }, cA);
+        const inboxA = await (await C("GET", "/push/inbox", null, cA)).json(), inboxAg = await (await A("GET", "/agency/push/inbox", null, cookie)).json();
+        const mutedRev = pushes("creator", ca.id, "script_revised"), mutedChg = pushes("agency", agencyUid, "script_changes");
+        await A("PUT", "/agency/push/prefs", { paused: false }, cookie);
+        const viewAg = await (await A("GET", "/agency/push", null, cookie)).json();
+        const readAll = await (await A("POST", "/agency/push/read", {}, cookie)).json();
+        check("push mute: her 'Scripts' off and the agency's 'Pause all' → the v3 send and her request are in the inboxes (muted) but no push went; settings saved per person; inbox read",
+          muteA.prefs.groups.scripts === false && muteA.prefs.groups.videos === true && mutedRev.length === 1 && mutedChg.length === 1
+          && inboxA.items.some((n) => n.kind === "script_revised" && n.muted && /v3/.test(n.body)) && inboxAg.items.some((n) => n.kind === "script_changes" && n.muted && /Too long|Prea lung/.test(n.body))
+          && viewAg.prefs.paused === false && inboxAg.unread > 0 && readAll.unread === 0 && (await (await C("GET", "/push", null, cB)).json()).prefs.groups.scripts === true,
+          JSON.stringify({ g: muteA.prefs, mr: mutedRev.length, mc: mutedChg.length, ia: inboxA.items.slice(0, 2), un: inboxAg.unread }).slice(0, 600));
+
+        // the rest, from the code that fires them (in-process here; the server calls the same functions): a campaign invite, a video
+        // sent to her, a video ready to check, a look (looks.js is on another branch); and the same event twice is one push
+        const { notifyEvents: NE, notify: nfy, jobNotice } = await import(path.join(ROOT, "server/notify.js"));
+        jobNotice({ id: "job_csmoke_scripts", kind: "three_scripts", activation_id: act.id }, "done", { picks: 3 });
+        NE.campaignInvite({ id: "kinv_csmoke5", activation_id: act4.id, talent_id: cb.id });
+        NE.campaignInvite({ id: "kinv_csmoke5", activation_id: act4.id, talent_id: cb.id });
+        NE.videoSent(act.id, { id: "prod_csmoke", state: { treatment_conv: conv.id } }, "exp_csmoke", 1);
+        const doneRun = tdb.prepare("SELECT id FROM producer_runs WHERE activation_id=? AND status='done'").get(made.id);
+        NE.videoRun(doneRun.id);
+        nfy({ talent: cb.id }, "look_ready", { look: "Linen shirt" }, "look:look_smoke:ready", "/c/twin");
+        const sReady = pushes("agency", agencyUid, "scripts_ready"), inv5 = pushes("creator", cb.id, "campaign_invite"), vs = pushes("creator", ca.id, "video_sent"), vReady = pushes("agency", agencyUid, "video_ready"), lk = pushes("creator", cb.id, "look_ready");
+        check("push events: campaign invite → her (C2.02 link, RO, sent once though fired twice), video sent → her (C2.07 link), video ready and scripts written → the agency, a look ready → her",
+          inv5.length === 1 && inv5[0].p.url === "/c/approvals/inv_kinv_csmoke5" && /vrea până la 3 clipuri/.test(inv5[0].p.body)
+          && vs.length === 1 && vs[0].p.url === "/c/approvals/vid_prod_csmoke" && /Video A is ready for your yes/.test(vs[0].p.body)
+          && vReady.length === 1 && vReady[0].p.url.startsWith(`/app/campaigns/${made.id}`) && /ready to check|gata de verificat/.test(vReady[0].p.title)
+          && sReady.length === 1 && sReady[0].p.url === `/app/campaigns/${act.id}` && /\b3\b/.test(sReady[0].p.body)
+          && lk.length === 1 && /Look-ul tău Linen shirt e gata/.test(lk[0].p.body),
+          JSON.stringify({ inv5: inv5.map((x) => x.p), vs: vs.map((x) => x.p), vr: vReady.map((x) => x.p), lk: lk.map((x) => x.p), sr: sReady.map((x) => x.p) }).slice(0, 700));
+      }
       await A("POST", "/auth/sign-out", {}, cA);
       check("…and a creator signing out ends her session", (await C("GET", "/me", null, cA)).status === 401);
     }

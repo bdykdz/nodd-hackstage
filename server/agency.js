@@ -13,6 +13,7 @@ import { videoStage, videosApi, videosOf } from "./agency-videos.js";
 import { httpError } from "./media.js";
 import { addAsset, attachBrandAssets, brandByName, brandsApi, campaignAssetsApi, campaignBrand } from "./agency-brands.js";
 import { sessionOf } from "./auth.js";
+import { pushApi } from "./push.js";
 import { E, LANGS, T, langOf, setLang } from "./i18n.js";
 import { campaignCreatorApi, campaignInviteView, canSignIn, creatorStage, declinedOn, inviteToCampaign, rosterInviteApi } from "./creator.js";
 
@@ -62,6 +63,8 @@ export async function agencyApi(req, res, url, body, send) {
   const s = await sessionOf(req);
   if (!s) throw E(401, "err.signIn", {}, "Sign in first.");
   const lang = langOf(s.user.id);
+  const push = pushApi("agency", s.user.id, M, p, body, req.headers["user-agent"]); // their devices, inbox and mute settings (server/push.js)
+  if (push !== undefined) { send(res, 200, push); return true; }
   if (M === "GET" && p === "/me") { send(res, 200, { email: s.user.email, name: s.user.name || null, initials: initials(s.user.email), lang }); return true; }
   if (M === "PUT" && p === "/me") { setLang(s.user.id, body?.lang); send(res, 200, { lang: body.lang }); return true; }
   const L = LANGS[lang || "en"];
@@ -100,7 +103,7 @@ export async function agencyApi(req, res, url, body, send) {
     if (M === "GET" && !cm[2]) { send(res, 200, campaignView(a, L)); return true; }
     const cc = campaignCreatorApi(a, M, cm[2] || "", body); // the creator app's side: invite, scripts sent, her answers
     if (cc !== undefined) { send(res, 200, cc); return true; }
-    const v = await videosApi(a, M, cm[2] || "", body, () => { const t = one("SELECT t.name FROM activation_talents x JOIN talents t ON t.id=x.talent_id WHERE x.activation_id=? ORDER BY x.position LIMIT 1", a.id); return { scripts: scriptsOf(a), who: t?.name?.split(" ")[0] || "" }; });
+    const v = await videosApi(a, M, cm[2] || "", body, () => { const t = one("SELECT t.name FROM activation_talents x JOIN talents t ON t.id=x.talent_id WHERE x.activation_id=? ORDER BY x.position LIMIT 1", a.id); return { scripts: scriptsOf(a), who: t?.name?.split(" ")[0] || "", by: s.user.email }; });
     if (v !== undefined) { send(res, 200, v); return true; }
     const ba = campaignAssetsApi(a, M, cm[2] || "", body);
     if (ba !== undefined) { send(res, 200, ba); return true; }
@@ -206,7 +209,7 @@ function campaignView(a, L) {
   return {
     campaign: campaignOf(a), brief: briefFacts(a), check, brand: campaignBrand(a),
     creator: t ? { id: t.id, name: t.name, handle: t.handle || null, photo: facePhoto(t), consent: consentPills(t.id) } : null,
-    scripts, videos: videosOf(a, scripts, t?.name?.split(" ")[0] || ""), cap: getSetting("video.cap_usd"),
+    scripts, videos: videosOf(a, scripts, t?.name?.split(" ")[0] || ""), cap: getSetting("video.cap_usd"), // the total limit (all films); each video's own cap is on its row (filmCap) and its page
     exported: JSON.parse(one("SELECT exports FROM campaign_exports WHERE activation_id=? ORDER BY created_at DESC LIMIT 1", a.id)?.exports || "null"),
   };
 }

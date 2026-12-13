@@ -1,27 +1,29 @@
 // C1.13 Turn on notifications (before the wait) → C1.14 on / C1.15 off. "Turn on notifications" asks the phone for real
-// (Notification.requestPermission); the answer is recorded. Push messages themselves aren't sent yet (no push service is
-// wired): the ask is ready for when they are. On iPhone the browser only offers it once Nodd is on the Home Screen.
+// (the browser's prompt), subscribes this phone to Nodd's push messages (web/src/push.ts, server/push.js) and records the
+// answer. On iPhone push works only once Nodd is on the Home Screen: the screen says so plainly and links to the steps.
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { Bell, BellSlash, Check, EnvelopeSimple, Info, Sparkle } from "@phosphor-icons/react";
 import { capi } from "../capi";
+import { turnOn as pushOn, type PushView } from "../../push";
+import { installKind, isIos, isStandalone } from "../platform";
 import { useT } from "../../i18n";
 import { Bottom, Screen } from "../bits";
 
 export function Notify() {
   const { t } = useT(), nav = useNavigate(), qc = useQueryClient();
-  const [state, setState] = useState<"ask" | "on" | "off">("ask"), [why, setWhy] = useState<"denied" | "unsupported">("denied"), [busy, setBusy] = useState(false);
+  const [state, setState] = useState<"ask" | "on" | "off">("ask"), [why, setWhy] = useState<"denied" | "unsupported" | "nopush">("denied"), [busy, setBusy] = useState(false);
+  const iosBrowser = isIos() && !isStandalone();
   const answer = (choice: string) => capi("POST", "/setup/notify", { choice }).catch(() => {});
   // go first, then refresh: this page's own gate would otherwise follow the new step (rules, when the twin couldn't start)
   const next = () => { nav("/setup/preparing", { replace: true }); qc.invalidateQueries({ queryKey: ["cme"] }); };
   const turnOn = async () => {
     setBusy(true);
-    if (!("Notification" in window)) { setWhy("unsupported"); await answer("unsupported"); setState("off"); setBusy(false); return; }
-    let p: NotificationPermission = "default";
-    try { p = await Notification.requestPermission(); } catch { /* old Safari: callback form only */ }
-    await answer(p === "granted" ? "granted" : "denied");
-    setWhy("denied"); setState(p === "granted" ? "on" : "off"); setBusy(false);
+    let r: string = "unsupported";
+    try { const v = await capi<PushView>("GET", "/push"); r = await pushOn("/c/", capi, v.publicKey); } catch { r = "denied"; }
+    await answer(r === "on" ? "granted" : r === "denied" || r === "off" ? "denied" : "unsupported");
+    setWhy(r === "ios-install" ? "unsupported" : r === "unsupported" ? "nopush" : "denied"); setState(r === "on" ? "on" : "off"); setBusy(false);
   };
   const notNow = async () => { await answer("later"); next(); };
 
@@ -37,7 +39,6 @@ export function Notify() {
             return <li key={k as string} className={`body-s flex items-center gap-4 px-4 py-4 ${i ? "border-t border-line" : ""}`}><Icon size={20} />{t(k as string)}</li>;
           })}
         </ul>
-        <p className="caption m-0 text-ink-muted">{t("c.no.notWired")}</p>
       </div>
     </Screen>
   );
@@ -47,7 +48,8 @@ export function Notify() {
         <span className="flex h-14 w-14 items-center justify-center rounded-full bg-surface-sunk"><BellSlash size={22} /></span>
         <h1 className="display-m m-0 mt-3">{t("c.no.offTitle")}</h1>
         <p className="body-s m-0 text-ink-muted">{t("c.no.offSub")}</p>
-        <div className="body-s mt-2 flex items-start gap-3 rounded-m bg-surface-sunk p-4"><Info size={18} className="mt-0.5 flex-none" />{t(why === "unsupported" ? "c.no.offUnsupported" : "c.no.offLater")}</div>
+        <div className="body-s mt-2 flex items-start gap-3 rounded-m bg-surface-sunk p-4"><Info size={18} className="mt-0.5 flex-none" />{t(why === "unsupported" ? "c.no.offUnsupported" : why === "nopush" ? "c.no.offNoPush" : "c.no.offLater")}</div>
+        {why === "unsupported" && <Link to={`/install?p=${installKind() || "ios"}`} state={{ back: "/setup/notifications" }} className="nd-btn nd-btn--outline mt-1 self-start no-underline">{t("c.ns.howInstall")}</Link>}
       </div>
     </Screen>
   );
@@ -63,6 +65,7 @@ export function Notify() {
         <p className="body-s m-0 text-ink-muted">{t("c.no.sub")}</p>
         <Note title="Nodd" when={t("c.no.now")} text={t("c.no.ex1")} />
         <Note title={t("c.no.ex2t")} when={t("c.no.ago")} text={t("c.no.ex2")} />
+        {iosBrowser && <div className="body-s mt-1 flex items-start gap-3 rounded-m bg-surface-sunk p-4"><Info size={18} className="mt-0.5 flex-none" /><span>{t("c.no.iosFirst")} <Link to={`/install?p=${installKind() || "ios"}`} state={{ back: "/setup/notifications" }} className="font-semibold text-ink">{t("c.ns.howInstall")}</Link></span></div>}
       </div>
     </Screen>
   );

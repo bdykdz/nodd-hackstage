@@ -78,12 +78,11 @@ export const creatorRo: Dict = {
   // C1.13–C1.15 notificări
   "c.no.title": "Află imediat când geamănul tău e gata", "c.no.sub": "Geamănul tău se face în câteva minute. Îți spunem când e gata și de fiecare dată când ceva așteaptă da-ul tău.",
   "c.no.now": "acum", "c.no.ago": "acum 2 h", "c.no.ex1": "Geamănul tău e gata. Vino să-l cunoști.", "c.no.ex2t": "Nodd · o campanie", "c.no.ex2": "Ai 3 scenarii de aprobat.",
-  "c.no.without": "Fără notificări, cererile vin ca mesaj cu un link.", "c.no.turnOn": "Pornește notificările", "c.no.notNow": "Nu acum",
+  "c.no.without": "Fără notificări, vezi ce te așteaptă când deschizi Nodd.", "c.no.turnOn": "Pornește notificările", "c.no.notNow": "Nu acum",
   "c.no.onTitle": "Notificările sunt pornite", "c.no.onSub": "Îți spunem doar trei lucruri:",
   "c.no.on1": "Geamănul tău e gata, sau un look nou", "c.no.on2": "Un brand te invită într-o campanie", "c.no.on3": "Un scenariu sau un clip așteaptă da-ul tău",
-  "c.no.notWired": "Telefonul a spus da. Mesajele Nodd încă se pregătesc; până atunci, cererile vin pe email.",
-  "c.no.offTitle": "Notificările sunt oprite", "c.no.offSub": "E în regulă. Fiecare cerere vine ca mesaj cu un link și se deschide direct pe cardul potrivit.",
-  "c.no.offLater": "Le poți porni mai târziu din Setările telefonului, la Nodd.", "c.no.offUnsupported": "Pe iPhone, notificările merg după ce Nodd e pe ecranul principal. Le poți porni de acolo mai târziu.",
+  "c.no.offTitle": "Notificările sunt oprite", "c.no.offSub": "E în regulă. Tot ce te așteaptă apare în Aprobări când deschizi Nodd.",
+  "c.no.offLater": "Le poți porni oricând: Geamănul meu, apoi clopoțelul. Dacă telefonul le-a blocat, permite-le din Setări, la Nodd.", "c.no.offUnsupported": "Pe iPhone, notificările merg după ce Nodd e pe ecranul principal. Le poți porni de acolo mai târziu.",
   "c.no.next": "Urmează: îți facem geamănul.", "c.no.continue": "Continuă",
   // C1.16 se face · C1.17–C1.19 prezentarea · scena
   "c.pr.over": "Îți facem geamănul", "c.pr.title": "Geamănul tău e pe drum",

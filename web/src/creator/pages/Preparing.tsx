@@ -38,7 +38,7 @@ export function ProgressPanel({ p, compact = false }: { p: Progress; compact?: b
 
 export function Preparing() {
   const { t } = useT(), nav = useNavigate(), qc = useQueryClient(), me = useCMe();
-  const q = useQuery({ queryKey: ["setup"], queryFn: () => capi<Setup>("GET", "/setup"), refetchInterval: 4000 });
+  const q = useQuery({ queryKey: ["setup"], queryFn: () => capi<Setup>("GET", "/setup"), refetchInterval: 8000 });
   const p = q.data?.progress;
   useEffect(() => { if (p?.ready) { qc.invalidateQueries({ queryKey: ["cme"] }).then(() => nav("/setup/meet", { replace: true })); } }, [p?.ready]); // eslint-disable-line react-hooks/exhaustive-deps
   const front = q.data?.face.front?.url, thumbs = [q.data?.face.front, q.data?.face.left, q.data?.face.right].filter(Boolean);
