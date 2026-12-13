@@ -27,6 +27,7 @@ import { approveVoiceCard, readingCard } from "./voice.js";
 import { startLineFix } from "./linefix.js";
 import { musicOf } from "./music.js";
 import { assertPictureAllowed, loadTalent } from "./talents.js";
+import { like, matchLines, norm } from "./review-numbers.js";
 
 db.exec(`CREATE TABLE IF NOT EXISTS producer_runs(
   id TEXT PRIMARY KEY, activation_id TEXT NOT NULL, idea_id TEXT, status TEXT NOT NULL, stop TEXT, phase TEXT NOT NULL,
@@ -180,46 +181,8 @@ function setFilmPictures(run) {
   return { removed: old.length, added: added.map((p) => ({ id: p.id, name: p.name, image_id: p.image_id, note: p.note })) };
 }
 
-// ---------- listening: what the film says, against the script ----------
-const norm = (s, loose) => { let x = String(s).normalize("NFC").toLowerCase().replace(/[şţ]/g, (c) => ({ "ş": "ș", "ţ": "ț" })[c]); if (loose) x = x.normalize("NFD").replace(/\p{M}/gu, ""); return x.replace(/[^\p{L}\p{N}]+/gu, " ").trim(); };
-function lev(a, b) {
-  const d = Array.from({ length: a.length + 1 }, (_, i) => [i]);
-  for (let j = 1; j <= b.length; j++) d[0][j] = j;
-  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
-  return d[a.length][b.length];
-}
-const like = (a, b) => (Math.max(a.length, b.length) ? 1 - lev(a, b) / Math.max(a.length, b.length) : 1);
-/** Each script line: where it was heard (the best stretch of heard words), what was heard, and whether it came out as written. */
-export function matchLines(lines, words) {
-  // The lines in the script's order, each on its own stretch of heard words, none overlapping; chosen together so the
-  // total likeness is highest (a line may be left unheard). A stretch counts only if it is at least half alike.
-  const wants = lines.map((L) => norm(L.line, true));
-  const heardOf = (i, k) => norm(words.slice(i, i + k).map((w) => w.word).join(" "), true);
-  const memo = new Map();
-  const best = (li, pos) => {
-    if (li === lines.length) return { total: 0, picks: [] };
-    const key = `${li}:${pos}`;
-    if (memo.has(key)) return memo.get(key);
-    const skip = best(li + 1, pos);
-    let out = { total: skip.total, picks: [null, ...skip.picks] };
-    const n = wants[li].split(" ").filter(Boolean).length;
-    for (let i = pos; i < words.length; i++) for (let k = Math.max(1, n - 2); k <= n + 2 && i + k <= words.length; k++) {
-      const sc = like(wants[li], heardOf(i, k));
-      if (sc < 0.5) continue;
-      const rest = best(li + 1, i + k);
-      if (sc + rest.total > out.total + 1e-9) out = { total: sc + rest.total, picks: [{ i, k, sc }, ...rest.picks] };
-    }
-    memo.set(key, out);
-    return out;
-  };
-  const picks = best(0, 0).picks;
-  return lines.map((L, li) => {
-    const p = picks[li];
-    if (!p) return { ...L, verdict: "not heard", heard: null, from: null, to: null, likeness: 0 };
-    const ws = words.slice(p.i, p.i + p.k);
-    return { ...L, verdict: p.sc === 1 ? "as written" : "came out wrong", heard: ws.map((w) => w.word).join(" "), from: ws[0].start, to: ws.at(-1).end, likeness: Math.round(p.sc * 100) / 100 };
-  });
-}
+// ---------- listening: what the film says, against the script (the matching lives in server/review-numbers.js) ----------
+export { matchLines };
 function listen(file, language) {
   return new Promise((res, rej) => execFile("python3", ["-I", path.join(ROOT, "server/listen.py"), STT.pkgs, STT.models, file, language], { maxBuffer: 64 << 20, timeout: 15 * 60000 },
     (e, out, err) => (e ? rej(new Error(`listening failed: ${String(err || e.message).split("\n").filter(Boolean).at(-1)}`)) : res(JSON.parse(out)))));
