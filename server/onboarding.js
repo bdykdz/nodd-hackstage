@@ -71,7 +71,7 @@ export function progressOf(t) {
   // a rough time left from how long each step usually takes here (prompt ~1.5 min, sheets ~5 min, voice ~1 min)
   const left = ready ? 0 : (face === "done" ? 0 : 1.5) + (sheet === "done" ? 0 : 5) + (voice === "working" || voice === "waiting" ? 0.5 : 0);
   return { ready, face, voice, sheet, drawn, of, percent: Math.min(100, pct), minutesLeft: Math.ceil(left),
-    twinWhy: tw?.state === "failed" ? tw.why : !tw && !ready && t.photos_done_at ? "not_started" : null, voiceWhy: vo?.state === "failed" ? vo.why : null };
+    twinWhy: ready ? null : tw?.state === "failed" ? tw.why || "failed" : !tw && t.photos_done_at ? "not_started" : null, voiceWhy: vo?.state === "failed" ? vo.why : null };
 }
 
 /** The step the creator app opens on, in the design's order (C1.08 → C1.09 → C1.13 → C1.16 → C1.18 → C1.20); null = the tabs. */

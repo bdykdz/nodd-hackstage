@@ -97,6 +97,9 @@ export type CreatorPage = RosterRow & {
   past: { id: string; brand: string; title: string }[];
   tiktokProfile: TikTokProfile | null;
   autoTwin: { state: "prompt" | "drawing" | "done" | "failed"; at: string; why: string | null } | null;
+  onboarding: { photos: { slot: string; name: string | null; url: string }[]; recording: { url: string; seconds: number | null } | null; done: string | null;
+    voice: { state: "making" | "done" | "failed"; why: string | null; voice?: string | null } | null;
+    progress: { ready: boolean; face: string; voice: string; sheet: string; percent: number; twinWhy: string | null; voiceWhy: string | null }; providers: string[] } | null;
 };
 export type Dist = { value: string; share: number; n: number }[];
 export type TikTokProfile = {
