@@ -1,0 +1,136 @@
+# Gap analysis: the design handover against the code (2026-12-13)
+
+Step 1 of HANDOVER.md "How to work". Compared every screen in docs/02a, 02b and every flow in docs/03 with the code on
+branch comfy-provider (commit 2d0308a). STATE.md and the owner's rules win where they differ from the handover (money,
+consent, languages EN + RO, "the creator's approval of a script generates its video").
+
+**done** = works with real data and behaviour · **partly** = the screen exists but parts of it are missing or different ·
+**mocked** = drawn with fake data · **missing** = nothing yet. Nothing in the agency app is mocked: every screen built so far
+reads real data.
+
+Paths: server files in `server/`, agency pages in `web/src/pages/`.
+
+## Agency web app (1.01–5.10)
+
+| Screen | State | Where | What's missing |
+|---|---|---|---|
+| 1.01 Sign in · email | done | SignIn.tsx, server/auth.js | |
+| 1.02 Sign in · code | done | SignIn.tsx | |
+| 1.03 Sign in · wrong code | done | SignIn.tsx | |
+| 1.04 Campaigns · list | partly | Campaigns.tsx, agency.js campaignOf | "Remind Ioana" status (needs creator invites, now built server-side; see below) |
+| 1.05 Campaigns · empty | done | Campaigns.tsx | |
+| 1.06 Campaigns · board | done | Campaigns.tsx (?view=board) | |
+| 1.07 Review · by deadline | done | Review.tsx, agency.js /review | "A" approve straight from the list |
+| 1.08 Review · nothing waiting | done | Review.tsx | |
+| 2.01 Roster | partly | Roster.tsx, agency-roster.js | audience (country · age) isn't in the TikTok package; "Waiting for creator" wording |
+| 2.02 Creator · Ready | partly | Creator.tsx | looks (no looks per creator yet), "Edit profile", past results' performance notes |
+| 2.03 Creator · Waiting | partly | Creator.tsx | Remind / Copy invite link, the creator's own setup steps (built tonight, see "Built tonight") |
+| 2.04 Add creator · 1 | done | AddCreator.tsx, tiktok.js | |
+| 2.05 Add creator · reading | done | AddCreator.tsx, tiktok.js (job read_tiktok) | |
+| 2.06 Add creator · 2 check | done | Creator.tsx ("Looks right") | lives on the creator page, not inside the stepper |
+| 2.07 Add creator · 3 invite | missing → built tonight | | |
+| 3.01–3.05 New brief | done (another agent is changing it tonight) | NewBrief.tsx, agency.js | 3.03 chips are three fixed choices; brand assets; draft campaigns ("step 3 of 5") aren't saved |
+| 3.06 Finding creators | done | Match.tsx, match.js | |
+| 3.07 Shortlist | done | Match.tsx | audience figures, usage this month |
+| 3.08 Named not eligible | done | Match.tsx | |
+| 3.09 Nobody eligible | partly | Match.tsx | "Edit the brief" |
+| 4.01 Invite sent, waiting | missing → built tonight (on the match page) | | |
+| 4.02 Declined | missing → built tonight (on the match page) | | |
+| 4.03 Scripts being written | done | Campaign.tsx, scripts.js | progress motion/ETA (another agent tonight) |
+| 4.04 Script review | done | Campaign.tsx, agency-campaign.js (cards) | "Send to Ioana" in the rail (Campaign.tsx: after merge) |
+| 4.05 Editor · your request | done | ScriptEditor.tsx | reason chips (the request is free text) |
+| 4.06 Editor · swap the look | missing | | needs looks per creator |
+| 4.07 Editor · can't do | partly | ScriptEditor.tsx | the author says so in its own words in the chat; no "Keep v2 / Approve v3" pair |
+| 4.08 All answered, send | missing → built tonight | | |
+| 4.09 Scripts sent, waiting | missing → partly tonight | | shown in the script editor and the send page; the Campaign.tsx rail after merge |
+| 4.10 Ioana answered | missing → partly tonight | | her answers show in the script editor and in Review; Campaign.tsx after merge |
+| 4.11 Editor · her request, drafting | missing → partly tonight | | her request card + "Draft from her request" (same endpoint as the agency's request) |
+| 4.12 Editor · her request, draft ready | missing → partly tonight | | "Send vN to her" (counts as the agency's approval) |
+| 5.01 Videos being made | done | VideoPanel.tsx, agency-videos.js | segment progress / time left (another agent tonight) |
+| 5.02 Video quality check | partly | VideoPanel.tsx | Request changes / Regenerate (5.03–5.06) |
+| 5.03 Editor, video · regenerating | missing | | "Make it again" makes a whole new version |
+| 5.04 Editor, video · can't do | missing | | |
+| 5.05 Videos sent, waiting | missing → server tonight | | the creator's answer is stored and shown in Review; panel after merge (VideoPanel.tsx) |
+| 5.06 Editor, video · her request | missing | | her request is stored and shown in Review |
+| 5.07 Video v2 check | partly | VideoPanel.tsx | "the change named" |
+| 5.08 Export | done | Export.tsx, agency-videos.js | C2PA line removed as decided (decision 5); paid-partnership tag not burned in |
+| 5.09 Export · finished | done | Export.tsx | |
+| 5.10 Campaign · done | done | Campaign.tsx | |
+
+## Creator app (C1.01–C3.12)
+
+Before tonight: **nothing** (`/c` and `/c/*` answered 404 "Not here yet"). Status after tonight's work is in the last column.
+
+| Screen | Before | Tonight | Where (tonight) |
+|---|---|---|---|
+| C1.01 Invite landing | missing | done | web/src/creator/pages/Invite.tsx, server/creator.js |
+| C1.02 Install · iPhone | missing | done (instructions, Safari only, not standalone) | creator/pages/Install.tsx |
+| C1.03 Install · Android | missing | done (fires the browser's install prompt when there is one) | creator/pages/Install.tsx |
+| C1.04 Sign in · code | missing | done | creator/pages/SignIn.tsx |
+| C1.05 Sign in · wrong code | missing | done | creator/pages/SignIn.tsx |
+| C1.06 Sign in · returning, email | missing | done | creator/pages/SignIn.tsx |
+| C1.07 Sign in · email not found | missing | done | creator/pages/SignIn.tsx |
+| C1.08 Consent, hold to agree | missing | done | creator/pages/Consent.tsx (a consent record, providers as the screen states: none) |
+| C1.09–C1.12 Photos and voice | missing | missing | the agency makes the twin in the app today; upload + quality check + voice recording not built |
+| C1.13–C1.15 Notifications | missing | missing | no Web Push; requests would go by email (decision 4) |
+| C1.16 Twin being prepared | missing | missing | no twin pipeline from her photos |
+| C1.17–C1.19 Meet your twin | missing | missing (lower priority) | |
+| C1.20 Set your rules | missing | done (same component as C3.08, "Finish setup") | creator/pages/Rules.tsx |
+| C2.01 Approvals · several | missing | done | creator/pages/Approvals.tsx |
+| C2.02 Campaign invite | missing | done | creator/pages/Item.tsx |
+| C2.03 Decline campaign | missing | done | creator/pages/Item.tsx |
+| C2.04 Script approval | missing | done (the script as the author wrote it + the card's fields) | creator/pages/Item.tsx |
+| C2.05 Request changes, script | missing | done (no look picker: no looks yet) | creator/pages/Item.tsx |
+| C2.06 Script revised | missing | done ("v2 · revised", no word-level highlight) | creator/pages/Item.tsx |
+| C2.07 Video approval | missing | done | creator/pages/Item.tsx |
+| C2.08 Request changes, video | missing | done | creator/pages/Item.tsx |
+| C2.09 Video revised | missing | done ("v2 · revised") | creator/pages/Item.tsx |
+| C2.10 All caught up | missing | done | creator/pages/Approvals.tsx |
+| C3.01 My twin | missing | partly (her twin sheet as a still on the studio colour; no looks, no hello clip) | creator/pages/Twin.tsx |
+| C3.02 Swiping between looks | missing | missing | no looks |
+| C3.03 Kill switch hold | missing | missing (decision 3 marked "ask Alex") | |
+| C3.04–C3.06 Add a look | missing | missing | |
+| C3.07 My consent | missing | done | creator/pages/MyConsent.tsx |
+| C3.08 Rules | missing | done (live) | creator/pages/Rules.tsx |
+| C3.09 Rules · just locked | missing | done (toast + "Refused just now") | creator/pages/Rules.tsx |
+| C3.10–C3.12 Usage | missing | partly (videos approved by both; limit stored, not used by matching yet) | creator/pages/Usage.tsx |
+
+## Flows (docs/03)
+
+| Flow | Before | Notes |
+|---|---|---|
+| A Staff sign-in | done | Better Auth email OTP, AGENCY_EMAILS |
+| B Adding a creator | partly | 2.04–2.06 done; the invite (B4–B5) built tonight (no email sent tonight) |
+| C Joining Nodd | missing → partly | invite, install, sign-in, consent, rules built; photos/voice, notifications, twin preparation and the reveal missing |
+| D Brief and match | done | drafts aren't kept part-way |
+| E The invite | missing → done | real campaign invite for creators who can sign in (real, with an email); synthetic creators are still picked at once |
+| F Scripts | partly → mostly | agency side done; tonight: send to the creator, her approve / request changes, revised versions, her approval starts the video (within the cap) |
+| G Videos | partly | made, checked, approved by the agency; tonight: the creator's approve / request changes. Video editor (5.03–5.06) missing |
+| H Export and done | done | export uses the agency's approval (videos approved by both are marked) |
+| I The vault | missing → partly | My twin (still), consent, rules, usage; looks, kill switch missing |
+| J Queues | partly | Review done; creator Approvals built tonight |
+| K Notifications and messages | missing | sign-in code email exists; invite email built (not sent tonight); no push, no request emails |
+
+## Capabilities (docs/05)
+
+| # | Capability | Exists? | Where |
+|---|---|---|---|
+| 1 | Style profile from a TikTok handle | yes, from the CreatorIntel package (a local Postgres restored from the colleague's dump), not live TikTok | server/tiktok.js (read_tiktok job), CREATORINTEL_URL |
+| 2 | Brief reading | yes | agency.js readBrief (Claude, low effort) |
+| 3 | Matching | yes (rules: plain + Claude; ranking by Claude) | server/match.js |
+| 4 | Script writing and editing | yes (three scripts, the author conversation, readers, card) | scripts.js, craft.js, agency-campaign.js |
+| 5 | Twin and look preparation | partly: the twin is a character sheet the agency makes in the app (Codex / Nano Banana / Seedream); no looks, no cut-outs, no idle/hello clips, no photo quality check | talents (old app at /), imagecards.js |
+| 6 | Video generation | yes: Higgsfield (Seedance 2.5) through the producer, voice lines re-read by ElevenLabs, auto edit, export | clips.js, higgsfield.js, producer.js, autoedit.js, edits.js |
+| 7 | Sign-in | agency yes; creators built tonight (same Better Auth, emails on talents.email) | server/auth.js |
+| 8 | Email | sign-in code yes (Resend); invite built tonight (not sent tonight); request messages no | server/mail.js |
+| 9 | Push notifications | no | |
+| 10 | Export, labels, audit | yes (visible "Generat cu AI" label, audit log); no C2PA, no paid-partnership tag | edits.js, agency-videos.js |
+| 11 | Private storage of her media | partly: files need the agency session from outside; tonight the creator gets only her own pictures and films through /api/creator/ | server/index.js, server/creator.js |
+| — | Voice (her voice for lines) | yes, ElevenLabs (eleven_v4 readings, voice changer, instant clone) | voice.js |
+
+## After the merge (screens that need files other agents own tonight)
+
+- 4.04 "Send to Ioana" in the campaign rail, 4.09/4.10 per-script status and her request on the campaign page: Campaign.tsx.
+  Tonight the send is its own page (4.08, `/campaigns/:id/scripts`) and the answers show in the script editor and Review.
+- 5.05 / 5.06 the creator's video answer on the campaign page: VideoPanel.tsx. Tonight: stored, shown in Review.
+- Brand assets, progress/ETA, markdown rendering: other agents.
