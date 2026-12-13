@@ -15,19 +15,33 @@ const allowed = (tid, p) => consentsOf(tid).some((c) => c.active && c.providers.
 const uploads = (tid) => all("SELECT id, created_at FROM images WHERE talent_id=? AND source='upload' ORDER BY created_at", tid);
 const jobOf = (id) => (id ? one("SELECT status, result, error FROM jobs WHERE id=?", id) : null);
 
+/** Starts the twin for a talent now (once per talent). `face`: the photo Claude reads; `refs`: the photos Codex draws from.
+ * Returns null when started, else why not (already started, a twin exists, or the consent doesn't name both). */
+export function startAutoTwin(tid, { face, refs, why = "Made by itself once the creator had photos." } = {}) {
+  const t = loadTalent(tid);
+  if (getSetting(key(t.id))) return "already";
+  if (t.avatar_image_id) return "has_twin";
+  if (t.origin !== "real" || t.withdrawn_at) return "not_real";
+  if (!allowed(t.id, "anthropic") || !allowed(t.id, "openai")) return "consent"; // the consent decides; nothing is sent without it
+  const row = insert("image_prompts", { id: newId("ipr"), talent_id: t.id, kind: "sheet", face_id: face, notes: why, created_at: now() });
+  const job = enqueue("sheet_fill", t.id, { promptId: row.id, notes: row.notes });
+  update("image_prompts", row.id, { job_id: job.id });
+  setSetting(key(t.id), { state: "prompt", prompt: row.id, job: job.id, refs, at: now() });
+  logEvent(t.id, "autotwin.started", { photos: refs.length, face, job: job.id });
+  return null;
+}
+/** A creator in the middle of her own photos in the creator app: her twin starts when she says she's done, not before. */
+const midSetup = (tid) => { try { return !!one("SELECT 1 FROM creator_uploads u JOIN talents t ON t.id=u.talent_id WHERE u.talent_id=? AND u.removed_at IS NULL AND t.photos_done_at IS NULL LIMIT 1", tid); } catch { return false; } };
+
 function step() {
-  // start: real creators with photos and no twin
+  // start: real creators with photos and no twin, a quiet minute after the last photo (photos given to the agency)
   for (const t of all("SELECT * FROM talents WHERE origin='real' AND withdrawn_at IS NULL AND avatar_image_id IS NULL")) {
     if (getSetting(key(t.id))) continue;
     const ups = uploads(t.id);
     if (!ups.length || Date.now() - Date.parse(ups.at(-1).created_at) < QUIET_MS) continue;
-    if (!allowed(t.id, "anthropic") || !allowed(t.id, "openai")) continue; // the consent decides; nothing is sent without it
+    if (midSetup(t.id)) continue;
     const face = (t.profile_image_id && ups.find((u) => u.id === t.profile_image_id)?.id) || ups.at(-1).id;
-    const row = insert("image_prompts", { id: newId("ipr"), talent_id: t.id, kind: "sheet", face_id: face, notes: "Made by itself once the creator had photos.", created_at: now() });
-    const job = enqueue("sheet_fill", t.id, { promptId: row.id, notes: row.notes });
-    update("image_prompts", row.id, { job_id: job.id });
-    setSetting(key(t.id), { state: "prompt", prompt: row.id, job: job.id, refs: ups.map((u) => u.id).slice(-4), at: now() });
-    logEvent(t.id, "autotwin.started", { photos: ups.length, face, job: job.id });
+    startAutoTwin(t.id, { face, refs: ups.map((u) => u.id).slice(-4) });
   }
   // go on: the prompt written → draw; a sheet back → the twin
   for (const s of all("SELECT key, value FROM settings WHERE key LIKE 'autotwin:%'")) {
@@ -58,6 +72,11 @@ function step() {
 }
 
 /** For the creator page: where the automatic twin is. */
-export function autoTwinOf(tid) { const st = getSetting(key(tid)); return st ? { state: st.state, at: st.at, why: st.why || null } : null; }
+export function autoTwinOf(tid) {
+  const st = getSetting(key(tid));
+  if (!st) return null;
+  const draws = (st.draws || []).map(jobOf);
+  return { state: st.state, at: st.at, why: st.why || null, drawn: draws.filter((j) => j?.status === "done").length, of: SHEETS };
+}
 
 setInterval(() => { try { step(); } catch (e) { console.error(`autotwin: ${e.message}`); } }, 15_000).unref();
