@@ -18,7 +18,8 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^1.20.0",
     "better-auth": "^1.7.30",
-    "web-push": "^3.6.7"
+    "web-push": "^3.6.7",
+    "playwright-core": "^1.66.0"
   },
   "private": true
 }
