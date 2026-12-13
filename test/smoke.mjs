@@ -703,6 +703,62 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
   r = await call("GET", `/api/activations/${actId}/producer`);
   check("the producer's page answers", r.status === 200 && Array.isArray(r.body.runs));
 
+  // --- the critic (docs/craft/critic.md, the owner's words): the rubric as written, the numbers, the rounds degrade, the review's free part
+  {
+    const RN = await import(path.join(ROOT, "server/review-numbers.js"));
+    check("the critic's rubric is saved as the owner wrote it", fs.readFileSync(path.join(ROOT, "docs/craft/critic.md"), "utf8").startsWith("# Critic\n\nYou watch for a viewer scrolling with the sound off and then on.") && /One proposal, the cheapest that fixes the worst problem\.\n$/.test(fs.readFileSync(path.join(ROOT, "docs/craft/critic.md"), "utf8")));
+    check("syllables are counted by vowel groups (Romanian), words too", RN.syllables("Frate. Pe mine sosul iute nu mă atinge.") === 14 && RN.syllables("Arde frumos.") === 4 && RN.wordCount("Lasă, lasă, că știu eu…") === 5);
+    const words = [["Mai", 1.0, 1.2], ["e", 1.2, 1.3], ["o", 1.3, 1.4], ["horă.", 1.4, 1.9], ["Gata.", 5.0, 5.6]].map(([word, start, end]) => ({ word, start, end }));
+    const lt = RN.lineTable([{ who: "Tudor", line: "Mai e o horă." }, { who: "Tudor", line: "Gata." }], { segments: [{ words }] },
+      [{ face: 1, visible: [[0, 3]], open: [[0.95, 1.85]] }, { face: 2, visible: [[4.5, 7]], open: [] }]);
+    check("per line: words, syllables, syllables a second, and whether it sits on a moving mouth (or overhangs, or none moves)",
+      lt[0].syllables === 5 && lt[0].seconds === 0.9 && lt[0].syll_per_s === 5.56 && lt[0].mouth.verdict === "on the mouth" && lt[0].mouth.face === 1 && lt[1].mouth.verdict === "mouth visible, not moving", JSON.stringify(lt));
+    const pl = RN.plannedLines([{ who: "Tudor", line: "Mai e o horă, frate, mereu." }], [{ name: "a", spec: { duration: 8, prompt: "WHAT HAPPENS. He smiles.\nTIME. 2–3 s: he says \"Mai e o horă, frate, mereu.\"" } }]);
+    check("before the film, each line's syllables against the window its prompt gives it", pl[0].shot === "a" && pl[0].window_s === 1 && pl[0].syllables === 9 && pl[0].syll_per_s === 9, JSON.stringify(pl));
+    const CR = await import(path.join(ROOT, "server/critic.js"));
+    const sc = CR.shotChanges([{ name: "a", spec: { prompt: "one two", duration: 8 } }, { name: "b", spec: { prompt: "x", duration: 4 } }], [{ name: "a", spec: { prompt: "one two three", duration: 8 } }, { name: "c", spec: { prompt: "y", duration: 4 } }]);
+    check("what changed in a round, per request", sc.map((c) => `${c.name}:${c.what}`).join(" ") === "a:changed c:new b:gone" && sc[0].words_before === 2 && sc[0].words_after === 3);
+
+    // the rounds, with Claude off: the critic fails, the run goes on (with a note) to the producer's call, which also fails; nothing is approved or bought
+    const at = new Date().toISOString(), cfid = "film_critic_smoke", crun = "prod_critic_smoke";
+    tdb.prepare("INSERT INTO conversations(id,activation_id,kind,extra,system,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)").run("conv_dir_critic", actId, "director", "{}", "x", "done", at, at);
+    tdb.prepare("INSERT INTO films(id,activation_id,conversation_id,model,film,raw,shots,created_at) VALUES(?,?,?,?,?,?,?,?)").run(cfid, actId, "conv_dir_critic", "bytedance/seedance-2.5",
+      JSON.stringify({ script: [{ who: "Tudor", line: "Mai e o horă." }] }), "raw", JSON.stringify([{ name: "one", spec: { prompt: "TIME. 2–3 s: \"Mai e o horă.\"", duration: 8, resolution: "720p", aspect_ratio: "9:16", sound: true, pictures: [] }, problems: [] }]), at);
+    tdb.prepare("INSERT INTO producer_runs(id,activation_id,status,phase,options,state,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)").run(crun, actId, "running", "critic", "{}", JSON.stringify({ film_id: cfid, director_conv: "conv_dir_critic" }), at, at);
+    tdb.prepare("INSERT INTO jobs(id,kind,activation_id,payload,status,created_at) VALUES(?,?,?,?,?,?)").run("job_critic_smoke", "producer", actId, JSON.stringify({ runId: crun }), "queued", at);
+    let cr; for (let i = 0; i < 60; i++) { await new Promise((res) => setTimeout(res, 250)); cr = tone("SELECT * FROM producer_runs WHERE id=?", crun); if (cr.status !== "running") break; }
+    const csteps = tdb.prepare("SELECT step, action, why FROM producer_steps WHERE run_id=? ORDER BY at, rowid").all(crun);
+    const crounds = tdb.prepare("SELECT * FROM critic_rounds WHERE run_id=?").all(crun);
+    const cv = (await call("GET", `/api/producer/${crun}/critic`)).body;
+    check("before the card, with Claude off: the critic's round is stored as not read, the run goes on to the producer's call with a note, never blocks and buys nothing",
+      crounds.length === 1 && crounds[0].status === "failed" && /Claude calls are off/.test(crounds[0].error) && csteps.some((s) => s.step === "critic" && s.action === "not read" && /goes on to the price card/.test(s.why))
+      && cr.phase === "decide:director" && cr.status === "failed" && JSON.parse(cr.state).critic.done === true && !tone("SELECT 1 FROM clips WHERE film_id=? AND status <> 'card'", cfid) && cv.rounds[0].status === "failed", JSON.stringify({ cr, csteps, crounds }));
+
+    // the review's free part on the test clip: frames every 0.5 s, transcript with word times, mouth windows
+    const out = path.join(DATA, "review-smoke");
+    const m = await RN.measure(path.join(ROOT, "test/fixtures/test-clip.mp4"), out, { language: "ro" });
+    check("the review's free part on the test clip: frames every 0.5 s, a transcript (faster-whisper small, word times), the mouths measured per face",
+      m.seconds > 3.9 && m.frames.length === 8 && m.frames[1].t === 0.5 && fs.existsSync(path.join(out, "frames", m.frames[7].file)) && m.transcript.model === "small" && Array.isArray(m.transcript.segments)
+      && Array.isArray(m.mouths.faces) && fs.existsSync(path.join(out, "mouth.json")), JSON.stringify({ ...m, frames: m.frames.length }).slice(0, 600));
+    // the review as a job on a real export: the numbers stay even though the critic can't be asked here
+    const rj = await call("POST", `/api/exports/${xs.id}/review`);
+    let rv; for (let i = 0; i < 240; i++) { await new Promise((res) => setTimeout(res, 500)); rv = (await call("GET", `/api/exports/${xs.id}/review`)).body; if (["numbers only", "done", "failed"].includes(rv.status)) break; }
+    check("a review by hand on an export: measured for free, the critic's failure recorded, nothing prepared or bought",
+      rj.status === 200 && rv.status === "numbers only" && /Claude calls are off/.test(rv.critic_error) && rv.numbers.frames >= 1 && Array.isArray(rv.numbers.lines) && !rv.prepared, JSON.stringify(rv).slice(0, 800));
+    // the shelf
+    const bad = await call("POST", `/api/exports/${xs.id}/mark`, { mark: "love" });
+    const st = await call("POST", `/api/exports/${xs.id}/mark`, { mark: "star", line: "Nobody plays to camera; the silence before the line." });
+    const sh = (await call("GET", "/api/shelf")).body;
+    const rej = await call("POST", `/api/exports/${xs.id}/mark`, { mark: "reject", line: "Glowing eyes." });
+    const sh2 = (await call("GET", "/api/shelf")).body;
+    const blocks = await CR.shelfBlocks();
+    await call("POST", `/api/exports/${xs.id}/mark`, { mark: null });
+    const sh3 = (await call("GET", "/api/shelf")).body;
+    check("the shelf: ★ with one line, or ✗; the latest mark per film counts; it can be taken off; the critic is given the owner's line",
+      bad.status === 400 && st.body.mark === "star" && sh.starred[0]?.line === "Nobody plays to camera; the silence before the line." && sh2.starred.length === 0 && sh2.rejected[0]?.line === "Glowing eyes."
+      && blocks.some((b) => b.type === "text" && /✗ REJECTED/.test(b.text) && /«Glowing eyes\.»/.test(b.text)) && !sh3.starred.length && !sh3.rejected.length, JSON.stringify({ bad: bad.status, st: st.body, sh, sh2, sh3 }));
+  }
+
   // --- the director (docs/craft/director.md): exact texts, notes, moves
   const DIR = await import(path.join(ROOT, "server/director.js"));
   const ddoc = fs.readFileSync(path.join(ROOT, "docs/craft/director.md"), "utf8");
@@ -887,6 +943,12 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
       const x = await (await A("POST", `${P}/export`, { exports: ["exp_aaaaaaaaaaaa"] }, cookie)).json();
       const v5 = await (await A("GET", P, null, cookie)).json();
       const other = await A("GET", `/agency/campaigns/${made.id}/videos/prod_nope`, null, cookie);
+      const mk = await A("POST", `${P}/videos/${L2.id}/mark`, { mark: "star", line: "The silence before the line." }, cookie);
+      const detM = await (await A("GET", `${P}/videos/${L2.id}`, null, cookie)).json();
+      const shelfA = await (await A("GET", `${P}/shelf`, null, cookie)).json();
+      check("the agency's video page: ★ with one line on the film, shown on the page and on the shelf; the critic's rounds and review are on it",
+        mk.status === 200 && detM.critic?.mark?.mark === "star" && detM.critic.mark.line === "The silence before the line." && Array.isArray(detM.critic.rounds) && "review" in detM.critic
+        && shelfA.starred?.[0]?.export_id === "exp_aaaaaaaaaaaa", JSON.stringify({ mk: mk.status, c: detM.critic, shelfA }).slice(0, 600));
       check("videos: only from an approved script, one at a time; a test video that stops says why, can be ended and made again; the film's checks, approval, then the export: Done, with its log",
         noScript.status === 404 && noCreator.status === 409 && go.status === 200 && twice.status === 409 && ["err.videoOpen", "err.videoWaiting"].includes(tj.key)
         && L1.test && L1.stop && v1.campaign.stage === "Videos" && v1.campaign.task?.k === "task.video"
