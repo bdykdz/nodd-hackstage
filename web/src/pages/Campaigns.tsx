@@ -15,7 +15,7 @@ export function Campaigns() {
   const [params, setParams] = useSearchParams();
   const board = params.get("view") === "board";
   const filter = params.get("show") === "done" ? "done" : "active";
-  const q = useQuery({ queryKey: ["campaigns"], queryFn: () => api<Data>("GET", "/campaigns"), refetchInterval: 15_000 });
+  const q = useQuery({ queryKey: ["campaigns"], queryFn: () => api<Data>("GET", "/campaigns"), refetchInterval: 60_000 }); // live updates carry changes; a backstop
   const all = q.data?.campaigns ?? [];
   const done = all.filter((c) => c.stage === "Done"), active = all.filter((c) => c.stage !== "Done");
   const { t, te } = useT();

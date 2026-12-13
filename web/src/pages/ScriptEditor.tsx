@@ -21,7 +21,7 @@ export function ScriptEditor() {
   const review = useQuery({ queryKey: ["review"], queryFn: () => api<Review>("GET", "/review") });
   const camp = useQuery({ queryKey: ["campaign", id], queryFn: () => api<CampaignPage>("GET", `/campaigns/${id}`) });
   const q = useQuery({ queryKey: ["script", id, conv], queryFn: () => api<ScriptEdit>("GET", `/campaigns/${id}/scripts/${conv}`),
-    refetchInterval: (x) => (x.state.data?.status === "running" || x.state.data?.versions.some((y) => y.card?.status === "running") ? 2000 : false) });
+    refetchInterval: (x) => (x.state.data?.status === "running" || x.state.data?.versions.some((y) => y.card?.status === "running") ? 4000 : false) });
   const d = q.data;
   const [pick, setPick] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);

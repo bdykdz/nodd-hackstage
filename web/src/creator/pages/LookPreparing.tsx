@@ -13,7 +13,7 @@ import { LookStage } from "./Twin";
 export function LookPreparing() {
   const { t, te } = useT(), nav = useNavigate(), qc = useQueryClient();
   const { lookId = "" } = useParams();
-  const q = useQuery({ queryKey: ["look", lookId], queryFn: () => capi<{ look: Look }>("GET", `/looks/${lookId}`), refetchInterval: (x) => (["making", "waiting"].includes(x.state.data?.look.state || "making") ? 4000 : false) });
+  const q = useQuery({ queryKey: ["look", lookId], queryFn: () => capi<{ look: Look }>("GET", `/looks/${lookId}`), refetchInterval: (x) => (["making", "waiting"].includes(x.state.data?.look.state || "making") ? 8000 : false) });
   const l = q.data?.look;
   useEffect(() => { if (l?.state === "ready") { qc.invalidateQueries({ queryKey: ["twin"] }).then(() => nav(`/twin?look=${l.id}`, { replace: true })); } }, [l?.state]); // eslint-disable-line react-hooks/exhaustive-deps
   const name = l?.name || t("c.lk.main");

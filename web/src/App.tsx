@@ -2,6 +2,8 @@ import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { api, type Me } from "./api";
+import { inv, throttled, useLiveUpdates, type LiveEvent } from "./live";
+import type { QueryClient } from "@tanstack/react-query";
 import { getLang, setLang } from "./i18n";
 import { SignIn } from "./pages/SignIn";
 import { Campaigns } from "./pages/Campaigns";
@@ -35,8 +37,36 @@ function Signed({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
+/** What each live event refreshes (server/live.js). Lists every page shows (the Review badge, the campaigns) at most every 1.5 s. */
+let lists: (() => void) | null = null;
+function onLive(evs: LiveEvent[], qc: QueryClient) {
+  lists ??= throttled(() => { inv(qc, ["campaigns"]); inv(qc, ["review"]); }, 1500);
+  const campaign = (id: string) => {
+    for (const k of ["campaign", "creatorStatus", "video", "script", "match", "export"]) inv(qc, [k, id]);
+  };
+  const talent = (id: string) => {
+    for (const k of ["creator", "reading", "invite"]) inv(qc, [k, id]);
+    inv(qc, ["roster"]); inv(qc, ["creators"]); inv(qc, ["match"]);
+  };
+  for (const e of evs) {
+    if (e.t === "campaign") { campaign(e.id); lists(); }
+    else if (e.t === "talent") talent(e.id);
+    else if (e.t === "brand") { inv(qc, ["brand", e.id]); inv(qc, ["brands"]); inv(qc, ["campaign"]); }
+    else if (e.t === "job") { if (e.activation) campaign(e.activation); if (e.talent) talent(e.talent); } // a progress line: the lists don't change
+    else if (e.t === "run" && e.activation) { inv(qc, ["video", e.activation, e.id]); campaign(e.activation); }
+  }
+}
+/** The live stream, open while signed in (one per tab). */
+function Live() {
+  const me = useMe();
+  useLiveUpdates(me.data ? "/api/events" : null, onLive, (qc) => inv(qc, ["me"]));
+  return null;
+}
+
 export function App() {
   return (
+    <>
+    <Live />
     <Routes>
       <Route path="/sign-in" element={<SignIn />} />
       <Route path="/campaigns" element={<Signed><Campaigns /></Signed>} />
@@ -54,5 +84,6 @@ export function App() {
       <Route path="/brands/:id" element={<Signed><BrandPage /></Signed>} />
       <Route path="*" element={<Navigate to="/campaigns" replace />} />
     </Routes>
+    </>
   );
 }

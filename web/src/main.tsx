@@ -5,7 +5,7 @@ import { BrowserRouter } from "react-router-dom";
 import { App } from "./App";
 import "./index.css";
 
-const queries = new QueryClient({ defaultOptions: { queries: { retry: (n, e: any) => e?.status !== 401 && n < 2, refetchOnWindowFocus: true } } });
+const queries = new QueryClient({ defaultOptions: { queries: { retry: (n, e: any) => e?.status !== 401 && n < 2, refetchOnWindowFocus: true, refetchOnReconnect: true } } });
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

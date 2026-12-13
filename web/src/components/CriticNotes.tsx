@@ -21,7 +21,7 @@ export function CriticNotes({ cid, v }: { cid: string; v: VideoPage }) {
   const c = v.critic;
   useEffect(() => { // the review runs by itself after the film comes back: look again until it's done
     if (!c?.reviewing) return;
-    const id = setInterval(() => qc.invalidateQueries({ queryKey: ["video", cid] }), 4000);
+    const id = setInterval(() => qc.invalidateQueries({ queryKey: ["video", cid] }), 8000);
     return () => clearInterval(id);
   }, [c?.reviewing, cid, qc]);
   if (!c || (!c.rounds.length && !v.film)) return null;
