@@ -12,7 +12,7 @@ import { Stage } from "../Stage";
 
 export function Meet() {
   const { t } = useT(), nav = useNavigate(), qc = useQueryClient(), me = useCMe(), reduce = useReducedMotion();
-  const q = useQuery({ queryKey: ["twin"], queryFn: () => capi<Twin>("GET", "/twin"), refetchInterval: (x) => (x.state.data?.voice?.state === "making" || x.state.data?.sample?.state === "making" || (!!x.state.data?.sheet && !x.state.data.frames) ? 5000 : false) });
+  const q = useQuery({ queryKey: ["twin"], queryFn: () => capi<Twin>("GET", "/twin"), refetchInterval: (x) => (x.state.data?.voice?.state === "making" || x.state.data?.sample?.state === "making" || (!!x.state.data?.sheet && !x.state.data.frames) ? 10000 : false) });
   const [unlocked, setUnlocked] = useState(false);
   useEffect(() => { const id = setTimeout(() => setUnlocked(true), reduce ? 300 : 1800); return () => clearTimeout(id); }, [reduce]);
   const go = async () => {

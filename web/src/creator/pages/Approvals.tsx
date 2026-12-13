@@ -7,7 +7,7 @@ import { capi, type QItem, type Queue } from "../capi";
 import { useT } from "../../i18n";
 import { Screen, TabBar } from "../bits";
 
-export function useQueue() { return useQuery({ queryKey: ["queue"], queryFn: () => capi<Queue>("GET", "/approvals"), refetchInterval: 15_000 }); }
+export function useQueue() { return useQuery({ queryKey: ["queue"], queryFn: () => capi<Queue>("GET", "/approvals"), refetchInterval: 60_000 }); } // live updates carry what the agency sends; a backstop
 
 export function Approvals() {
   const { t } = useT(), q = useQueue(), nav = useNavigate();

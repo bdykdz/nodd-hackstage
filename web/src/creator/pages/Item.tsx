@@ -67,8 +67,8 @@ function Answers({ no, yes, onNo, onYes, busy, hint }: { no: string; yes: string
 function Swipe({ children, onLeft, onRight }: { children: React.ReactNode; onLeft: () => void; onRight: () => void }) {
   const x = useMotionValue(0), rot = useTransform(x, [-200, 200], [-4, 4]);
   return (
-    <motion.div className="flex min-h-0 flex-1 flex-col" style={{ x, rotate: rot, touchAction: "pan-y" }} drag="x" dragConstraints={{ left: 0, right: 0 }} dragElastic={0.6}
-      onDragEnd={(_, i) => { if (i.offset.x > 110) onRight(); else if (i.offset.x < -110) onLeft(); animate(x, 0); }}>
+    <motion.div className="flex min-h-0 flex-1 flex-col" style={{ x, rotate: rot, touchAction: "pan-y" }} drag="x" dragDirectionLock dragConstraints={{ left: 0, right: 0 }} dragElastic={0.6}
+      onDragEnd={(_, i) => { const go = (d: number) => i.offset.x * d > 90 || (i.offset.x * d > 30 && i.velocity.x * d > 500); if (go(1)) onRight(); else if (go(-1)) onLeft(); animate(x, 0); }}>
       {children}
     </motion.div>
   );

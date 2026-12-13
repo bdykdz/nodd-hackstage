@@ -28,12 +28,12 @@ import { httpError, imagePath, readVerified } from "./media.js";
 import { assertPictureAllowed, loadTalent } from "./talents.js";
 import { musicLine } from "./music.js";
 import * as hf from "./higgsfield.js";
+import { capCheck, runOfClip, totalCommitted } from "./filmcap.js";
 
 export const OFFERED = ["google/gemini-omni-1.2-flash", "bytedance/seedance-2.5"];
 // 2026-12-12 (the user): Seedance goes through Higgsfield (it accepts real faces); OpenRouter keeps only Omni.
 const PROVIDER_OF = { "google/gemini-omni-1.2-flash": "openrouter", "bytedance/seedance-2.5": "higgsfield" };
 export const providerOf = (modelId) => PROVIDER_OF[modelId] || "openrouter";
-const LEDGER = "provider IN ('openrouter','higgsfield')"; // the cap counts both
 const ORIGIN = "https://openrouter.ai";
 const VIDEO_HOSTS = ["https://openrouter.ai", "https://eu.openrouter.ai", "https://us.openrouter.ai"];
 const MARGIN = 1.2; // the maximum on a card: the listed-rate estimate + 20%, rounded up to the cent
@@ -129,21 +129,16 @@ export function priceOf(m, { resolution, aspect_ratio, duration, sound }) {
 // ---------- the cap and the ledger (real money only) ----------
 // Money is written down when it is approved: the card's maximum goes into the ledger as SPENT, under the same lock
 // that checks the cap. The provider's price (or the user) replaces it later. A test card never writes anything.
-export function committed() {
-  return one(`SELECT COALESCE(SUM(usd),0) usd FROM costs WHERE ${LEDGER}`).usd;
-}
+export function committed() { return totalCommitted(); }
 const capOf = () => getSetting("video.cap_usd");
-function capLine(maxUsd) {
-  const cap = capOf(), used = committed();
-  if (cap == null) return { cap: null, used, after: used + maxUsd, over: true, text: "No spending cap set yet. Set one before buying." };
-  const after = used + maxUsd;
-  return { cap, used, after, over: after > cap + 1e-9, text: after > cap + 1e-9
-    ? `This card would go over your cap: $${used.toFixed(2)} already spent or held + at most $${maxUsd.toFixed(2)} = $${after.toFixed(2)}, cap $${cap.toFixed(2)}.`
-    : `Cap $${cap.toFixed(2)} · $${used.toFixed(2)} already spent or held · this card at most $${maxUsd.toFixed(2)} → at most $${after.toFixed(2)}.` };
+/** Both limits (server/filmcap.js): the total (all films) and, for a film's clip, that film's own cap. */
+function capLine(maxUsd, c = null) {
+  const k = capCheck(runOfClip(c), maxUsd);
+  return { cap: k.total.cap, used: k.total.used, after: k.total.after, over: k.over, limit: k.limit, film: k.film, text: k.text };
 }
 on("PUT", "/api/clips/cap", ({ body }) => {
   const usd = Number(body.usd);
-  if (!Number.isFinite(usd) || usd < 0) throw httpError(400, "The cap is an amount in US dollars.");
+  if (!Number.isFinite(usd) || usd < 0) throw httpError(400, "The total limit (all films) is an amount in US dollars.");
   setSetting("video.cap_usd", Math.round(usd * 100) / 100);
   return { cap: capOf() };
 });
@@ -493,7 +488,7 @@ export async function approveClip(id, code) {
     const dup = boughtAs(c.mode, c.send_key, c.id);
     if (dup) throw httpError(409, `This exact request, take ${c.take}, was already bought as ${dup.id}. Nothing was sent. A second take needs its own number.`);
     if (c.mode === "real") {
-      const cap = capLine(c.max_usd);
+      const cap = capLine(c.max_usd, c);
       if (cap.over) throw httpError(409, `${cap.text} Nothing was sent.`);
       const id = newId("cost");
       insert("costs", { id, at: now(), provider: c.provider || "openrouter", model: c.model, purpose: `video clip ${c.id} (held at the card's maximum until the real price is known)`, usd: c.max_usd });
@@ -857,7 +852,7 @@ export function chosenVersionFile(id) {
 }
 function clipView(c) { // eslint-disable-line
   const job = one("SELECT * FROM jobs WHERE kind IN ('clip_submit','clip_poll') AND json_extract(payload,'$.clipId')=? ORDER BY created_at DESC LIMIT 1", c.id);
-  return { ...c, request: JSON.parse(c.request), probe: c.probe ? JSON.parse(c.probe) : null, talent_ids: JSON.parse(c.talent_ids || "[]"), cap: c.mode === "real" && c.status === "card" ? capLine(c.max_usd) : null,
+  return { ...c, request: JSON.parse(c.request), probe: c.probe ? JSON.parse(c.probe) : null, talent_ids: JSON.parse(c.talent_ids || "[]"), cap: c.mode === "real" && c.status === "card" ? capLine(c.max_usd, c) : null,
     record: c.record ? JSON.parse(c.record) : null, chosen_version: c.chosen_version ? JSON.parse(c.chosen_version) : null, held: c.mode === "real" && BOUGHT.includes(c.status) && c.cost_usd == null,
     code: c.approval_code ? c.approval_code.slice(0, 12) : null, job: job ? jobView(job) : null, address: addressOf(c.model), idempotency_key: undefined, uploads: undefined,
     pub: all("SELECT token, name, status, fetches, closed_at, closed_why FROM pub_files WHERE clip_id=?", c.id).map((p) => ({ ...p, token: undefined, fetches: JSON.parse(p.fetches || "[]") })) };

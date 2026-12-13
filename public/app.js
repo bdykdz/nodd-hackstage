@@ -1130,18 +1130,18 @@ function renderClips() {
     });
     ui.clipOpen = card.id;
   }, byDirector ? "The director is writing the request; its card appears below (nothing is sent)" : test ? "Test card ready (nothing is bought)" : "Card ready. Nothing is sent until you approve it");
-  const setCap = () => act(() => api("PUT", "/api/clips/cap", { usd: val("clipcap") }).then(() => clear("clipcap")), "Cap saved");
+  const setCap = () => act(() => api("PUT", "/api/clips/cap", { usd: val("clipcap") }).then(() => clear("clipcap")), "Total limit saved");
   return h("div", {},
     h("div", { class: "roster-head" }, h("div", {}, h("h1", {}, "Clips"), h("p", { class: "muted" }, "A prompt becomes a video clip through OpenRouter. Nothing is bought without your click on that exact card."))),
     h("section", { class: "panel" },
       h("div", { class: "panel-head" }, h("h2", {}, "Spending"), h("div", { class: "spacer" })),
-      h("p", {}, data.cap == null ? h("strong", {}, "No cap set yet. Nothing real can be bought until you set one. ") : `Cap $${data.cap.toFixed(2)} · `,
+      h("p", {}, data.cap == null ? h("strong", {}, "No total limit (all films) set yet. Nothing real can be bought until you set one. ") : `Total limit (all films) $${data.cap.toFixed(2)} · `,
         `spent or held in the ledger $${data.committed.toFixed(2)}`,
         data.keySet ? "" : h("span", { class: "no", style: "color:var(--no)" }, " · HIGGSFIELD_API_KEY isn't set in .env, so real cards can't be approved.")),
       account ? h("p", { class: "small" }, account.error ? h("span", { class: "muted" }, `OpenRouter account: ${account.error}`)
         : `OpenRouter, read just now (free): this key has used $${account.key.usage.toFixed(4)}${account.key.limit != null ? ` of its $${account.key.limit} limit` : ""}; the account has $${account.credits.left.toFixed(2)} of credits left ($${account.credits.used.toFixed(2)} used of $${account.credits.total.toFixed(2)}).`) : null,
-      h("div", { class: "row" }, h("label", { class: "inline" }, "Total cap, USD", field("clipcap", data.cap != null ? String(data.cap) : "", { type: "number" })), h("button", { onclick: setCap }, "Save cap")),
-      h("p", { class: "muted small" }, "An approved clip is written down at its card's maximum at once, and replaced by OpenRouter's price when it comes. Test runs never count here and never reach the ledger.")),
+      h("div", { class: "row" }, h("label", { class: "inline" }, "Total limit (all films), USD", field("clipcap", data.cap != null ? String(data.cap) : "", { type: "number" })), h("button", { onclick: setCap }, "Save total limit")),
+      h("p", { class: "muted small" }, "An approved clip is written down at its card's maximum at once, and replaced by OpenRouter's price when it comes. Test runs never count here and never reach the ledger. Each film also has its own cap (the default is the setting film.cap_usd; the agency sets it per video); a purchase must fit both.")),
     models.length ? h("section", { class: `panel ${test ? "test-mode" : ""}` },
       h("div", { class: "panel-head" }, h("h2", {}, test ? "New test card (nothing is bought)" : "New card"), h("div", { class: "spacer" }),
         h("label", { class: "inline" }, h("input", { type: "checkbox", checked: test, onchange: (e) => { ui.clipTest = e.target.checked; render(); } }), "Test mode: a local clip, nothing bought")),
@@ -1246,7 +1246,7 @@ function clipCard(c, { keySet = data.keySet } = {}) {
       !testCard && c.record ? h("p", { class: "small muted" }, `OpenRouter's generation record: ${c.record.total_cost == null ? "no price" : `$${c.record.total_cost}`}${c.record.provider_name ? ` · ${c.record.provider_name}` : ""} · read ${fmtTime(c.record.read_at)}`) : null,
       c.status === "card" ? h("div", { class: "row" },
         h("button", { class: testCard ? "" : "accent", disabled: blocked, onclick: approve }, testCard ? "Run this test (nothing bought)" : `Approve: buy this exact clip, at most $${c.max_usd.toFixed(2)}`),
-        h("span", { class: "muted small" }, !c.approval_code ? "Made before approval codes: make a new card." : blocked ? (!keySet ? "The provider's API key isn't set in .env." : "Over the cap: raise it or make a cheaper card.")
+        h("span", { class: "muted small" }, !c.approval_code ? "Made before approval codes: make a new card." : blocked ? (!keySet ? "The provider's API key isn't set in .env." : "Over a limit (this film's cap or the total limit, all films): raise it or make a cheaper card.")
           : testCard ? "" : "This click approves only this card. Any change means a new card."),
         h("button", { class: "ghost", onclick: () => confirm("Withdraw this card? It stays visible as withdrawn and can never be approved.") && act(() => api("POST", `/api/clips/${c.id}/withdraw`), "Withdrawn") }, "Withdraw")) : null,
       c.status === "collect_failed" ? h("button", { onclick: () => act(() => api("POST", `/api/clips/${c.id}/collect`), "Collecting (reading only, nothing is bought)") }, "Collect again (reads only)") : null,

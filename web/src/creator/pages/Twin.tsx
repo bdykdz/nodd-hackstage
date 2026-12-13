@@ -9,7 +9,7 @@
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowsClockwise, Check, PencilSimple, Plus, ShieldCheck, Trash, Warning } from "@phosphor-icons/react";
+import { ArrowsClockwise, Bell, Check, PencilSimple, Plus, ShieldCheck, Trash, Warning } from "@phosphor-icons/react";
 import { capi, type Look, type Looks, type Twin as TwinT } from "../capi";
 import { useT } from "../../i18n";
 import { LangSwitch, Sheet, TabBar } from "../bits";
@@ -21,7 +21,7 @@ export function Twin() {
   const [sp] = useSearchParams();
   const q = useQuery({ queryKey: ["twin"], queryFn: () => capi<TwinT>("GET", "/twin"), refetchInterval: (x) => { const d = x.state.data;
     return d && ((!d.sheet && d.progress) || d.voice?.state === "making" || d.sample?.state === "making" || d.redraw?.running || (!!d.sheet && !d.frames)
-      || d.looks.some((l) => l.state === "making" || (l.state === "waiting" && !!d.sheet) || (l.state === "ready" && !l.frames))) ? 5000 : false; } });
+      || d.looks.some((l) => l.state === "making" || (l.state === "waiting" && !!d.sheet) || (l.state === "ready" && !l.frames))) ? 10000 : false; } });
   const d = q.data, looks = d?.looks || [];
   const wanted = sp.get("look");
   const [pick, setPick] = useState(0);
@@ -89,6 +89,7 @@ export function Twin() {
         <div className="flex flex-wrap items-center gap-2">
           {d?.sheet && !d.redraw?.running && <Link to="/twin/edit" className="body-s inline-flex items-center gap-2 rounded-pill px-4 py-2.5 font-semibold text-white no-underline" style={{ background: "#1C1D21" }}><PencilSimple size={18} />{t("c.ed.open")}</Link>}
           <Link to="/twin/consent" className="body-s inline-flex items-center gap-2 rounded-pill px-4 py-2.5 font-semibold text-white no-underline" style={{ background: "#1C1D21" }}><ShieldCheck size={18} />{t("c.tw.consent")}</Link>
+          <Link to="/settings/notifications" aria-label={t("c.ns.title")} title={t("c.ns.title")} className="inline-flex h-10 w-10 items-center justify-center rounded-full text-white no-underline" style={{ background: "#1C1D21" }}><Bell size={18} /></Link>
           <span className="ml-auto [&_div]:bg-[#1C1D21]"><LangSwitch signedIn /></span>
         </div>
         <TabBar />

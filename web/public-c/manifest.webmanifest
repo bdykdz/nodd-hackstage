@@ -1,6 +1,7 @@
 {
   "name": "Nodd",
   "short_name": "Nodd",
+  "id": "/c/",
   "start_url": "/c/",
   "scope": "/c/",
   "display": "standalone",

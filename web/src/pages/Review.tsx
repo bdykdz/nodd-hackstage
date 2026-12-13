@@ -22,7 +22,7 @@ function useDueWords() {
 }
 
 export function Review() {
-  const q = useQuery({ queryKey: ["review"], queryFn: () => api<Data>("GET", "/review"), refetchInterval: 15_000 });
+  const q = useQuery({ queryKey: ["review"], queryFn: () => api<Data>("GET", "/review"), refetchInterval: 60_000 }); // live updates carry changes; a backstop
   const items = q.data?.items ?? [];
   const [sel, setSel] = useState(0);
   const nav = useNavigate(), { t, tc, te, today } = useT(), dueWords = useDueWords();

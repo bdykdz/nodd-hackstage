@@ -41,7 +41,7 @@ export function ProgressPanel({ p, compact = false }: { p: Progress & { looks?: 
 
 export function Preparing({ edit = false }: { edit?: boolean }) {
   const { t } = useT(), nav = useNavigate(), qc = useQueryClient(), me = useCMe();
-  const q = useQuery({ queryKey: edit ? ["twinEdit"] : ["setup"], queryFn: () => capi<Setup & Partial<TwinEdit>>("GET", edit ? "/twin/edit" : "/setup"), refetchInterval: 4000 });
+  const q = useQuery({ queryKey: edit ? ["twinEdit"] : ["setup"], queryFn: () => capi<Setup & Partial<TwinEdit>>("GET", edit ? "/twin/edit" : "/setup"), refetchInterval: edit ? 4000 : 8000 });
   const p = q.data?.progress;
   const twinDone = edit && !!p && (!p.changed?.photos || ["done", "failed"].includes(p.sheet)) && p.looks?.done === p.looks?.of && p.voice !== "working";
   useEffect(() => { if (p?.ready && !edit) { qc.invalidateQueries({ queryKey: ["cme"] }).then(() => nav("/setup/meet", { replace: true })); } }, [p?.ready]); // eslint-disable-line react-hooks/exhaustive-deps

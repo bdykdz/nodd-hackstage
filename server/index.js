@@ -29,6 +29,7 @@ import { startRedraws } from "./redraw.js";
 import { agencyApi } from "./agency.js";
 import { authHandler } from "./auth.js";
 import { creatorApi } from "./creator.js";
+import { liveStream, startLive } from "./live.js";
 
 const PUBLIC = path.join(ROOT, "public");
 const WEB = path.join(ROOT, "web", "dist"); // the agency app (npm run build in web/), served at /app
@@ -92,6 +93,9 @@ const server = http.createServer(async (req, res) => {
       const origin = req.headers.origin;
       if (req.method !== "GET" && origin && !ALLOWED_ORIGINS.has(origin)) return send(res, 403, { error: `Requests from ${origin} aren't allowed.` });
       if (url.pathname.startsWith("/api/auth/")) return authHandler(req, res); // Better Auth reads its own body
+      // live updates (server/live.js): the agency's stream, and hers (only her own talent and campaigns)
+      if (req.method === "GET" && url.pathname === "/api/events") return await liveStream(req, res, "agency");
+      if (req.method === "GET" && url.pathname === "/api/creator/events") return await liveStream(req, res, "creator");
       if (req.method === "POST" && url.pathname === "/api/clips/audio") return send(res, 200, await uploadAudioRef(req, url.searchParams.get("name"))); // raw bytes
       const up = req.method === "POST" && url.pathname.match(/^\/api\/activations\/([^/]+)\/videos$/);
       if (up) return send(res, 200, await uploadVideo(req, up[1], url.searchParams.get("name"), url.searchParams.get("song") ? "song" : "upload")); // raw bytes, streamed to disk
@@ -162,6 +166,7 @@ const server = http.createServer(async (req, res) => {
 
 server.listen(PORT, HOST, () => {
   console.log(`Nodd running at ${PUBLIC_URL}${PUBLIC_URL !== LOCAL_URL ? `  (local: ${LOCAL_URL})` : ""}  (talents: ${one("SELECT COUNT(*) n FROM talents").n})`);
+  startLive(); // after every module made its tables: the triggers that tell open pages what changed
   startWorker();
   startLooks(); // the looks made by themselves, and the backfill at start (server/looks.js)
   startFrames(); // every twin sheet split into its three frames for display, and the backfill at start (server/frames.js)

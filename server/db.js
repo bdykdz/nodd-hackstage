@@ -139,9 +139,20 @@ CREATE TABLE IF NOT EXISTS shots(             -- each @@SHOOT, as the director w
   id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, seq INTEGER NOT NULL, name TEXT NOT NULL, settings TEXT NOT NULL,
   pictures TEXT NOT NULL, prompt TEXT NOT NULL, raw TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(conversation_id, seq, name));
 CREATE TABLE IF NOT EXISTS films(             -- a director's hand-over (@@FILM): its JSON and the requests as they stood
-  id TEXT PRIMARY KEY, activation_id TEXT NOT NULL, conversation_id TEXT NOT NULL UNIQUE, treatment_id TEXT, model TEXT NOT NULL,
+  id TEXT PRIMARY KEY, activation_id TEXT NOT NULL, conversation_id TEXT NOT NULL, treatment_id TEXT, model TEXT NOT NULL,
   film TEXT, raw TEXT NOT NULL, shots TEXT NOT NULL, issues TEXT, created_at TEXT NOT NULL);
 `);
+// A director conversation can hand over more than once (the critic's rounds ask it again): the old UNIQUE on
+// conversation_id made the second @@FILM fail ("UNIQUE constraint failed: films.conversation_id"). Rebuild without it, once.
+if (/conversation_id TEXT NOT NULL UNIQUE/.test(db.prepare("SELECT sql FROM sqlite_master WHERE name='films'").get()?.sql || "")) {
+  db.exec(`BEGIN;
+CREATE TABLE films_new(id TEXT PRIMARY KEY, activation_id TEXT NOT NULL, conversation_id TEXT NOT NULL, treatment_id TEXT, model TEXT NOT NULL,
+  film TEXT, raw TEXT NOT NULL, shots TEXT NOT NULL, issues TEXT, created_at TEXT NOT NULL);
+INSERT INTO films_new SELECT id, activation_id, conversation_id, treatment_id, model, film, raw, shots, issues, created_at FROM films;
+DROP TABLE films; ALTER TABLE films_new RENAME TO films;
+CREATE INDEX IF NOT EXISTS films_conv ON films(conversation_id);
+COMMIT;`);
+}
 // Editing (trim, order, join, text on screen, MP4) and the talent's approval with a rights register.
 db.exec(`
 CREATE TABLE IF NOT EXISTS videos(            -- uploaded clips, stored once with their hash
@@ -228,8 +239,12 @@ export function update(table, id, fields) {
   run(`UPDATE ${table} SET ${keys.map((k) => `${k}=?`).join(",")} WHERE id=?`,
     ...keys.map((k) => (fields[k] === undefined ? null : fields[k])), id);
 }
+const eventHooks = [];
+/** Code that wants to know when something is logged (server/notify.js: push notifications). A hook never breaks the caller. */
+export const onEvent = (fn) => { eventHooks.push(fn); };
 export function logEvent(talentId, kind, detail = {}) {
   insert("events", { id: newId("ev"), talent_id: talentId, at: now(), kind, detail: JSON.stringify(detail) });
+  for (const f of eventHooks) try { f(talentId, kind, detail); } catch (e) { console.error(`event hook (${kind}): ${e.message}`); }
 }
 
 export const getSetting = (key) => { const r = one("SELECT value FROM settings WHERE key=?", key); return r ? JSON.parse(r.value) : null; };

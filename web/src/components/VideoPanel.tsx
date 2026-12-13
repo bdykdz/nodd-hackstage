@@ -13,6 +13,7 @@ import { ScriptText } from "./ScriptText";
 import { CriticNotes } from "./CriticNotes";
 import { Markdown } from "./Markdown";
 import { useT } from "../i18n";
+import { FilmCapBefore, FilmMoney, usd } from "./FilmCap";
 
 const shape = { borderRadius: "var(--radius-m) var(--radius-m) var(--radius-m) var(--radius-tail)" };
 
@@ -39,24 +40,33 @@ export function VideoPanel({ cid, row, who, photo, cap }: { cid: string; row: Vi
   const run = pick || row.latest?.id || null;
   const q = useQuery({
     queryKey: ["video", cid, run], enabled: !!run, queryFn: () => api<VideoPage>("GET", `/campaigns/${cid}/videos/${run}`),
-    refetchInterval: (x) => { const v = x.state.data; return v && !v.film && !v.stop ? 3000 : false; },
+    refetchInterval: (x) => { const v = x.state.data; return v && !v.film && !v.stop ? 5000 : false; },
   });
   const done = () => qc.invalidateQueries();
-  const make = useMutation({ mutationFn: (test: boolean) => api("POST", `/campaigns/${cid}/scripts/${row.conversation}/video`, { test }), onSuccess: () => { setPick(null); done(); } });
+  const [draftCap, setDraftCap] = useState<number | null>(null); // this film's cap as saved next to the button (server: film.cap_usd or the script's own)
+  const filmCap = draftCap ?? row.filmCap ?? null;
+  const make = useMutation({ mutationFn: (test: boolean) => api("POST", `/campaigns/${cid}/scripts/${row.conversation}/video`, test || filmCap == null ? { test } : { test, cap_usd: filmCap }), onSuccess: () => { setPick(null); done(); } });
   const act = useMutation({ mutationFn: ({ what, body }: { what: string; body?: unknown }) => api("POST", `/campaigns/${cid}/videos/${run}/${what}`, body ?? {}), onSuccess: done });
   const [answer, setAnswer] = useState("");
   const v = q.data;
   const when = (iso: string) => (isToday(iso) ? time(iso) : dayMonth(iso));
 
+  const total = <span className="caption text-ink-muted">{cap != null ? t("cap.totalOnly", { cap: usd(cap) }) : t("cap.noTotal")}</span>;
   const start = (again: boolean) => row.waitsOnHer ? (
-    <p className="body-s m-0 flex items-center gap-2 text-ink-muted"><Clock />{t("v.waitsOnHer", { name: who })}</p>
+    <div className="flex flex-col gap-3">
+      <p className="body-s m-0 flex items-center gap-2 text-ink-muted"><Clock />{t("v.waitsOnHer", { name: who })}</p>
+      {filmCap != null && <FilmCapBefore cid={cid} conversation={row.conversation} value={filmCap} onDraft={setDraftCap} waitsOn={who} />}
+      {total}
+    </div>
   ) : (
     <div className="flex flex-col gap-3">
+      {filmCap != null && <FilmCapBefore cid={cid} conversation={row.conversation} value={filmCap} onDraft={setDraftCap} />}
       <div className="flex flex-wrap items-center gap-3">
         <button className={`nd-btn ${again ? "nd-btn--outline" : "nd-btn--primary"}`} disabled={make.isPending} onClick={() => make.mutate(false)}>{make.isPending && make.variables === false ? <Spinner /> : again ? <ArrowClockwise /> : <FilmSlate />}{again ? t("v.makeAgain") : t("v.make")}</button>
         <button className={`nd-btn ${again ? "nd-btn--ghost" : "nd-btn--outline"}`} disabled={make.isPending} onClick={() => make.mutate(true)}>{make.isPending && make.variables === true ? <Spinner /> : <Flask />}{t("v.makeTest")}</button>
       </div>
-      <span className="caption text-ink-muted">{cap != null ? t("v.buys", { cap: `$${cap}` }) : t("v.buysNoCap")} {t("v.testSub")}</span>
+      <span className="caption text-ink-muted">{filmCap != null ? t("v.buys", { cap: usd(filmCap) }) : t("v.buysNoCap")} {t("v.testSub")}</span>
+      {total}
       {make.isError && <span className="body-s text-changes" role="alert">{te(make.error)}</span>}
     </div>
   );
@@ -132,6 +142,8 @@ export function VideoPanel({ cid, row, who, photo, cap }: { cid: string; row: Vi
               </div>
             ) : <ProgressLine p={v.progress} live={v.live} note={`${v.test ? t("v.testMaking") : t("v.making", { name: who })} ${t("v.since", { when: when(v.at) })}`} />}
             {!v.stop?.ended && <MakingMedia v={v} />}
+            {!v.stop?.ended && <FilmMoney cid={cid} v={v} editable={!v.test} />}
+            {(v.stop?.k === "v.fail.filmCap" || v.stop?.k === "v.fail.totalCap") && <span className="body-s text-ink-muted">{t(v.stop.k === "v.fail.filmCap" ? "cap.raise" : "cap.raiseTotal")}</span>}
             {v.stop?.answer && (
               <div className="flex flex-col gap-2">
                 <textarea className="nd-input min-h-[96px]" value={answer} onChange={(e) => setAnswer(e.target.value)} aria-label={t("v.answer")} placeholder={t("v.answer")} />

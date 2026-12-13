@@ -21,6 +21,7 @@ import { addMessage, apiMessages, convView, messagesOf, newConversation, startTr
 import { addFilmPicture, filmOf, startDirector } from "./director.js";
 import { findPicture, givenImageId, givenPictures, startPictures, steerPictures, versionsOf } from "./pictures.js";
 import { approveClip, clipView, makeCard } from "./clips.js";
+import { capCheck } from "./filmcap.js";
 import { filmClips, graphicLine, graphicWords, sameWords, startAuto } from "./autoedit.js";
 import { sourcePath } from "./edits.js";
 import { approveVoiceCard, readingCard } from "./voice.js";
@@ -30,6 +31,7 @@ import { musicOf } from "./music.js";
 import { assertPictureAllowed, loadTalent } from "./talents.js";
 import { like, matchLines, norm } from "./review-numbers.js";
 import { afterDirector, criticBlocksFor, criticView, precardRound, startReview } from "./critic.js";
+import { notifyEvents } from "./notify.js";
 
 db.exec(`CREATE TABLE IF NOT EXISTS producer_runs(
   id TEXT PRIMARY KEY, activation_id TEXT NOT NULL, idea_id TEXT, status TEXT NOT NULL, stop TEXT, phase TEXT NOT NULL,
@@ -41,7 +43,7 @@ const MAX_AGAIN = 2;
 const STT = { pkgs: path.join(CACHE, "stt"), models: path.join(CACHE, "stt-models") };
 const live = (table, id) => { const r = one(`SELECT * FROM ${table} WHERE id=?`, id); if (!r) throw httpError(404, "Not found."); return r; };
 const runOf = (id) => { const r = live("producer_runs", id); return { ...r, options: JSON.parse(r.options || "{}"), state: JSON.parse(r.state || "{}") }; };
-const save = (run, f = {}) => { update("producer_runs", run.id, { state: JSON.stringify(run.state), updated_at: now(), ...f }); Object.assign(run, f); };
+const save = (run, f = {}) => { update("producer_runs", run.id, { state: JSON.stringify(run.state), updated_at: now(), ...f }); Object.assign(run, f); if (f.status) notifyEvents.videoRun(run.id); }; // done / stopped / asking: a push to the agency (server/notify.js)
 const log = (run, step, action, why = null, detail = null) => insert("producer_steps", { id: newId("pst"), run_id: run.id, at: now(), step, action, why, detail: detail ? JSON.stringify(detail) : null });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const required = (aid) => (briefView(latestBrief(aid))?.required || []).map((r) => String(r.text ?? r)).filter(Boolean);
@@ -289,6 +291,13 @@ async function produce(run, job) {
         const c = await waitConv(run, job, S.director_conv, "the director is writing");
         if (!c) return { paused: true };
         if (c.status === "questions" || c.status === "unfinished") { stopFor(run, "director", c, c.status === "questions" ? "The director asks something only you can answer." : "The director stopped after sixteen replies; tell it to go on."); return { stopped: "answer" }; }
+        if (c.status === "failed" && S.director_retry_job !== job.id) { // the owner's "Try again": the director's conversation goes on from where it failed, once per click
+          S.director_retry_job = job.id; save(run);
+          touch(S.director_conv, "running");
+          enqueue("director", null, { conversationId: S.director_conv }, a.id);
+          log(run, "director", "again", "You pressed Try again: the director goes on from its last message.");
+          break;
+        }
         if (c.status !== "done") throw new Error(`The director step ${c.status}.`);
         const f = one("SELECT * FROM films WHERE conversation_id=? ORDER BY created_at DESC LIMIT 1", c.id);
         if (!f) throw new Error("The director finished without a film.");
@@ -374,6 +383,9 @@ async function produce(run, job) {
             save(run, { phase: "director" });
             break;
           }
+          // the whole film within both limits before any shot is bought (server/filmcap.js); each card is checked again under the lock
+          const fits = capCheck(run, cards.filter((c) => c.status === "card").reduce((s, c) => s + c.max_usd, 0), "This film's video");
+          if (fits.over) throw new Error(`${fits.text} Nothing was bought.`);
           for (const c of cards) if (c.status === "card") await approveClip(c.id, c.approval_code);
           S.bought = cards.map((c) => ({ clip: c.id, shot: c.shot_name, max_usd: c.max_usd })); save(run);
           log(run, "video", "bought", `By your click on “Generate” for this script: ${cards.map((c) => `“${c.shot_name}” at most $${Number(c.max_usd).toFixed(2)}`).join(", ")}. It goes on by itself when the film comes back.`, { bought: S.bought });

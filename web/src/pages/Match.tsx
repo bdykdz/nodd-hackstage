@@ -21,7 +21,7 @@ export function Match() {
   const review = useQuery({ queryKey: ["review"], queryFn: () => api<Review>("GET", "/review") });
   const q = useQuery({
     queryKey: ["match", id], queryFn: () => api<Data>("GET", `/campaigns/${id}/match`),
-    refetchInterval: (query) => (["queued", "running"].includes(query.state.data?.job?.status ?? "") ? 1200 : false),
+    refetchInterval: (query) => (["queued", "running"].includes(query.state.data?.job?.status ?? "") ? 2500 : false),
   });
   const again = useMutation({ mutationFn: () => api<Data>("POST", `/campaigns/${id}/match`), onSuccess: (d) => qc.setQueryData(["match", id], d) });
   const d = q.data as (Data & { invite?: CampaignInviteT | null; declined?: string[] }) | undefined, job = d?.job;

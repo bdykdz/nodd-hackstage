@@ -7,6 +7,7 @@ import { agyDraw, agyStatus } from "./agy.js";
 import { sheetPrompt } from "./prompts.js";
 import { imagePath, readVerified, storeImage } from "./media.js";
 import { SECTIONS, assertPictureAllowed, loadTalent, talentContext } from "./talents.js";
+import { jobLive } from "./live.js";
 
 const LANES = { claude: 12, codex: 2, agy: 1, video: 4, render: 1, voice: 1 };
 const active = { claude: 0, codex: 0, agy: 0, video: 0, render: 0, voice: 0 };
@@ -19,7 +20,8 @@ const LANE_SQL = {
   codex: `kind = 'draw' AND ${TOOL} IN ('codex','free')`,
   agy: `kind = 'draw' AND ${TOOL} = 'agy'`,
 };
-const live = new Map(); // job id -> last log line (in memory only)
+const lines = new Map(); // job id -> last log line (in memory only); a change is announced to open pages (server/live.js)
+const live = { get: (id) => lines.get(id), delete: (id) => lines.delete(id), set: (id, l) => { if (lines.get(id) !== l) { lines.set(id, l); jobLive(id); } } };
 
 export function enqueue(kind, talentId, payload, activationId = null) {
   const job = insert("jobs", { id: newId("job"), kind, talent_id: talentId, activation_id: activationId, payload: JSON.stringify(payload), status: "queued", created_at: now() });
@@ -55,11 +57,17 @@ async function runJob(job) {
   try {
     const result = await HANDLERS[job.kind](JSON.parse(job.payload), job);
     update("jobs", job.id, { status: "done", result: JSON.stringify(result ?? {}), error: null, finished_at: now() });
+    ended(job, "done", result);
   } catch (e) {
     console.error(`job ${job.id} (${job.kind}) failed:`, e.message);
     update("jobs", job.id, { status: "failed", error: e.message, finished_at: now() });
+    ended(job, "failed", null);
   }
 }
+const endHooks = [];
+/** Code that wants to know when a job has finished (server/notify.js: push notifications). A hook never breaks the worker. */
+export const onJobEnd = (fn) => { endHooks.push(fn); };
+function ended(job, status, result) { for (const f of endHooks) try { f(job, status, result); } catch (e) { console.error(`job end hook (${job.kind}): ${e.message}`); } }
 
 /** Picture of the talent, as a Claude image block, only if consent allows and the hash matches. */
 function talentPictures(t, ids) {
