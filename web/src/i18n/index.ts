@@ -5,11 +5,13 @@ import { en, type Dict } from "./en";
 import { ro } from "./ro";
 import { creatorEn } from "./creator.en";
 import { creatorRo } from "./creator.ro";
+import { pushEn } from "./push.en";
+import { pushRo } from "./push.ro";
 import { ApiError } from "../api";
 
 export type Lang = "en" | "ro";
 export const LANGS: { id: Lang; label: string }[] = [{ id: "en", label: "English" }, { id: "ro", label: "Română" }];
-const DICTS: Record<Lang, Dict> = { en: { ...en, ...creatorEn }, ro: { ...ro, ...creatorRo } }; // the creator app's words (and the agency's about creators) live in creator.*.ts
+const DICTS: Record<Lang, Dict> = { en: { ...en, ...creatorEn, ...pushEn }, ro: { ...ro, ...creatorRo, ...pushRo } }; // the creator app's words (and the agency's about creators) live in creator.*.ts
 const KEY = "nodd.lang";
 
 let current: Lang = (() => {

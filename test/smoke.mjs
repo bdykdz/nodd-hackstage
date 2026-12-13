@@ -8,6 +8,8 @@ import assert from "node:assert/strict";
 const ROOT = path.resolve(import.meta.dirname, "..");
 const PORT = Number(process.env.SMOKE_PORT) || 4391, B = `http://127.0.0.1:${PORT}`;
 const DATA = path.join(ROOT, ".cache", `test-data-${PORT}`);
+process.env.NODD_FAKE_PUSH = "1"; // push notifications are recorded, never sent (the server and anything imported here)
+process.env.AGENCY_EMAILS = "as@smoke.test"; // the same agency list here as in the test server (code imported here reads it)
 fs.rmSync(DATA, { recursive: true, force: true });
 const srv = spawn("node", ["server/index.js"], { cwd: ROOT, env: { ...process.env, PORT, NODD_DATA: DATA, NODD_VIDEO_MODELS: "test/fixtures/video-models.json", OPENROUTER_API_KEY: "dummy-smoke-never-sent", HIGGSFIELD_API_KEY: "dummy-smoke-never-sent", AGENCY_EMAILS: "as@smoke.test", NODD_NO_EMAIL: "1", NODD_FAKE_OPENROUTER: "1", NODD_NO_CLAUDE: "1", ELEVENLABS_API_KEY: "dummy-smoke-never-sent", NODD_FAKE_ELEVENLABS: "1", CREATORINTEL_URL: "off", NODD_FAKE_CREATORINTEL: "1", NODD_LIVE_HEARTBEAT_MS: "1500",
   NODD_FAKE_CLAUDE: "look sheet prompt,look pick", ...(process.argv.includes("--codex") ? {} : { NODD_FAKE_CODEX: "1" }) }, stdio: ["ignore", "pipe", "inherit"] });
@@ -877,6 +879,9 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
     const again = await A("POST", "/auth/sign-in/email-otp", { email: "as@smoke.test", otp: code });
     const other = await A("POST", "/auth/sign-in/email-otp", { email: "someone@else.test", otp: "123456" });
     const camp = await (await A("GET", "/agency/campaigns", null, cookie)).json();
+    // a push subscription for this agency user's browser (fake: NODD_FAKE_PUSH records what would be sent)
+    const fakeSub = (name) => ({ endpoint: `https://push.smoke.test/${name}`, keys: { p256dh: "B" + "x".repeat(86), auth: "a".repeat(22) } });
+    const agencySub = await A("POST", "/agency/push/subscribe", fakeSub("agency-as"), cookie);
     check("agency sign-in (Better Auth): nothing without a session; a code only for listed emails; a wrong code refused; the right one once; then campaigns",
       no.status === 401 && sent.success && !/code for someone@else/.test(srvOut) && wrong.status >= 400 && good.status === 200 && /HttpOnly/i.test(good.headers.get("set-cookie") || "")
       && again.status >= 400 && other.status >= 400 && Array.isArray(camp.campaigns) && camp.stages?.length === 6 && camp.campaigns.every((c) => camp.stages.includes(c.stage)),
@@ -1187,6 +1192,9 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
       const codeOf = (e) => [...srvOut.matchAll(new RegExp(`code for ${e.replace(".", "\\.")}: (\\d{6})`, "g"))].at(-1)?.[1];
       const signIn = async (e) => { const r = await A("POST", "/auth/sign-in/email-otp", { email: e, otp: codeOf(e) }); return (r.headers.getSetCookie?.() || []).map((c) => c.split(";")[0]).join("; "); };
       const cA = await signIn("ana@creator.test"), cB = await signIn("bea@creator.test");
+      // her phone turns notifications on (fake push service); Bea too; the body can't say whose it is
+      const subA = await C("POST", "/push/subscribe", { ...fakeSub("ana"), talent_id: cb.id, user_id: cb.id }, cA);
+      const subB = await C("POST", "/push/subscribe", fakeSub("bea"), cB);
       const meA = await (await C("GET", "/me", null, cA)).json();
       check("creator sign-in: a code only for an email on the roster (C1.07 otherwise), once a minute; she signs in and is herself",
         unknown.status === 404 && (await unknown.json()).key === "c.err.notFound" && okA.status === 200 && tooSoon.status === 429 && !/code for nobody@creator/.test(srvOut) && direct.status < 500
@@ -1316,6 +1324,7 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
       await C("POST", "/sign-in/code", { email: "cora@creator.test" });
       await new Promise((res) => setTimeout(res, 300));
       const cC = await signIn("cora@creator.test");
+      await C("POST", "/push/subscribe", fakeSub("cora"), cC);
       const raw = (pth, buf, cookie, type = "application/octet-stream") => fetch(`${B}/api/creator${pth}`, { method: "POST", headers: { "content-type": type, origin: B, ...(cookie ? { cookie } : {}) }, body: buf });
       const before = await raw("/setup/photo?slot=face_front", png, cC);
       await C("POST", "/consent", {}, cC);
@@ -1486,6 +1495,101 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
       const otherPic = await C("GET", `/media/${imgB.id}`, null, cA), film = await C("GET", "/films/exp_000000000000", null, cA);
       const cpage = await fetch(`${B}/c/approvals`);
       check("her own pictures and films only; /c serves the creator app (not 'Not here yet')", otherPic.status === 404 && film.status === 404 && cpage.status !== 404, `${otherPic.status} ${film.status} ${cpage.status}`);
+
+      // push notifications (server/push.js, server/notify.js): subscriptions per signed-in person, one push per event to the right
+      // person with the right link, mute, a gone device removed. NODD_FAKE_PUSH: nothing leaves the machine.
+      {
+        const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
+        const subs = (app, uid) => tdb.prepare("SELECT * FROM push_subs WHERE app=? AND user_id=?").all(app, uid);
+        const agencyUid = tdb.prepare("SELECT user_id FROM push_subs WHERE endpoint=?").get("https://push.smoke.test/agency-as")?.user_id;
+        const pushes = (app, uid, kind) => tdb.prepare("SELECT s.*, n.kind, n.key, n.url, n.body nbody FROM push_sends s JOIN notifications n ON n.id=s.notification_id WHERE s.app=? AND s.user_id=? AND n.kind=? ORDER BY s.at").all(app, uid, kind).map((x) => ({ ...x, p: JSON.parse(x.payload) }));
+        const noSession = await fetch(`${B}/api/creator/push/subscribe`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(fakeSub("x")) });
+        const noAgency = await fetch(`${B}/api/agency/push/subscribe`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(fakeSub("y")) });
+        const creatorAsAgency = await A("POST", "/agency/push/subscribe", fakeSub("z"), cA);
+        const badSub = await C("POST", "/push/subscribe", { endpoint: "http://insecure.test/x", keys: fakeSub("q").keys }, cA);
+        const beaDrops = await C("POST", "/push/unsubscribe", { endpoint: "https://push.smoke.test/ana" }, cB);
+        check("push: subscribing needs a session (creator 401, agency 401, a creator can't use the agency's), an https endpoint; each lands on the signed-in person only (a body naming someone else is ignored); nobody removes another's device",
+          agencySub.status === 200 && subA.status === 200 && subB.status === 200 && noSession.status === 401 && noAgency.status === 401 && creatorAsAgency.status === 401 && badSub.status === 400
+          && beaDrops.status === 200 && subs("creator", ca.id).length === 1 && subs("creator", cb.id).length === 1 && !!agencyUid && agencyUid !== ca.id && subs("agency", agencyUid).length === 1
+          && tdb.prepare("SELECT COUNT(*) n FROM push_subs WHERE endpoint LIKE '%/z' OR endpoint LIKE '%/x' OR endpoint LIKE '%/y'").get().n === 0,
+          JSON.stringify({ a: subA.status, ns: noSession.status, na: noAgency.status, ca: creatorAsAgency.status, bad: badSub.status, agencyUid }));
+
+        // the events the flows above caused: one push each, to the right person, with the right link
+        const sSent = pushes("creator", ca.id, "scripts_sent"), sRev = pushes("creator", ca.id, "script_revised");
+        const aChg = pushes("agency", agencyUid, "script_changes"), aOk = pushes("agency", agencyUid, "script_approved");
+        const aDec = pushes("agency", agencyUid, "invite_declined"), aAcc = pushes("agency", agencyUid, "invite_accepted");
+        const vStop = pushes("agency", agencyUid, "video_stopped");
+        const tik = ["tiktok_done", "tiktok_failed"].flatMap((k) => pushes("agency", agencyUid, k));
+        check("push events: scripts sent → her (C2.04 link), revised → her, her request → the agency with her reasons, her approval → the agency (video started), declined / accepted → the agency, a stopped video, TikTok readings and scripts ending → the agency; once each",
+          sSent.length === 1 && sSent[0].p.url === `/c/approvals/scr_${act.id}` && /1 script to approve/.test(sSent[0].p.body) && sSent[0].p.title === "Smokebrand · Spring" && sSent[0].fake === 1 && sSent[0].status === "sent"
+          && sRev.length === 1 && /Script A v2/.test(sRev[0].p.body) && sRev[0].p.url === `/c/approvals/scr_${act.id}`
+          && aChg.length === 1 && /Too salesy|Prea comercial/.test(aChg[0].p.body) && /Slower/.test(aChg[0].p.body) && aChg[0].p.url === `/app/campaigns/${act.id}/scripts/${conv.id}` && /^Ana .*\bA$/.test(aChg[0].p.title)
+          && aOk.length === 1 && /video has started|clipul a pornit/.test(aOk[0].p.body)
+          && aDec.length === 1 && aDec[0].p.url === `/app/campaigns/${act2.id}/match` && /Not enough time|Nu am destul timp/.test(aDec[0].p.body) && aAcc.length === 1 && aAcc[0].p.url === `/app/campaigns/${act3.id}`
+          && vStop.some((x) => x.p.url === `/app/campaigns/${made.id}?video=A`) && vStop.every((x) => /^\/app\/campaigns\/act_\w+\?video=[A-C]$/.test(x.p.url)) && new Set(vStop.map((x) => x.key)).size === vStop.length
+          && pushes("creator", cb.id, "scripts_sent").length === 0
+          && tik.length >= 1 && tik.every((x) => x.p.url.startsWith("/app/roster/")),
+          JSON.stringify({ tik: tik.map((x) => x.p.title), sSent: sSent.map((x) => x.p), sRev: sRev.map((x) => x.p.body), aChg: aChg.map((x) => x.p), aOk: aOk.length, aDec: aDec.map((x) => x.p), aAcc: aAcc.length, vStop: vStop.map((x) => x.p.url) }).slice(0, 900));
+        // her voice made by itself → her; the twin couldn't be made here (Claude is off) → her and the agency (the twin step looks every 15 s)
+        // (with the fake Claude/Codex from the looks work the twin may now be made; either ending notifies her and the agency once)
+        const twOf = () => [...pushes("creator", cc.id, "twin_failed"), ...pushes("creator", cc.id, "twin_ready")];
+        // the looks test above marks her twin done by hand (no event); a twin push is owed only when the server itself ended it
+        const twEnded = () => tdb.prepare("SELECT COUNT(*) n FROM events WHERE talent_id=? AND kind IN ('autotwin.done','autotwin.failed')").get(cc.id).n;
+        let tw = []; for (let i = 0; i < 40 && !tw.length; i++) { tw = twOf(); if (!tw.length) await sleep(250); }
+        const twOwed = twEnded();
+        const vr = pushes("creator", cc.id, "voice_ready"), twA = [...pushes("agency", agencyUid, "twin_failed_agency"), ...pushes("agency", agencyUid, "twin_done")].filter((x) => x.url === `/app/roster/${cc.id}`);
+        check("push events: her voice ready → her (My twin), her twin made or not → her and the agency (the creator's page)",
+          vr.length === 1 && vr[0].p.url === "/c/twin" && tw.length === twOwed && twA.length === twOwed && tw.every((x) => x.p.url === "/c/twin"), JSON.stringify({ twOwed, vr: vr.map((x) => x.p), tw: tw.map((x) => x.p), twA: twA.length, at: tdb.prepare("SELECT value FROM settings WHERE key=?").get(`autotwin:${cc.id}`)?.value, ev: tdb.prepare("SELECT kind FROM events WHERE talent_id=? ORDER BY rowid").all(cc.id).map((e) => e.kind).join(",") }));
+
+        // the language is hers: Romanian words once she picked Romanian
+        await C("PUT", "/me", { lang: "ro" }, cB);
+        // a campaign invite waiting two days: Remind → a push to her (with a gone device that's removed on its 410)
+        await C("POST", "/push/subscribe", fakeSub("gone"), cB);
+        const act4 = tin("activations", { id: "act_csmoke4", brand_id: brand.id, title: "Autumn", created_at: tnow(), updated_at: tnow() });
+        const kinv4 = tin("campaign_invites", { id: "kinv_csmoke4", activation_id: act4.id, talent_id: cb.id, status: "waiting", created_at: new Date(Date.now() - 2 * 864e5).toISOString(), reminders: "[]" });
+        const rem = await A("POST", `/agency/campaigns/${act4.id}/invite/remind`, {}, cookie);
+        const remP = pushes("creator", cb.id, "invite_reminder");
+        check("push: the agency's Remind reaches her once per device in her language with the invite's link; a device the push service says is gone (410) is removed",
+          rem.status === 200 && remP.length === 2 && remP.every((x) => x.p.url === `/c/approvals/inv_${kinv4.id}`) && remP.some((x) => x.status === "gone" && x.http === 410) && remP.some((x) => x.status === "sent")
+          && /Încă așteaptă răspunsul tău/.test(remP[0].p.body) && remP[0].p.lang === "ro" && subs("creator", cb.id).length === 1 && !subs("creator", cb.id).some((x) => /gone/.test(x.endpoint)),
+          JSON.stringify(remP.map((x) => ({ s: x.status, h: x.http, b: x.p.body }))));
+
+        // mute: per kind (her scripts) and all (the agency paused): still in the inbox, never pushed; on again → pushed
+        const muteA = await (await C("PUT", "/push/prefs", { groups: { scripts: false } }, cA)).json();
+        const tr3 = tin("treatments", { id: "trt_csmoke3", activation_id: act.id, version: 3, text: "**Script one**\n\nHello, third.", source: "author", conversation_id: conv.id, created_at: tnow() });
+        await A("PUT", "/agency/push/prefs", { paused: true }, cookie);
+        await A("POST", `/agency/campaigns/${act.id}/scripts/${conv.id}/send`, { treatment_id: tr3.id }, cookie);
+        await C("POST", `/approvals/scr_${act.id}/answer`, { conversation: conv.id, treatment_id: tr3.id, answer: "changes", reasons: ["long"] }, cA);
+        const inboxA = await (await C("GET", "/push/inbox", null, cA)).json(), inboxAg = await (await A("GET", "/agency/push/inbox", null, cookie)).json();
+        const mutedRev = pushes("creator", ca.id, "script_revised"), mutedChg = pushes("agency", agencyUid, "script_changes");
+        await A("PUT", "/agency/push/prefs", { paused: false }, cookie);
+        const viewAg = await (await A("GET", "/agency/push", null, cookie)).json();
+        const readAll = await (await A("POST", "/agency/push/read", {}, cookie)).json();
+        check("push mute: her 'Scripts' off and the agency's 'Pause all' → the v3 send and her request are in the inboxes (muted) but no push went; settings saved per person; inbox read",
+          muteA.prefs.groups.scripts === false && muteA.prefs.groups.videos === true && mutedRev.length === 1 && mutedChg.length === 1
+          && inboxA.items.some((n) => n.kind === "script_revised" && n.muted && /v3/.test(n.body)) && inboxAg.items.some((n) => n.kind === "script_changes" && n.muted && /Too long|Prea lung/.test(n.body))
+          && viewAg.prefs.paused === false && inboxAg.unread > 0 && readAll.unread === 0 && (await (await C("GET", "/push", null, cB)).json()).prefs.groups.scripts === true,
+          JSON.stringify({ g: muteA.prefs, mr: mutedRev.length, mc: mutedChg.length, ia: inboxA.items.slice(0, 2), un: inboxAg.unread }).slice(0, 600));
+
+        // the rest, from the code that fires them (in-process here; the server calls the same functions): a campaign invite, a video
+        // sent to her, a video ready to check, a look (looks.js is on another branch); and the same event twice is one push
+        const { notifyEvents: NE, notify: nfy, jobNotice } = await import(path.join(ROOT, "server/notify.js"));
+        jobNotice({ id: "job_csmoke_scripts", kind: "three_scripts", activation_id: act.id }, "done", { picks: 3 });
+        NE.campaignInvite({ id: "kinv_csmoke5", activation_id: act4.id, talent_id: cb.id });
+        NE.campaignInvite({ id: "kinv_csmoke5", activation_id: act4.id, talent_id: cb.id });
+        NE.videoSent(act.id, { id: "prod_csmoke", state: { treatment_conv: conv.id } }, "exp_csmoke", 1);
+        const doneRun = tdb.prepare("SELECT id FROM producer_runs WHERE activation_id=? AND status='done'").get(made.id);
+        NE.videoRun(doneRun.id);
+        nfy({ talent: cb.id }, "look_ready", { look: "Linen shirt" }, "look:look_smoke:ready", "/c/twin");
+        const sReady = pushes("agency", agencyUid, "scripts_ready"), inv5 = pushes("creator", cb.id, "campaign_invite"), vs = pushes("creator", ca.id, "video_sent"), vReady = pushes("agency", agencyUid, "video_ready"), lk = pushes("creator", cb.id, "look_ready");
+        check("push events: campaign invite → her (C2.02 link, RO, sent once though fired twice), video sent → her (C2.07 link), video ready and scripts written → the agency, a look ready → her",
+          inv5.length === 1 && inv5[0].p.url === "/c/approvals/inv_kinv_csmoke5" && /vrea până la 3 clipuri/.test(inv5[0].p.body)
+          && vs.length === 1 && vs[0].p.url === "/c/approvals/vid_prod_csmoke" && /Video A is ready for your yes/.test(vs[0].p.body)
+          && vReady.length === 1 && vReady[0].p.url.startsWith(`/app/campaigns/${made.id}`) && /ready to check|gata de verificat/.test(vReady[0].p.title)
+          && sReady.length === 1 && sReady[0].p.url === `/app/campaigns/${act.id}` && /\b3\b/.test(sReady[0].p.body)
+          && lk.length === 1 && /Look-ul tău Linen shirt e gata/.test(lk[0].p.body),
+          JSON.stringify({ inv5: inv5.map((x) => x.p), vs: vs.map((x) => x.p), vr: vReady.map((x) => x.p), lk: lk.map((x) => x.p), sr: sReady.map((x) => x.p) }).slice(0, 700));
+      }
       await A("POST", "/auth/sign-out", {}, cA);
       check("…and a creator signing out ends her session", (await C("GET", "/me", null, cA)).status === 401);
     }

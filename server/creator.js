@@ -26,6 +26,8 @@ import { inviteEmail, sendMail } from "./mail.js";
 import { isHerUpload, nextStep, progressOf, setupApi, setupView } from "./onboarding.js";
 import { MAX_LOOKS, isHerLookSheet, looksApi, looksView, scriptLookView } from "./looks.js";
 import { autoVoiceOf } from "./voice.js";
+import { notifyEvents as N } from "./notify.js";
+import { pushApi } from "./push.js";
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS creator_invites(  -- the invite to join Nodd (2.07): her personal link /c/i/<code>
@@ -117,7 +119,9 @@ export const declinedOn = (aid) => all("SELECT talent_id FROM campaign_invites W
 export function inviteToCampaign(a, t) {
   if (campaignInviteOf(a.id)?.status === "waiting") throw E(409, "c.err.inviteWaiting", {}, "An invite for this campaign is already waiting.");
   if (declinedOn(a.id).includes(t.id)) throw E(409, "c.err.declined", { name: first(t.name) }, `${first(t.name)} declined this campaign.`);
-  return insert("campaign_invites", { id: newId("kinv"), activation_id: a.id, talent_id: t.id, status: "waiting", created_at: now(), reminders: "[]" });
+  const inv = insert("campaign_invites", { id: newId("kinv"), activation_id: a.id, talent_id: t.id, status: "waiting", created_at: now(), reminders: "[]" });
+  N.campaignInvite(inv); // a push to her (C2.02)
+  return inv;
 }
 export function campaignInviteView(aid) {
   const r = campaignInviteOf(aid);
@@ -259,8 +263,9 @@ function answerScript(t, a, b) {
   if (b.answer === "changes") {
     const reasons = cleanReasons(b.reasons, "script"), note = cleanNote(b.note);
     if (!reasons.length && !note) throw E(400, "c.err.why", {}, "Pick what should change, or write it.");
-    insert("creator_answers", { id: newId("cans"), talent_id: t.id, activation_id: a.id, kind: "script", target: s.conversation, version_id: s.treatment_id, answer: "changes",
+    const row = insert("creator_answers", { id: newId("cans"), talent_id: t.id, activation_id: a.id, kind: "script", target: s.conversation, version_id: s.treatment_id, answer: "changes",
       reasons: JSON.stringify(reasons), note, created_at: now() });
+    N.scriptAnswered(row); // a push to the agency, with her reasons
     return { ok: true };
   }
   // approved by both: start its video by the same path as the agency's "Make the video" (buys within the cap)
@@ -275,6 +280,7 @@ function answerScript(t, a, b) {
     else { videosApi(a, "POST", `/scripts/${s.conversation}/video`, { test: false }, () => ({ scripts, who: first(t.name) }), true); result = { started: true }; }
   } catch (e) { result = { started: false, why: e.key || e.message }; }
   update("creator_answers", row.id, { result: JSON.stringify(result) });
+  N.scriptAnswered(row, result); // a push to the agency: approved, and whether its video started
   return { ok: true, video: result };
 }
 function answerVideo(t, a, b) {
@@ -284,8 +290,9 @@ function answerVideo(t, a, b) {
   const changes = b.answer === "changes";
   const reasons = changes ? cleanReasons(b.reasons, "video") : [], note = changes ? cleanNote(b.note) : "";
   if (changes && !reasons.length && !note) throw E(400, "c.err.why", {}, "Pick what should change, or write it.");
-  insert("creator_answers", { id: newId("cans"), talent_id: t.id, activation_id: a.id, kind: "video", target: v.run, version_id: v.film.id, answer: changes ? "changes" : "approve",
+  const row = insert("creator_answers", { id: newId("cans"), talent_id: t.id, activation_id: a.id, kind: "video", target: v.run, version_id: v.film.id, answer: changes ? "changes" : "approve",
     reasons: JSON.stringify(reasons), note, created_at: now() });
+  N.videoAnswered(row); // a push to the agency
   return { ok: true };
 }
 
@@ -329,6 +336,8 @@ export async function creatorApi(req, url, body) {
   const who = await creatorSessionOf(req);
   if (!who) throw E(401, "err.signIn", {}, "Sign in first.");
   const t = who.talent, lang = langOfT(t), L = LANGS[lang || "en"];
+  const push = pushApi("creator", t.id, M, p, body, req.headers["user-agent"]); // her devices, inbox and mute settings (server/push.js)
+  if (push !== undefined) return push;
   if (p === "/me" && M === "GET") {
     const hold = holdOf(t.id);
     return { id: t.id, name: t.name, first: first(t.name), email: t.email, lang, photo: facePhoto(t) ? `/api/creator/media/${t.profile_image_id || t.avatar_image_id}` : null,
@@ -392,6 +401,7 @@ export async function creatorApi(req, url, body) {
       if (!reasons.length) throw E(400, "c.err.why", {}, "Pick a reason.");
       update("campaign_invites", inv.id, { status: "declined", reasons: JSON.stringify(reasons), note: cleanNote(body?.note), answered_at: now() });
     }
+    N.inviteAnswered(inv); // a push to the agency
     return { ok: true };
   }
   m = p.match(/^\/approvals\/scr_([\w-]+)\/answer$/);
@@ -470,7 +480,9 @@ export function rosterInviteApi(M, p, body, s, lang) {
     if (!r.sent_at) throw E(409, "c.err.notSent", {}, "Send the invite first.");
     if (Date.now() < Date.parse(v.remind_after)) throw E(429, "c.err.remindLater", { at: v.remind_after }, "You can remind them again 24 hours after the last time.");
     sendMail({ to: t.email, ...inviteMail(t, r, lang, true), tag: "creator invite reminder" });
-    update("creator_invites", r.id, { reminders: JSON.stringify([...parse(r.reminders, []), now()]) });
+    const at = now();
+    update("creator_invites", r.id, { reminders: JSON.stringify([...parse(r.reminders, []), at]) });
+    N.joinReminder(t, r, at); // and a push, if she already has the app
   }
   const r2 = inviteRow(t.id);
   return { invite: inviteView(t, r2), email: t.email, preview: inviteMail(t, r2, lang), setup: creatorSetup(one("SELECT * FROM talents WHERE id=?", t.id)) };
@@ -489,7 +501,9 @@ export function campaignCreatorApi(a, M, rest, body) {
     const v = campaignInviteView(a.id);
     if (!v || v.status !== "waiting") throw E(409, "c.err.noInviteWaiting", {}, "No invite is waiting.");
     if (Date.now() < Date.parse(v.remind_after)) throw E(429, "c.err.remindLater", { at: v.remind_after }, "You can remind them again 24 hours after the last time.");
-    update("campaign_invites", v.id, { reminders: JSON.stringify([...v.reminders, now()]) }); // the message itself goes with request emails (not built): recorded only
+    const at = now();
+    update("campaign_invites", v.id, { reminders: JSON.stringify([...v.reminders, at]) }); // no email (not built): a push to her
+    N.inviteReminder(one("SELECT * FROM campaign_invites WHERE id=?", v.id), at);
     return { ok: true };
   }
   if (M === "POST" && rest === "/scripts/send") { // 4.08: every script the agency approved, in one request
@@ -499,13 +513,15 @@ export function campaignCreatorApi(a, M, rest, body) {
     // the owner (2026-12-13): each approved script can go to the creator without waiting for the others; rejected ones never go
     const list = (sc?.scripts || []).filter((s) => s.conversation && s.approved);
     if (!list.length) throw E(409, "c.err.answerAll", {}, "Approve a script first.");
-    let n = 0;
+    const sends = [];
     for (const s of list) {
       const last = lastSend(s.conversation);
       if (last?.treatment_id === s.approved.id) continue;
-      insert("script_sends", { id: newId("ssend"), activation_id: a.id, conversation_id: s.conversation, treatment_id: s.approved.id, created_at: now() }); n++;
+      sends.push(insert("script_sends", { id: newId("ssend"), activation_id: a.id, conversation_id: s.conversation, treatment_id: s.approved.id, created_at: now() }));
     }
+    const n = sends.length;
     if (!n) throw E(409, "c.err.alreadySent", {}, "These versions were already sent.");
+    N.scriptsSent(a.id, sends); // one push to her for the whole request
     return { ok: true, sent: n };
   }
   const m = rest.match(/^\/scripts\/([\w-]+)\/send$/);
@@ -517,7 +533,8 @@ export function campaignCreatorApi(a, M, rest, body) {
     if (!s.versions.some((v) => v.id === body?.treatment_id)) throw E(400, "err.noVersion", {}, "That isn't a version of this script.");
     if (lastSend(s.conversation)?.treatment_id === body.treatment_id) throw E(409, "c.err.alreadySent", {}, "This version was already sent.");
     if (s.approved?.id !== body.treatment_id) insert("script_answers", { id: newId("ans"), activation_id: a.id, conversation_id: s.conversation, treatment_id: body.treatment_id, created_at: now() });
-    insert("script_sends", { id: newId("ssend"), activation_id: a.id, conversation_id: s.conversation, treatment_id: body.treatment_id, created_at: now() });
+    const send = insert("script_sends", { id: newId("ssend"), activation_id: a.id, conversation_id: s.conversation, treatment_id: body.treatment_id, created_at: now() });
+    N.scriptRevised(a.id, send, versionNo(s.conversation, body.treatment_id)); // a push to her: "Script C v2 is ready, with your change"
     return { ok: true };
   }
   return undefined;

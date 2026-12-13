@@ -31,6 +31,7 @@ import { musicOf } from "./music.js";
 import { assertPictureAllowed, loadTalent } from "./talents.js";
 import { like, matchLines, norm } from "./review-numbers.js";
 import { afterDirector, criticBlocksFor, criticView, precardRound, startReview } from "./critic.js";
+import { notifyEvents } from "./notify.js";
 
 db.exec(`CREATE TABLE IF NOT EXISTS producer_runs(
   id TEXT PRIMARY KEY, activation_id TEXT NOT NULL, idea_id TEXT, status TEXT NOT NULL, stop TEXT, phase TEXT NOT NULL,
@@ -42,7 +43,7 @@ const MAX_AGAIN = 2;
 const STT = { pkgs: path.join(CACHE, "stt"), models: path.join(CACHE, "stt-models") };
 const live = (table, id) => { const r = one(`SELECT * FROM ${table} WHERE id=?`, id); if (!r) throw httpError(404, "Not found."); return r; };
 const runOf = (id) => { const r = live("producer_runs", id); return { ...r, options: JSON.parse(r.options || "{}"), state: JSON.parse(r.state || "{}") }; };
-const save = (run, f = {}) => { update("producer_runs", run.id, { state: JSON.stringify(run.state), updated_at: now(), ...f }); Object.assign(run, f); };
+const save = (run, f = {}) => { update("producer_runs", run.id, { state: JSON.stringify(run.state), updated_at: now(), ...f }); Object.assign(run, f); if (f.status) notifyEvents.videoRun(run.id); }; // done / stopped / asking: a push to the agency (server/notify.js)
 const log = (run, step, action, why = null, detail = null) => insert("producer_steps", { id: newId("pst"), run_id: run.id, at: now(), step, action, why, detail: detail ? JSON.stringify(detail) : null });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const required = (aid) => (briefView(latestBrief(aid))?.required || []).map((r) => String(r.text ?? r)).filter(Boolean);

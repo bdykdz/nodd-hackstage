@@ -1,4 +1,4 @@
-import { Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { api, type Me } from "./api";
@@ -18,6 +18,7 @@ import { ScriptEditor } from "./pages/ScriptEditor";
 import { Export } from "./pages/Export";
 import { ScriptsSend } from "./pages/ScriptsSend";
 import { Brands, BrandPage } from "./pages/Brands";
+import { resync, useSwMessages } from "./push";
 
 export function useMe() {
   const q = useQuery({ queryKey: ["me"], queryFn: () => api<Me>("GET", "/me"), staleTime: 60_000 });
@@ -26,6 +27,7 @@ export function useMe() {
     if (q.data.lang) setLang(q.data.lang);
     else api("PUT", "/me", { lang: getLang() }).catch(() => {});
   }, [q.data?.lang, q.data?.email]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (q.data?.email) resync("/app/", api); }, [q.data?.email]); // this device's push subscription, given to this account again
   return q;
 }
 
@@ -64,6 +66,8 @@ function Live() {
 }
 
 export function App() {
+  const nav = useNavigate();
+  useSwMessages("/app/", (path) => nav(path)); // a tapped notification opens its screen here
   return (
     <>
     <Live />

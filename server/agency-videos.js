@@ -17,6 +17,7 @@ import { liveCode, videoProgress } from "./eta.js";
 import { answerRun, goOn } from "./producer.js";
 import { criticView, markFilm, shelf, startReview } from "./critic.js";
 import { lookPending, sheetFor } from "./looks.js";
+import { notifyEvents } from "./notify.js";
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS video_requests(   -- each click on "Make the video" (or a test video), started in order, one at a time per campaign
@@ -148,6 +149,8 @@ function spentOf(r, a) {
   return { usd: Math.round((claude + video) * 100) / 100, claude: Math.round(claude * 100) / 100, video: Math.round(video * 100) / 100, held, cap: capUsd(), used: Math.round(committed() * 100) / 100, ...filmMoney(r) }; // film: this film's cap and what it spent or holds (video and pictures); total: all films
 }
 
+/** Does the campaign's creator use the creator app (approved videos go to her)? */
+const waitsOnHerApp = (a) => { const t = one("SELECT t.* FROM activation_talents x JOIN talents t ON t.id=x.talent_id WHERE x.activation_id=? ORDER BY x.position LIMIT 1", a.id); return !!(t && t.origin === "real" && t.email && !t.withdrawn_at); };
 /** A creator who uses the creator app approves each script herself, and only her approval makes its video (the owner,
  * 2026-12-13: "nothing without her approval"). True while the approved version hasn't been approved by her. */
 function waitsOnHer(a, s) {
@@ -285,6 +288,7 @@ export function videosApi(a, M, rest, body, ctx, fromCreator = false) { // fromC
     const x = exportOf(r);
     if (!x || String(body?.export_id) !== x.id) throw E(409, "err.noFilm", {}, "That film isn't this video's latest.");
     insert("video_answers", { id: newId("van"), activation_id: a.id, run_id: r.id, export_id: x.id, created_at: now() });
+    if (waitsOnHerApp(a)) notifyEvents.videoSent(a.id, r, x.id, runsOf(a.id, r.state.treatment_conv).findIndex((y) => y.id === r.id) + 1); // sent to her: a push
   } else if (m[2] === "end") { // the agency gives up on this version; another click can make a new one
     const st = stopOf(r);
     if (!st || st.ended) throw E(409, "err.videoWorking", {}, "This video is still being made.");

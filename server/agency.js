@@ -13,6 +13,7 @@ import { videoStage, videosApi, videosOf } from "./agency-videos.js";
 import { httpError } from "./media.js";
 import { addAsset, attachBrandAssets, brandByName, brandsApi, campaignAssetsApi, campaignBrand } from "./agency-brands.js";
 import { sessionOf } from "./auth.js";
+import { pushApi } from "./push.js";
 import { E, LANGS, T, langOf, setLang } from "./i18n.js";
 import { campaignCreatorApi, campaignInviteView, canSignIn, creatorStage, declinedOn, inviteToCampaign, rosterInviteApi } from "./creator.js";
 
@@ -62,6 +63,8 @@ export async function agencyApi(req, res, url, body, send) {
   const s = await sessionOf(req);
   if (!s) throw E(401, "err.signIn", {}, "Sign in first.");
   const lang = langOf(s.user.id);
+  const push = pushApi("agency", s.user.id, M, p, body, req.headers["user-agent"]); // their devices, inbox and mute settings (server/push.js)
+  if (push !== undefined) { send(res, 200, push); return true; }
   if (M === "GET" && p === "/me") { send(res, 200, { email: s.user.email, name: s.user.name || null, initials: initials(s.user.email), lang }); return true; }
   if (M === "PUT" && p === "/me") { setLang(s.user.id, body?.lang); send(res, 200, { lang: body.lang }); return true; }
   const L = LANGS[lang || "en"];
