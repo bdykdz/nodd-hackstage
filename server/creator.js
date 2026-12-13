@@ -185,6 +185,8 @@ function sentVideos(a) {
 
 // ---------- the creator's side ----------
 const myCampaigns = (t) => all("SELECT a.* FROM activation_talents x JOIN activations a ON a.id=x.activation_id WHERE x.talent_id=? ORDER BY a.created_at DESC", t.id);
+// her own photo for the creator app: the creator-app route (her session can't open the agency's /media/…)
+const herPhoto = (t) => (facePhoto(t) ? `/api/creator/media/${t.profile_image_id || t.avatar_image_id}` : null);
 const brandOf = (a) => one("SELECT * FROM brands WHERE id=?", a.brand_id) || {};
 const campaignName = (a) => { const b = brandOf(a).name || ""; return a.title ? `${b} · ${a.title}` : b; };
 const langOfT = (t) => { const l = getSetting(`creator_lang:${t.id}`); return LANGS[l] ? l : null; };
@@ -200,9 +202,9 @@ function approvals(t) {
   for (const a of myCampaigns(t)) {
     const waiting = sentScripts(a).filter((s) => !s.answer);
     if (waiting.length) items.push({ id: `scr_${a.id}`, kind: "scripts", campaign: campaignName(a), brand: brandOf(a).name || "", due: a.due || null, n: waiting.length,
-      keys: waiting.map((s) => s.key), revised: waiting.some((s) => s.revised), isNew: waiting.some((s) => !s.opened_at), photo: facePhoto(t) });
+      keys: waiting.map((s) => s.key), revised: waiting.some((s) => s.revised), isNew: waiting.some((s) => !s.opened_at), photo: herPhoto(t) });
     for (const v of sentVideos(a).filter((x) => !x.answer))
-      items.push({ id: `vid_${v.run}`, kind: "video", campaign: campaignName(a), brand: brandOf(a).name || "", due: a.due || null, key: v.key, n: v.n, revised: v.n > 1, isNew: false, still: v.film.stills[0] ? `/api/creator/films/${v.film.id}/still/0` : null, photo: facePhoto(t) });
+      items.push({ id: `vid_${v.run}`, kind: "video", campaign: campaignName(a), brand: brandOf(a).name || "", due: a.due || null, key: v.key, n: v.n, revised: v.n > 1, isNew: false, still: v.film.stills[0] ? `/api/creator/films/${v.film.id}/still/0` : null, photo: herPhoto(t) });
   }
   return items.sort((x, y) => (x.due || "9999").localeCompare(y.due || "9999"));
 }
