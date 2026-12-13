@@ -288,6 +288,7 @@ export function problems(L, spec) {
 }
 const ADDRESS = "POST https://openrouter.ai/api/v1/videos";
 const addressOf = (model) => (providerOf(model) === "higgsfield" ? `POST ${hf.ORIGIN}/${hf.SEEDANCE_25.endpoint}` : ADDRESS);
+const HF_AUD = "nodd-audio:"; // the same for a voice-first dialogue track (WAV; Higgsfield uploads take audio/wav only)
 const HF_PIC = "nodd-picture:"; // in the body the code is made from, each picture is its JPEG's sha256; the URL is filled in at send time
 /**
  * The exact JSON body, and a record of it with each picture replaced by its name, size and sha256.
@@ -301,11 +302,13 @@ async function buildBody(m, spec) {
       const j = await jpegFor(p.image_id, "higgsfield");
       pics.push({ image_id: j.img.id, image_sha256: j.img.sha256, name: p.name || j.img.id, jpeg_sha256: j.jpeg.sha256, bytes: j.jpeg.bytes, talent_id: j.t?.id || null });
     }
+    const voice = (spec.hf_audios || []).map((a) => { audioRefFile(a.audio_id); return a; }); // voice first: the talent's dialogue track, hash-checked
     let body;
-    try { body = hf.seedanceBody({ prompt: spec.prompt, imageUrls: pics.map((p) => `${HF_PIC}${p.jpeg_sha256}`), duration: spec.duration, resolution: spec.resolution, aspect_ratio: spec.aspect_ratio, sound: spec.sound }); }
+    try { body = hf.seedanceBody({ prompt: spec.prompt, imageUrls: pics.map((p) => `${HF_PIC}${p.jpeg_sha256}`), audioUrls: voice.map((a) => `${HF_AUD}${a.sha256}`), duration: spec.duration, resolution: spec.resolution, aspect_ratio: spec.aspect_ratio, sound: spec.sound }); }
     catch (e) { throw httpError(400, e.message); }
     const text = JSON.stringify(body);
-    const record = { ...body, image_urls: pics.map((p) => `<${p.name} · image/jpeg q96 · ${p.bytes.toLocaleString("en")} bytes · sha256 ${p.jpeg_sha256} · uploaded to Higgsfield at send time>`) };
+    const record = { ...body, image_urls: pics.map((p) => `<${p.name} · image/jpeg q96 · ${p.bytes.toLocaleString("en")} bytes · sha256 ${p.jpeg_sha256} · uploaded to Higgsfield at send time>`),
+      ...(voice.length ? { audio_urls: voice.map((a) => `<${a.name} · audio/wav · ${a.seconds} s · ${a.bytes.toLocaleString("en")} bytes · sha256 ${a.sha256} · uploaded to Higgsfield at send time>`) } : {}) };
     return { body, text, bodySha: sha256(Buffer.from(text)), keySha: sha256(Buffer.from(text)), record, pics, L };
   }
   const body = { model: m.id, prompt: String(spec.prompt), duration: Number(spec.duration), resolution: spec.resolution, aspect_ratio: spec.aspect_ratio };
@@ -399,6 +402,16 @@ export async function makeCard(input) {
   };
   if ((input.pictures || []).some((p) => p.role && p.role !== "reference")) throw httpError(400, "Pictures go as references only, never as a first or last frame.");
   // docs/craft/video-api.md: no voice files go with a film request any more; lines are repaired afterwards with the talent's own readings.
+  // Voice first (the owner's lip-sync experiment, 2026-12-13): the talent's own dialogue track, read first and placed with the
+  // script's pauses, goes to Higgsfield's Seedance as an audio reference (uploaded to Higgsfield at send time, like the pictures).
+  // Only on a Higgsfield card that asks for it in so many words (voice_first: true), only WAV audio files kept here.
+  if (input.voice_track?.length) {
+    if (input.voice_first !== true || L.provider !== "higgsfield") throw httpError(400, "A dialogue track goes only on a Higgsfield Seedance card made for voice first (voice_first: true).");
+    spec.hf_audios = input.voice_track.map((id) => { const a = one("SELECT * FROM audio_refs WHERE id=?", String(id)); if (!a) throw httpError(400, `No audio ${id}.`);
+      if (!/\.wav$/i.test(a.file)) throw httpError(400, "Higgsfield takes uploaded audio as WAV only (audio/wav)."); audioRefFile(a.id);
+      return { audio_id: a.id, name: a.name, sha256: a.sha256, bytes: a.bytes, seconds: JSON.parse(a.probe || "{}").seconds }; });
+    if (spec.hf_audios.length > 10) throw httpError(400, "At most 10 audio references.");
+  }
   if (spec.audios.length) throw httpError(400, "No voice files go with a film request: the video model made its own voice anyway. The director writes the lines; they're repaired afterwards with the talent's own v4 readings, line by line.");
   const probs = [...problems(L, spec), ...faceProblems(m.id, spec.pictures, input.avatar_ids || [])];
   if (probs.length) throw httpError(400, `Can't make this card: ${probs.join("; ")}.`);
@@ -412,7 +425,7 @@ export async function makeCard(input) {
   if (dup) throw httpError(409, `This exact request, take ${take}, was already bought as ${dup.id}. A second take needs its own number: make the card with take ${take + 1}.`);
   const request = { model: m.id, prompt: spec.prompt, duration: spec.duration, resolution: spec.resolution, aspect_ratio: spec.aspect_ratio, sound: spec.sound,
     ...("generate_audio" in b.body ? { generate_audio: b.body.generate_audio } : {}), ...(spec.seed != null ? { seed: spec.seed } : {}), pictures: b.pics,
-    ...(spec.audios.length ? { audios: spec.audios } : {}) };
+    ...(spec.audios.length ? { audios: spec.audios } : {}), ...(spec.hf_audios?.length ? { hf_audios: spec.hf_audios, voice_first: true } : {}) };
   const code = codeOf(m.id, b.bodySha, max, take);
   const card = {
     id: newId("clip"), mode, status: "card", model: m.id, request: JSON.stringify(request), display: JSON.stringify(b.record, null, 2),
@@ -616,8 +629,19 @@ async function submitClip({ clipId }, job) {
         if (u.sha256 !== p.jpeg_sha256) throw new Error(`upload of ${p.name} doesn't match its hash`);
         urls[p.jpeg_sha256] = u.url;
       }
-      built.text = JSON.stringify({ ...built.body, image_urls: built.body.image_urls.map((x) => urls[x.slice(HF_PIC.length)]) });
-      update("clips", c.id, { uploads: JSON.stringify(built.pics.map((p) => ({ name: p.name, jpeg_sha256: p.jpeg_sha256, url: urls[p.jpeg_sha256] }))) });
+      const aurls = {};
+      for (const a of JSON.parse(c.request).hf_audios || []) { // voice first: the dialogue track, checked against its hash, uploaded the same way
+        const f = audioRefFile(a.audio_id), buf = fs.readFileSync(f.path);
+        if (sha256(buf) !== a.sha256) throw new Error(`audio ${a.name} changed`);
+        setLive(job.id, `uploading ${a.name} to Higgsfield`);
+        const u = await hf.uploadFile(buf, "audio/wav");
+        if (u.sha256 !== a.sha256) throw new Error(`upload of ${a.name} doesn't match its hash`);
+        aurls[a.sha256] = u.url;
+      }
+      built.text = JSON.stringify({ ...built.body, image_urls: built.body.image_urls.map((x) => urls[x.slice(HF_PIC.length)]),
+        ...(built.body.audio_urls ? { audio_urls: built.body.audio_urls.map((x) => aurls[x.slice(HF_AUD.length)]) } : {}) });
+      update("clips", c.id, { uploads: JSON.stringify([...built.pics.map((p) => ({ name: p.name, jpeg_sha256: p.jpeg_sha256, url: urls[p.jpeg_sha256] })),
+        ...Object.entries(aurls).map(([sha, url]) => ({ audio: true, sha256: sha, url }))]) });
       log(c, `${Object.keys(urls).length} picture(s) uploaded to Higgsfield (free)`);
     }
   } catch (e) {

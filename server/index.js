@@ -11,6 +11,7 @@ import "./autoedit.js";
 import "./music.js";
 import "./voice.js";
 import "./linefix.js";
+import "./voicefirst.js";
 import "./imagecards.js";
 import "./pictures.js";
 import "./producer.js";

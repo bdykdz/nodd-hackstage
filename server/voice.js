@@ -274,12 +274,21 @@ export async function readingCard(aid, talent, body) {
   const readings = Math.round(Number(body.readings) || 3);
   if (!(readings >= 1 && readings <= 6)) throw httpError(400, "1 to 6 readings.");
   const voice = await voiceForLine(mode, talent, body.voice_id);
-  const req = { text, model_id: model.id, ...(model.language_code ? { language_code: "ro" } : {}) };
+  // optional voice settings (e.g. speed for a short mouth window: turbo/flash v2.5 and multilingual v2 take 0.7–1.2; v3 takes stability 0, 0.5 or 1)
+  const vs = {};
+  for (const [k, lo, hi] of [["speed", 0.7, 1.2], ["stability", 0, 1], ["similarity_boost", 0, 1], ["style", 0, 1]]) {
+    const v = body.voice_settings?.[k];
+    if (v === undefined || v === null || v === "") continue;
+    if (!(Number(v) >= lo && Number(v) <= hi)) throw httpError(400, `voice_settings.${k} is ${lo} to ${hi}.`);
+    vs[k] = Number(v);
+  }
+  if (vs.speed != null && /^eleven_v[34]/.test(model.id)) throw httpError(400, `${model.id} takes no speed; use eleven_turbo_v2_5 or eleven_flash_v2_5 for a faster reading.`);
+  const req = { text, model_id: model.id, ...(model.language_code ? { language_code: "ro" } : {}), ...(Object.keys(vs).length ? { voice_settings: vs } : {}) };
   const body_text = JSON.stringify(req);
   const each = Math.ceil(chars(text) * model.multiplier);
   const steps = Array.from({ length: readings }, (_, i) => ({ what: "reading", n: i + 1, json: true, path: `/v1/text-to-speech/${voice.id}?output_format=${OUTPUT_FORMAT}`, body_text, credits: each }));
   const max = each * readings;
-  const display = { line: text, speaker: talent ? talent.name : "someone else", voice, model: model.id, multiplier: model.multiplier, readings, chars: chars(text), each, notices,
+  const display = { line: text, speaker: talent ? talent.name : "someone else", voice, model: model.id, ...(Object.keys(vs).length ? { voice_settings: vs } : {}), multiplier: model.multiplier, readings, chars: chars(text), each, notices,
     usd: Math.round(max / 1000 * (PRICE_PER_1K[model.multiplier] ?? 0.08) * 1000) / 1000,
     note: "No seed, so each reading comes out differently. Each request is sent once, in order; nothing is retried." };
   const c = { id: newId("vc"), kind: "reading", mode, status: "card", activation_id: aid, talent_id: talent?.id || null, display: JSON.stringify(display),

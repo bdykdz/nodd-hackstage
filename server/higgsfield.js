@@ -8,7 +8,7 @@
 // - Pictures go by public URL only: POST /files/generate-upload-url -> PUT the bytes to upload_url with upload_headers
 //   (never our credentials there) -> use public_url. asset:// references are rejected.
 // - Seedance 2.5 reference-to-video: POST /bytedance/seedance-2.5/reference-to-video
-//   {prompt, image_urls[<=30], duration 4..30, resolution 480p|720p|1080p, aspect_ratio 16:9|4:3|1:1|3:4|9:16|21:9, generate_audio, bitrate_mode}
+//   {prompt, image_urls[<=30], audio_urls[<=10] (WAV only for uploads: audio/wav), duration 4..30, resolution 480p|720p|1080p, aspect_ratio 16:9|4:3|1:1|3:4|9:16|21:9, generate_audio, bitrate_mode}
 // - Estimate (free): POST /estimate/<endpoint> with the same body. Image models answer {usd}; Seedance answers a rate table
 //   ({type:"description", pricing_description:"Without video input: 480p: $0.1177; 720p: $0.2647; 1080p: $0.6518 ..."}): price = rate x seconds.
 // - Async: submit -> {request_id, status_url}; GET /requests/{id}/status -> queued|in_progress|completed|failed|nsfw|canceled,
@@ -68,7 +68,7 @@ export async function uploadFile(buf, contentType = "image/jpeg", { fetchImpl = 
  * The exact Seedance 2.5 body. `imageUrls` must already be Higgsfield public URLs, in the director's order (Image 1 first).
  * Throws on anything outside the model's limits, so a card never shows a request Higgsfield would reject.
  */
-export function seedanceBody({ prompt, imageUrls = [], duration, resolution = "720p", aspect_ratio = "9:16", sound = true, bitrate_mode }) {
+export function seedanceBody({ prompt, imageUrls = [], audioUrls = [], duration, resolution = "720p", aspect_ratio = "9:16", sound = true, bitrate_mode }) {
   const L = SEEDANCE_25, d = Number(duration);
   if (!String(prompt || "").trim()) throw new Error("The prompt is empty.");
   if (!Number.isInteger(d) || d < L.minS || d > L.maxS) throw new Error(`Seedance takes ${L.minS} to ${L.maxS} whole seconds, not ${duration}.`);
@@ -76,7 +76,8 @@ export function seedanceBody({ prompt, imageUrls = [], duration, resolution = "7
   if (!L.shapes.includes(aspect_ratio)) throw new Error(`Shape ${aspect_ratio} isn't offered (${L.shapes.join(", ")}).`);
   if (!imageUrls.length) throw new Error("Reference-to-video needs at least one picture.");
   if (imageUrls.length > L.maxImages) throw new Error(`At most ${L.maxImages} pictures.`);
-  const body = { prompt: String(prompt), image_urls: imageUrls, duration: d, resolution, aspect_ratio, generate_audio: sound !== false };
+  if (audioUrls.length > 10) throw new Error("At most 10 audio references.");
+  const body = { prompt: String(prompt), image_urls: imageUrls, ...(audioUrls.length ? { audio_urls: audioUrls } : {}), duration: d, resolution, aspect_ratio, generate_audio: sound !== false };
   if (bitrate_mode) body.bitrate_mode = bitrate_mode;
   return body;
 }
