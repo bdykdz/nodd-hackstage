@@ -306,6 +306,19 @@ try {
     const HF = await import("../server/higgsfield.js");
     check("Higgsfield's Seedance limits: 4 to 30 whole seconds, and at least one picture", (() => { try { HF.seedanceBody({ prompt: "x", imageUrls: [], duration: 4 }); return false; } catch { return true; } })()
       && (() => { try { HF.seedanceBody({ prompt: "x", imageUrls: ["u"], duration: 31 }); return false; } catch { return true; } })());
+    // voice first (the lip-sync experiment): the talent's dialogue track as an audio reference, only on a card made for it
+    const vf = await call("POST", "/api/voice-first/card", { like_clip: acId, track_id: aud.id, prompt: "Audio 1 is his voice.", mode: "test" });
+    const vb = JSON.parse(vf.body.display || "{}");
+    check("voice first: a Seedance card like another, with the dialogue track (WAV) as its audio reference, by hash until it is uploaded to Higgsfield at send time",
+      vf.status === 200 && vf.body.request.voice_first === true && vf.body.request.hf_audios?.[0]?.sha256 === aud.sha256 && /audio\/wav · 4 s .* uploaded to Higgsfield at send time>$/.test(vb.audio_urls?.[0] || "")
+      && vb.image_urls.length === 1 && vf.body.request.duration === 4, JSON.stringify(vf.body).slice(0, 400));
+    await call("POST", `/api/clips/${vf.body.id}/withdraw`);
+    const CL = await import("../server/clips.js");
+    const vfErr = await CL.makeCard({ mode: "test", model: "bytedance/seedance-2.5", prompt: "x", duration: 4, resolution: "480p", aspect_ratio: "9:16", pictures: [{ image_id: good.image }], voice_track: [aud.id] }).then(() => null, (e) => e.message);
+    check("…and no audio reference without voice_first (no voice files go with an ordinary film request), nor more than 10", /voice first/.test(vfErr || "")
+      && (() => { try { HF.seedanceBody({ prompt: "x", imageUrls: ["u"], audioUrls: Array(11).fill("a"), duration: 4 }); return false; } catch { return true; } })(), vfErr);
+    const approveBy = await call("POST", "/api/voice-first/approve", { kind: "clip", id: vf.body.id, code: vf.body.approval_code });
+    check("an approval made for someone must say whose it is", approveBy.status === 400 && /whose/.test(approveBy.body.error));
   }
   const off = await scripted(full, "resolution: 720p\n", { seq: 1, issues: [] }); // as if already told once: it hands over
   const offCard = (await call("GET", "/api/clips")).body.test.find((x) => x.id === off.c.extra.handed?.cards?.[0]);
