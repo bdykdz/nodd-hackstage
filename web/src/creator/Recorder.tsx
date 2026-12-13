@@ -1,5 +1,5 @@
 // Her voice recording, in the browser (C1.12): a Romanian text to read aloud, a visible timer up to 2:00 (it stops by
-// itself there), a live level, play back, record again, and upload. MediaRecorder: audio/mp4 on iPhone (Safari 14.3+),
+// itself there; at least 0:10), a live level, play back, record again, and upload. Or a file she already has (UploadVoice). MediaRecorder: audio/mp4 on iPhone (Safari 14.3+),
 // audio/webm elsewhere; the server keeps it as mp3.
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -9,7 +9,9 @@ import { useT } from "../i18n";
 import { Spinner } from "../components/Spinner";
 import { READ_TEXT_RO } from "./readText";
 
-export const TARGET_S = 120, MIN_S = 60;
+// ElevenLabs' instant clone takes at least 10 seconds; 1–2 minutes is what they recommend, past 3 minutes adds little
+// (the server keeps the first 3 minutes). So 2:00 is asked for, and 0:10 is the least that's taken.
+export const TARGET_S = 120, MIN_S = 10, GOOD_S = 60, KEEP_S = 180;
 const MIMES = ["audio/mp4", "audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus"];
 export const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
@@ -24,7 +26,7 @@ export function Bars({ levels, n = 40, color = "currentColor", played = -1 }: { 
 }
 
 type Phase = "idle" | "asking" | "recording" | "recorded" | "uploading" | "error";
-export function Recorder({ open, onClose, onDone }: { open: boolean; onClose: () => void; onDone: (s: Setup) => void }) {
+export function Recorder({ open, onClose, onDone, onUpload }: { open: boolean; onClose: () => void; onDone: (s: Setup) => void; onUpload?: () => void }) {
   const { t, te } = useT();
   const [phase, setPhase] = useState<Phase>("idle"), [secs, setSecs] = useState(0), [levels, setLevels] = useState<number[]>([]);
   const [err, setErr] = useState<string | null>(null), [blob, setBlob] = useState<Blob | null>(null), [prog, setProg] = useState(0), [playing, setPlaying] = useState(false), [played, setPlayed] = useState(0);
@@ -121,8 +123,9 @@ export function Recorder({ open, onClose, onDone }: { open: boolean; onClose: ()
         <div className="h-1.5 overflow-hidden rounded-full bg-surface-sunk"><div className="h-full rounded-full" style={{ width: `${Math.min(100, secs / TARGET_S * 100)}%`, background: phase === "recording" ? "var(--expired)" : "var(--accent)" }} /></div>
         {err && <p className="body-s m-0 font-semibold text-expired" role="alert">{err}</p>}
         {(phase === "idle" || phase === "error" || phase === "asking") && <button className="nd-btn nd-btn--primary nd-btn--block c-btn" onClick={start} disabled={phase === "asking"}>{phase === "asking" ? <Spinner /> : <Microphone weight="fill" />}{t("c.rec.start")}</button>}
+        {(phase === "idle" || phase === "error") && onUpload && <button type="button" className="caption cursor-pointer border-0 bg-transparent p-0 text-center font-semibold text-ink underline" onClick={() => { onClose(); onUpload(); }}>{t("c.up.instead")}</button>}
         {phase === "recording" && <>
-          <p className="caption m-0 text-center text-ink-muted">{left > 0 ? t("c.rec.keepGoing", { s: clock(left) }) : t("c.rec.enough")}</p>
+          <p className="caption m-0 text-center text-ink-muted">{left > 0 ? t("c.rec.keepGoing", { s: clock(left) }) : secs < GOOD_S ? t("c.rec.better") : t("c.rec.enough")}</p>
           <button className="nd-btn nd-btn--block c-btn" style={{ background: "var(--ink)", color: "var(--ink-inverse)" }} onClick={stop} disabled={left > 0}><Stop weight="fill" />{t("c.rec.stop")}</button>
         </>}
         {(phase === "recorded" || phase === "uploading") && <>

@@ -12,7 +12,7 @@ import { Stage } from "../Stage";
 
 export function Meet() {
   const { t } = useT(), nav = useNavigate(), qc = useQueryClient(), me = useCMe(), reduce = useReducedMotion();
-  const q = useQuery({ queryKey: ["twin"], queryFn: () => capi<Twin>("GET", "/twin") });
+  const q = useQuery({ queryKey: ["twin"], queryFn: () => capi<Twin>("GET", "/twin"), refetchInterval: (x) => (x.state.data?.voice?.state === "making" || x.state.data?.sample?.state === "making" ? 5000 : false) });
   const [unlocked, setUnlocked] = useState(false);
   useEffect(() => { const id = setTimeout(() => setUnlocked(true), reduce ? 300 : 1800); return () => clearTimeout(id); }, [reduce]);
   const go = async () => {
@@ -38,7 +38,7 @@ export function Meet() {
   }
   return (
     <div className="nd c-app c-dark flex min-h-dvh flex-col" style={{ background: "#0B0C0E" }}>
-      <Stage sheet={d.sheet} alt={t("c.tw.alt", { name: d.name })} recording={d.recording?.url}>
+      <Stage sheet={d.sheet} alt={t("c.tw.alt", { name: d.name })} recording={d.recording?.url} sample={d.sample?.url}>
         <div className="c-pad pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between" style={{ paddingTop: "calc(env(safe-area-inset-top) + 40px)" }}>
           <div><span className="overline" style={{ color: "#3A3B40" }}>{t("c.mt.over")}</span><h1 className="display-m m-0 mt-1" style={{ color: "#111214" }}>{t("c.mt.title")}</h1></div>
           <img src="/c/assets/nodd-symbol.svg" alt="nodd" className="h-8 w-8" />

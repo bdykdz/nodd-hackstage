@@ -64,10 +64,18 @@ export const creatorEn: Dict = {
   "c.ph.retake": "Retake photo", "c.ph.chooseAnother": "Choose another photo", "c.ph.remove": "Remove this outfit",
   "c.ph.nameTitle": "Name this look", "c.ph.nameLabel": "Look name", "c.ph.namePh": "White tee", "c.ph.addLook": "Add look",
   "c.ph.record": "Record your voice", "c.ph.recordSub": "Read a short text out loud · about 2 minutes", "c.ph.voiceDone": "Your voice · {len}",
-  "c.rec.title": "Record your voice", "c.rec.how": "Read the Romanian text below out loud, in your normal voice, somewhere quiet. About 2 minutes: it stops by itself at 2:00, and you don't have to finish the text.",
+  "c.rec.title": "Record your voice", "c.rec.how": "Read the Romanian text below out loud, in your normal voice, somewhere quiet. Two minutes makes the best voice (at least 10 seconds): it stops by itself at 2:00, and you don't have to finish the text.",
   "c.rec.noMic": "This browser can't record here. Open Nodd in Safari (iPhone) or Chrome (Android) and try again.",
   "c.rec.denied": "Nodd isn't allowed to use the microphone. Allow it in your browser's settings, then try again.",
   "c.rec.start": "Start recording", "c.rec.keepGoing": "Keep reading: at least {s} more", "c.rec.enough": "That's enough. Keep going to 2:00, or stop.",
+  "c.rec.better": "Enough to work. Keep reading: 1 to 2 minutes makes a much better voice.",
+  "c.up.instead": "I already have a recording", "c.up.have": "I already have a recording", "c.up.haveSub": "A voice memo, an audio file or a video of you talking",
+  "c.up.title": "Your recording", "c.up.another": "Choose another", "c.up.video": "video: we'll use only the sound",
+  "c.up.big": "That file is over {mb} MB. Pick a shorter one, or just the sound (a voice memo).", "c.up.short": "This one is {len}. We need at least {min} seconds of your voice; about 2 minutes is best.",
+  "c.up.long": "This one is {len}. We'll keep the first {keep}: more than 3 minutes doesn't make the voice better.", "c.up.cantPlay": "This browser can't play the file here. We'll check it when you send it.",
+  "c.up.check": "Listen to it first, to be sure it's your voice.", "c.up.tip": "About 2 minutes of you talking is best; at least 10 seconds. Only you, no music.",
+  "c.up.done": "Your recording · {len} · from a file", "c.up.trimmed": "Your file was {len}; we kept the first {keep}.",
+  "c.ph.voiceShortish": "Short, but it works. About 2 minutes makes a better voice: record again if you can.",
   "c.rec.stop": "Stop", "c.rec.listen": "Listen", "c.rec.pause": "Pause", "c.rec.again": "Record again", "c.rec.use": "Use this recording", "c.rec.uploading": "Uploading {p}%",
   // C1.13–C1.15 notifications
   "c.no.title": "Know the moment your twin is ready", "c.no.sub": "Making your twin takes a few minutes. We'll tell you when it's done, and whenever something waits for your yes.",
@@ -92,6 +100,7 @@ export const creatorEn: Dict = {
   "c.mt.only": "Made from your photos and voice, nothing else", "c.mt.off": "Only you can switch it off",
   "c.mt.looks": { one: "Your look", other: "Your {n} looks" }, "c.mt.rules": "Set my rules", "c.mt.toTwin": "Go to My twin",
   "c.st.hear": "Tap to hear your voice", "c.st.playing": "Your recording", "c.st.whole": "Whole sheet", "c.st.close": "Close",
+  "c.st.playingTwin": "Your twin's voice",
 
   "c.ap.title": "Approvals", "c.ap.sub": { one: "{n} waiting · soonest deadline first", other: "{n} waiting · soonest deadline first" },
   "c.ap.kind.invite": "Invite", "c.ap.kind.scripts": "Scripts", "c.ap.kind.video": "Video",
@@ -121,6 +130,7 @@ export const creatorEn: Dict = {
   "c.tw.look": "Your twin", "c.tw.lookSub": "One picture for now · looks come later", "c.tw.consent": "Your consent",
   "c.tw.lookOf": "Look {i} of {n} · your outfits", "c.tw.voice": "Your voice", "c.tw.voiceReady": "Ready: your twin speaks with it", "c.tw.voiceMaking": "Your voice is being made from your recording…",
   "c.tw.voiceGiven": "Your recording", "c.tw.listen": "Listen",
+  "c.tw.voiceSample": "Ready: listen to your twin say hello", "c.tw.sampleMaking": "Ready. A first line in your voice is on its way…",
 
   "c.mc.title": "Your consent", "c.mc.given": "Given on {date}", "c.mc.how": "By holding to agree, at {time}, in this app",
   "c.mc.none": "You haven't given consent in the app yet.", "c.mc.promises": "What you agreed to", "c.mc.keeps": "What Nodd keeps",
@@ -148,7 +158,9 @@ export const creatorEn: Dict = {
   "c.err.noCreatorApp": "This creator doesn't use the creator app.", "c.err.answerAll": "Approve every script first.", "c.err.alreadySent": "Already sent.",
   "c.err.tooBig": "That file is too big.", "c.err.consentFirst": "Give your consent first.", "c.err.setupDone": "Your twin is already being made from your photos.",
   "c.err.slot": "No such photo.", "c.err.looksMax": "At most {n} outfits.", "c.err.notPhoto": "That isn't a photo we can use (PNG, JPEG or WebP).",
-  "c.err.notAudio": "That recording doesn't play. Record again.", "c.err.voiceShort": "Record at least {s} seconds.", "c.err.voiceLong": "That recording is too long. Keep it to about 2 minutes.",
+  "c.err.notAudio": "That recording doesn't play. Record again.", "c.err.voiceShort": "At least {s} seconds of your voice, please. About 2 minutes makes the best voice.", "c.err.voiceLong": "That recording is too long. Keep it to about 2 minutes.",
+  "c.err.notAudioFile": "We couldn't find any sound in that file. Try another one.", "c.err.voiceQuiet": "We can barely hear you in that one. Somewhere quiet, phone close to your mouth, and try again.",
+  "c.err.voiceTooBig": "That file is too big (at most {mb} MB). Pick a shorter one, or just the sound.",
   "c.err.missing": "Some photos or your voice are still missing.",
 
   // ----- what the agency sees -----
@@ -163,6 +175,9 @@ export const creatorEn: Dict = {
   "ob.twin.ready": "Ready (the character sheet below)", "ob.twin.working": "Being made: {pct}%", "ob.twin.failed": "Couldn't be made by itself: {why}", "ob.twin.notStarted": "their consent must name Claude (Anthropic) and Codex (OpenAI), or a twin already exists", "ob.twin.waiting": "Not started",
   "ob.voice.done": "Made by itself from their recording ({name}): readings of their lines use it", "ob.voice.making": "Being made from their recording (instant clone, 0 credits)…",
   "ob.voice.failed": "Couldn't be made by itself: {why}", "ob.voice.none": "Not started (their consent must name ElevenLabs)",
+  "ob.rec.recorded": "Recorded in the app", "ob.rec.upload": "A file they already had", "ob.rec.trimmed": "the file was {len} s; the first 3 minutes kept",
+  "ob.sample": "Sample in their voice", "ob.sample.what": "Made by itself once the voice was ready: one ~100-character reading (eleven_v4), counted against the character allowance",
+  "ob.sample.making": "Being made…", "ob.sample.failed": "Not made: {why}",
   // 2.07 / 2.03 the invite to join
   "ci.title": "Invite to Nodd", "ci.lead": "{first} gets this message at {email}, with a personal link to set up their twin on their phone.",
   "ci.onPhone": "What {first} does on their phone",

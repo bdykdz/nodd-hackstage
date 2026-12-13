@@ -38,7 +38,7 @@ export function capiUpload<T>(path: string, blob: Blob, onProgress?: (p: number)
 export type Photo = { id: string; image: string; url: string; name: string | null };
 export type StepState = "waiting" | "working" | "done" | "failed";
 export type Progress = { ready: boolean; face: StepState; voice: StepState; sheet: StepState; drawn: number; of: number; percent: number; minutesLeft: number; twinWhy: string | null; voiceWhy: string | null };
-export type Setup = { face: { front: Photo | null; left: Photo | null; right: Photo | null }; looks: Photo[]; voice: { id: string; url: string; seconds: number | null } | null;
+export type Setup = { face: { front: Photo | null; left: Photo | null; right: Photo | null }; looks: Photo[]; voice: { id: string; url: string; seconds: number | null; from: "recorded" | "upload"; trimmedFrom: number | null } | null;
   done: string | null; notify: string | null; progress?: Progress };
 export type InviteInfo = { name: string; email: string; by: string; agency: string | null };
 export type QItem = { id: string; kind: "invite" | "scripts" | "video"; campaign: string; brand: string; due: string | null; placement?: string; isNew: boolean; revised: boolean;
@@ -55,6 +55,7 @@ export type Item = InviteItem | ScriptsItem | VideoItem;
 export type Rules = { categories: { key: string; refused: boolean; at: string | null }[]; other: { kind: string; text: string }[]; limit: number | null;
   exclusive: { brand: string | null; category: string | null; until: string | null }[]; done: boolean };
 export type Twin = { name: string; sheet: string | null; looks: Photo[]; front: string | null; recording: { url: string; seconds: number | null } | null; progress: Progress | null;
+  sample: { state: "making" | "done" | "failed"; url: string | null; seconds: number | null } | null;
   voice: { state: "making" | "done" | "failed"; why: string | null } | null; madeThisWeek: number };
 export type MyConsent = { consent: { at: string; method: string; promises: string[] } | null; photos: number; recordings: number };
 export type Usage = { limit: number | null; month: number; reset: string; videos: { brand: string; campaign: string; key: string; placement: string; at: string }[] };

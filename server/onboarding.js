@@ -17,7 +17,7 @@ import { E } from "./i18n.js";
 import { checkImage, storeImage } from "./media.js";
 import { consentsOf, readiness } from "./talents.js";
 import { autoTwinOf, startAutoTwin } from "./autotwin.js";
-import { autoVoice, autoVoiceOf, voiceOf } from "./voice.js";
+import { autoVoice, autoVoiceOf, voiceOf, voiceSampleOf } from "./voice.js";
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS creator_uploads( -- what the creator gave in the app: a photo in a slot, or her recording; removed = replaced or taken out
@@ -30,7 +30,11 @@ addColumn("talents", "notify_choice", "TEXT");   // granted | denied | unsupport
 addColumn("talents", "met_at", "TEXT");          // she saw the reveal (C1.18)
 
 export const FACE = ["face_front", "face_left", "face_right"];
-const MAX_LOOKS = 6, MIN_VOICE_S = 30, MAX_VOICE_S = 200;
+// ElevenLabs' instant voice clone (their docs, read 2026-12-13): each file at least 5 seconds and at least 10 seconds in
+// all; 1–2 minutes of good audio recommended; more than 3 minutes adds little and can make the clone less stable. So: at
+// least 10 seconds here (her one file), 2 minutes asked for, and anything past 3 minutes cut off (the first 3 minutes kept).
+export const MIN_VOICE_S = 10, KEEP_VOICE_S = 180;
+const MAX_LOOKS = 6, MAX_RECORDING = 40 * 1024 * 1024, MAX_UPLOAD = 100 * 1024 * 1024; // a recording made here; a file she already has (Cloudflare takes at most 100 MB a request)
 const AUDIO_DIR = path.join(DATA, "media", "audio");
 fs.mkdirSync(AUDIO_DIR, { recursive: true });
 const sha256 = (b) => crypto.createHash("sha256").update(b).digest("hex");
@@ -41,9 +45,29 @@ async function readRaw(req, max) {
   for await (const c of req) { size += c.length; if (size > max) throw E(413, "c.err.tooBig", {}, "That file is too big."); chunks.push(c); }
   return Buffer.concat(chunks);
 }
+/** The request body straight to a file (an uploaded video can be hundreds of MB). */
+async function readToFile(req, file, max) {
+  const out = fs.createWriteStream(file, { flags: "wx" }); let size = 0;
+  try {
+    for await (const c of req) {
+      size += c.length;
+      if (size > max) throw E(413, "c.err.voiceTooBig", { mb: Math.round(max / 1024 / 1024) }, `That file is too big (at most ${Math.round(max / 1024 / 1024)} MB).`);
+      if (!out.write(c)) await new Promise((r) => out.once("drain", r));
+    }
+  } catch (e) { out.destroy(); fs.rmSync(file, { force: true }); throw e; }
+  await new Promise((r, j) => out.end((e) => (e ? j(e) : r())));
+  return size;
+}
+/** Loudness of a sound file (dB): { mean, max }, or null if ffmpeg can't tell. */
+const levelOf = (p) => new Promise((res) => execFile("ffmpeg", ["-hide_banner", "-nostats", "-i", p, "-af", "volumedetect", "-f", "null", "-"], { timeout: 120000 }, (e, _o, err) => {
+  const s = String(err || ""), num = (k) => { const m = s.match(new RegExp(`${k}:\\s*(-?[\\d.]+|-inf) dB`)); return m ? (m[1] === "-inf" ? -Infinity : Number(m[1])) : null; };
+  const mean = num("mean_volume"), max = num("max_volume");
+  res(mean == null && max == null ? null : { mean, max });
+}));
 const ff = (args) => new Promise((res, rej) => execFile("ffmpeg", ["-v", "error", "-y", ...args], { timeout: 120000 }, (e, _o, err) => (e ? rej(new Error(String(err || e.message).slice(-300))) : res())));
 const probeSeconds = (p) => new Promise((res) => execFile("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", p], { timeout: 30000 }, (e, out) => res(e ? null : Number(String(out).trim()) || null)));
 
+const voiceRef = (id, url, pr) => ({ id, url, seconds: pr.seconds ?? null, from: pr.from || "recorded", trimmedFrom: pr.trimmed_from ?? null });
 /** Her photos and recording as the creator app shows them (her own media routes). */
 export function setupView(t) {
   const ups = live(t.id);
@@ -53,7 +77,7 @@ export function setupView(t) {
   return {
     face: Object.fromEntries(FACE.map((s) => [s.slice(5), photo(ups.find((u) => u.slot === s))])),
     looks: ups.filter((u) => u.slot === "look").map(photo),
-    voice: a ? { id: rec.id, url: "/api/creator/recording", seconds: JSON.parse(a.probe || "{}").seconds ?? null } : null,
+    voice: a ? voiceRef(rec.id, "/api/creator/recording", JSON.parse(a.probe || "{}")) : null,
     done: t.photos_done_at || null, notify: t.notify_choice || null,
   };
 }
@@ -97,6 +121,11 @@ export async function setupApi(req, t, M, p, body, url, hold) {
     if (sha256(fs.readFileSync(f)) !== a.sha256) throw E(409, "c.err.noFile", {}, "That recording changed since it was stored.");
     return { __file: { path: f, mime: "audio/mpeg" } };
   }
+  if (p === "/voice-sample" && M === "GET") { // the short line made in her new voice (voice.js autoSample)
+    const a = one("SELECT * FROM audio_refs WHERE id=?", voiceSampleOf(t.id) || "");
+    if (!a) throw E(404, "c.err.noFile", {}, "Not made yet.");
+    return { __file: { path: path.join(AUDIO_DIR, a.file), mime: "audio/mpeg" } };
+  }
   if (!hold && p.startsWith("/setup")) throw E(403, "c.err.consentFirst", {}, "Give your consent first.");
   if (p === "/setup/photo" && M === "POST") { // raw bytes (JPEG made on her phone), one slot
     if (t.photos_done_at) throw E(409, "c.err.setupDone", {}, "Your twin is already being made from your photos.");
@@ -122,26 +151,40 @@ export async function setupApi(req, t, M, p, body, url, hold) {
     update("creator_uploads", u.id, { removed_at: now() });
     return setupView(t);
   }
-  if (p === "/setup/voice" && M === "POST") { // raw bytes from MediaRecorder (audio/mp4 on iPhone, audio/webm elsewhere), kept as mp3
+  if (p === "/setup/voice" && M === "POST") {
+    // her voice: either recorded here (MediaRecorder: audio/mp4 on iPhone, audio/webm elsewhere) or a file she already had
+    // (?from=upload: m4a, mp3, wav, aac, ogg, webm, or a video with sound, mp4/mov: the sound is taken out). Kept as mp3,
+    // mono 44.1 kHz; the same checks either way: it plays, at least MIN_VOICE_S, not silent; past 3 minutes only the
+    // first 3 minutes are kept (and she's told).
     if (t.photos_done_at) throw E(409, "c.err.setupDone", {}, "Your twin is already being made from your photos.");
-    const buf = await readRaw(req, 40 * 1024 * 1024);
-    if (buf.length < 1000) throw E(400, "c.err.notAudio", {}, "That recording is empty. Record again.");
-    const tmpIn = path.join(AUDIO_DIR, `.in-${newId("t")}`), tmpOut = path.join(AUDIO_DIR, `.out-${newId("t")}.mp3`);
-    fs.writeFileSync(tmpIn, buf);
-    try { await ff(["-i", tmpIn, "-vn", "-ac", "1", "-ar", "44100", "-b:a", "192k", tmpOut]); }
-    catch { fs.rmSync(tmpIn, { force: true }); fs.rmSync(tmpOut, { force: true }); throw E(400, "c.err.notAudio", {}, "That recording doesn't play. Record again."); }
+    const from = url.searchParams.get("from") === "upload" ? "upload" : "recorded";
+    const tmpIn = path.join(AUDIO_DIR, `.in-${newId("t")}`), tmpFull = path.join(AUDIO_DIR, `.full-${newId("t")}.mp3`), tmpOut = path.join(AUDIO_DIR, `.out-${newId("t")}.mp3`);
+    const clean = () => { for (const f of [tmpIn, tmpFull, tmpOut]) fs.rmSync(f, { force: true }); };
+    const size = await readToFile(req, tmpIn, from === "upload" ? MAX_UPLOAD : MAX_RECORDING);
+    const bad = () => (from === "upload" ? E(400, "c.err.notAudioFile", {}, "We couldn't find any sound in that file. Try another one.") : E(400, "c.err.notAudio", {}, "That recording doesn't play. Record again."));
+    if (size < 1000) { clean(); throw bad(); }
+    try { await ff(["-i", tmpIn, "-vn", "-sn", "-dn", "-map", "0:a:0", "-ac", "1", "-ar", "44100", "-b:a", "192k", tmpFull]); }
+    catch { clean(); throw bad(); }
     fs.rmSync(tmpIn, { force: true });
+    const full = await probeSeconds(tmpFull);
+    if (!(full >= MIN_VOICE_S)) { clean(); throw E(400, "c.err.voiceShort", { s: MIN_VOICE_S }, `At least ${MIN_VOICE_S} seconds of your voice, please; about 2 minutes is best.`); }
+    let trimmedFrom = null;
+    if (full > KEEP_VOICE_S + 0.5) {
+      try { await ff(["-i", tmpFull, "-t", String(KEEP_VOICE_S), "-c", "copy", tmpOut]); } catch { clean(); throw bad(); }
+      trimmedFrom = Math.round(full * 10) / 10;
+    } else fs.renameSync(tmpFull, tmpOut);
+    const lv = await levelOf(tmpOut);
+    if (!lv || !(lv.max > -40) || !(lv.mean > -55)) { clean(); throw E(400, "c.err.voiceQuiet", {}, "We can barely hear you in that one. Somewhere quiet, phone close to your mouth, and try again."); }
     const seconds = await probeSeconds(tmpOut);
-    if (!(seconds >= MIN_VOICE_S)) { fs.rmSync(tmpOut, { force: true }); throw E(400, "c.err.voiceShort", { s: MIN_VOICE_S }, `Record at least ${MIN_VOICE_S} seconds.`); }
-    if (seconds > MAX_VOICE_S) { fs.rmSync(tmpOut, { force: true }); throw E(400, "c.err.voiceLong", {}, "That recording is too long. Keep it to about 2 minutes."); }
     const out = fs.readFileSync(tmpOut), sha = sha256(out), file = `${sha}.mp3`, dest = path.join(AUDIO_DIR, file);
-    if (!fs.existsSync(dest)) fs.renameSync(tmpOut, dest); else fs.rmSync(tmpOut, { force: true });
+    if (!fs.existsSync(dest)) fs.renameSync(tmpOut, dest);
+    clean();
     fs.chmodSync(dest, 0o444);
-    const aud = insert("audio_refs", { id: newId("aud"), name: `${t.name.replace(/[^\p{L}\p{N}]+/gu, "-")}-voice-recording.mp3`, file, sha256: sha, bytes: out.length,
-      probe: JSON.stringify({ seconds: Math.round(seconds * 1000) / 1000, codec: "mp3", sample_rate: 44100, channels: 1 }), created_at: now() });
+    const aud = insert("audio_refs", { id: newId("aud"), name: `${t.name.replace(/[^\p{L}\p{N}]+/gu, "-")}-voice-${from === "upload" ? "upload" : "recording"}.mp3`, file, sha256: sha, bytes: out.length,
+      probe: JSON.stringify({ seconds: Math.round(seconds * 1000) / 1000, codec: "mp3", sample_rate: 44100, channels: 1, from, trimmed_from: trimmedFrom, level: lv }), created_at: now() });
     db.prepare("UPDATE creator_uploads SET removed_at=? WHERE talent_id=? AND slot='voice' AND removed_at IS NULL").run(now(), t.id);
     insert("creator_uploads", { id: newId("cup"), talent_id: t.id, slot: "voice", audio_id: aud.id, created_at: now() });
-    logEvent(t.id, "voice.recorded", { audio: aud.id, seconds, by: "creator", mime: String(req.headers["content-type"] || "") });
+    logEvent(t.id, "voice.recorded", { audio: aud.id, seconds, from, trimmed_from: trimmedFrom, by: "creator", mime: String(req.headers["content-type"] || "") });
     return setupView(t);
   }
   if (p === "/setup/done" && M === "POST") { // C1.12 "Make my twin": her twin and her voice start by themselves, now
@@ -182,9 +225,11 @@ export function onboardingOf(t) {
   const rec = ups.find((u) => u.slot === "voice");
   const a = rec && one("SELECT id, probe FROM audio_refs WHERE id=?", rec.audio_id);
   const hold = consentsOf(t.id).filter((c) => c.method === "hold" && c.active).at(-1);
+  const vo = autoVoiceOf(t.id);
   return {
+    sample: vo?.sample ? { state: vo.sample.state, why: vo.sample.why, url: vo.sample.audio ? `/audio/${vo.sample.audio}` : null, seconds: vo.sample.seconds ?? null, card: vo.sample.card || null } : null,
     photos: ups.filter((u) => u.image_id).map((u) => ({ slot: u.slot, name: u.name, url: `/media/${u.image_id}` })),
-    recording: a ? { url: `/audio/${a.id}`, seconds: JSON.parse(a.probe || "{}").seconds ?? null } : null,
-    done: t.photos_done_at || null, voice: autoVoiceOf(t.id), progress: progressOf(t), providers: hold?.providers || [],
+    recording: a ? { url: `/audio/${a.id}`, ...(({ seconds, from, trimmed_from }) => ({ seconds: seconds ?? null, from: from || "recorded", trimmedFrom: trimmed_from ?? null }))(JSON.parse(a.probe || "{}")) } : null,
+    done: t.photos_done_at || null, voice: vo, progress: progressOf(t), providers: hold?.providers || [],
   };
 }

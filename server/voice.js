@@ -370,16 +370,50 @@ export async function autoVoice(t, recordingId, consent) {
     return "failed";
   }
 }
-/** Where the automatic voice is: making | done | failed (with why), and the voice made. */
+/** Where the automatic voice is: making | done | failed (with why), the voice made, and the sample in it. */
 export function autoVoiceOf(tid) {
   const st = getSetting(AUTO(tid));
   if (!st) return null;
-  if (st.state === "failed" || !st.card) return { state: st.state, why: st.why || null, at: st.at, recording: st.recording };
+  if (st.state === "failed" || !st.card) return { state: st.state, why: st.why || null, at: st.at, recording: st.recording, sample: null };
   const c = one("SELECT status, error, results FROM voice_cards WHERE id=?", st.card);
   const v = one("SELECT voice_name, voice_id FROM talent_voices WHERE card_id=?", st.card);
   const state = v ? "done" : !c || ["card", "approved", "sending"].includes(c.status) ? "making" : "failed";
-  return { state, why: state === "failed" ? c?.error || c?.status || "no card" : null, at: st.at, recording: st.recording, card: st.card, voice: v ? v.voice_name : null };
+  return { state, why: state === "failed" ? c?.error || c?.status || "no card" : null, at: st.at, recording: st.recording, card: st.card, voice: v ? v.voice_name : null, sample: sampleOf(st) };
 }
+
+/** A short line in her new voice, made by itself right after the voice (the owner, 2026-12-13: "yes to an automatic
+ * sample in her cloned voice"), so "Tap to hear your voice" plays her twin's voice rather than her recording. One reading
+ * of ~100 characters with eleven_v4; it counts against the character allowance like any reading (refused, not sent, if
+ * it would go over). Once per talent: the card is written down before it's approved, so it is never made or sent twice;
+ * an unclear answer counts as used (voice_send). */
+export const SAMPLE_LINE = "Bună! Așa sună vocea mea în Nodd. Seamănă cu mine, nu? Abia aștept să facem împreună primele filme.";
+async function autoSample(tid, voiceCardId) {
+  const st = getSetting(AUTO(tid));
+  if (!st || st.card !== voiceCardId || st.sample) return; // only after her automatic voice, and only once
+  const t = loadTalent(tid);
+  setSetting(AUTO(tid), { ...st, sample: { state: "making", at: now() } });
+  try {
+    const { card } = await readingCard(null, t, { mode: "real", text: SAMPLE_LINE, model_id: "eleven_v4", readings: 1 });
+    setSetting(AUTO(tid), { ...st, sample: { state: "making", card: card.id, at: now() } });
+    await approveVoiceCard(card.id, card.approval_code, "by itself (a short sample in the creator's new voice; the owner allowed it, 2026-12-13)");
+    logEvent(tid, "autovoice.sample", { card: card.id, chars: card.credits_max });
+  } catch (e) {
+    const cur = getSetting(AUTO(tid));
+    setSetting(AUTO(tid), { ...cur, sample: { ...(cur.sample || {}), state: "failed", why: e.message, at: now() } });
+    logEvent(tid, "autovoice.sample_failed", { why: e.message });
+  }
+}
+function sampleOf(st) {
+  const s = st.sample;
+  if (!s) return null;
+  if (!s.card) return { state: s.state, why: s.why || null, audio: null };
+  const c = one("SELECT status, error, results FROM voice_cards WHERE id=?", s.card);
+  const audio = c?.status === "done" ? JSON.parse(c.results || "[]").find((r) => r.audio)?.audio || null : null;
+  const state = audio ? "done" : s.state === "failed" ? "failed" : !c || ["card", "approved", "sending"].includes(c.status) ? "making" : "failed";
+  return { state, why: state === "failed" ? s.why || c?.error || c?.status || null : null, audio, card: s.card, seconds: audio ? JSON.parse(one("SELECT probe FROM audio_refs WHERE id=?", audio)?.probe || "{}").seconds ?? null : null };
+}
+/** The sample's audio file id, once made. */
+export function voiceSampleOf(tid) { const st = getSetting(AUTO(tid)); return st ? sampleOf(st)?.audio || null : null; }
 
 /** A film's own voice, changed into the talent's voice (timing and pauses kept): the film's sound is isolated by
  * ElevenLabs, then the isolated voice goes through the Voice Changer with the talent's voice. Two paid calls, each once.
@@ -578,6 +612,7 @@ registerHandler("voice_send", async ({ cardId }, job) => {
   } else if (measured != null) f.used_note = `test: ${measured} (made-up count)`;
   update("voice_cards", c.id, f);
   log(c, `finished: ${status}${measured != null ? ` · account ${before} → ${after}` : ""}`);
+  if (c.kind === "make_voice" && status === "done" && c.talent_id) await autoSample(c.talent_id, c.id).catch(() => {}); // her automatic voice: the sample, once
   return { status };
 });
 

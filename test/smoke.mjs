@@ -1233,12 +1233,25 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
       const lk = await (await raw("/setup/photo?slot=look&name=White%20tee", png, cC)).json();
       const early = await C("POST", "/setup/done", {}, cC);
       const audio = (secs, file) => { const f = path.join(DATA, file); execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", `sine=frequency=220:duration=${secs}`, "-c:a", "aac", "-f", "mp4", f]); return fs.readFileSync(f); };
-      const short = await raw("/setup/voice", audio(5, "short.m4a"), cC, "audio/mp4");
+      const short = await raw("/setup/voice", audio(9, "short.m4a"), cC, "audio/mp4"), shortJ = await short.json();
+      // a file she already has (C1.12 "I already have a recording"): a video with sound (only the sound is kept, past 3 minutes cut to the first 3),
+      // a video without sound and a silent file are refused
+      const media = (file, args) => { const f = path.join(DATA, file); execFileSync("ffmpeg", ["-v", "error", "-y", ...args, f]); return fs.readFileSync(f); };
+      const vid = media("talk.mp4", ["-f", "lavfi", "-i", "color=c=black:s=64x64:r=5:d=200", "-f", "lavfi", "-i", "sine=frequency=200:duration=200", "-shortest", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-pix_fmt", "yuv420p"]);
+      const upVid = await raw("/setup/voice?from=upload", vid, cC, "video/mp4"), upVidJ = await upVid.json();
+      const mute = await (await raw("/setup/voice?from=upload", media("mute.mov", ["-f", "lavfi", "-i", "color=c=black:s=64x64:r=5:d=20", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-f", "mov"]), cC, "video/quicktime")).json();
+      const quiet = await (await raw("/setup/voice?from=upload", media("quiet.m4a", ["-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono", "-t", "20", "-c:a", "aac", "-f", "mp4"]), cC, "audio/mp4")).json();
+      const upAud = await raw("/setup/voice?from=upload", media("memo.mp3", ["-f", "lavfi", "-i", "sine=frequency=240:duration=15", "-c:a", "libmp3lame"]), cC, "audio/mpeg"), upAudJ = await upAud.json();
+      check("C1.12 a file she already has: a video's sound is taken out (mp4, 3:20 → the first 3:00 kept, and she's told); a video without sound and a silent file are refused; under 10 seconds (ElevenLabs' least) is refused",
+        upVid.status === 200 && upVidJ.voice?.from === "upload" && Math.abs(upVidJ.voice.seconds - 180) < 1 && Math.abs(upVidJ.voice.trimmedFrom - 200) < 1
+        && mute.key === "c.err.notAudioFile" && quiet.key === "c.err.voiceQuiet" && short.status === 400 && shortJ.key === "c.err.voiceShort" && shortJ.vars?.s === 10 && upAud.status === 200 && upAudJ.voice?.from === "upload" && upAudJ.voice.trimmedFrom === null && Math.abs(upAudJ.voice.seconds - 15) < 1,
+        JSON.stringify({ v: upVidJ.voice, mute: mute.key, quiet: quiet.key, short: shortJ }));
       const rec = await (await raw("/setup/voice", audio(40, "rec.m4a"), cC, "audio/mp4")).json();
       const recFile = await C("GET", "/recording", null, cC);
       check("C1.12: the recording (audio/mp4, as an iPhone records it) is kept as mp3 under her name; too short is refused; she can play it back; 'Make my twin' waits for all three faces, an outfit and the voice",
         lk.looks.length === 1 && lk.looks[0].name === "White tee" && early.status === 400 && (await early.json()).key === "c.err.missing" && short.status === 400
-        && rec.voice?.seconds >= 39 && recFile.status === 200 && recFile.headers.get("content-type") === "audio/mpeg", JSON.stringify({ rec, short: short.status }));
+        && rec.voice?.seconds >= 39 && rec.voice.from === "recorded" && rec.voice.trimmedFrom === null && recFile.status === 200 && recFile.headers.get("content-type") === "audio/mpeg", JSON.stringify({ rec, short: short.status }));
+      await call("PUT", "/api/voice/allowance", { chars: 1000000 }); // the sample in her new voice counts against it like any reading
       const atBefore = tdb.prepare("SELECT value FROM settings WHERE key=?").get(`autotwin:${cc.id}`);
       const done = await (await C("POST", "/setup/done", {}, cC)).json();
       const atAfter = JSON.parse(tdb.prepare("SELECT value FROM settings WHERE key=?").get(`autotwin:${cc.id}`)?.value || "null");
@@ -1254,6 +1267,18 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
         done.voice === "started" && tv?.how === "made" && tv.consent_id === holdC.id && tv.ads_allowed === 1 && /the creator, in the Nodd app/.test(tv.confirmed_by) && tv.real_person === 1
         && vcard.mode === "real" && vcard.credits_max === 0 && !JSON.parse(vcard.request).steps.some((x) => x.what === "isolate") && vcard.status === "done"
         && agencyVoice.problem === null && agencyVoice.voice?.voice_id === tv.voice_id, JSON.stringify({ tv, vcard: vcard && { s: vcard.status, m: vcard.credits_max }, p: agencyVoice.problem }));
+      // the sample: one short reading in her new voice, made by itself once the voice is ready (eleven_v4, sent once), played on "Tap to hear your voice"
+      let smp = null;
+      for (let i = 0; i < 60; i++) { smp = JSON.parse(tdb.prepare("SELECT value FROM settings WHERE key=?").get(`autovoice:${cc.id}`)?.value || "null")?.sample; const st = smp?.card && tdb.prepare("SELECT status FROM voice_cards WHERE id=?").get(smp.card)?.status; if (st && !["card", "approved", "sending"].includes(st)) break; await new Promise((res) => setTimeout(res, 250)); }
+      const scard = smp?.card && tdb.prepare("SELECT * FROM voice_cards WHERE id=?").get(smp.card);
+      const sreq = scard && JSON.parse(scard.request), sbody = sreq && JSON.parse(sreq.steps[0].body_text);
+      const twinC = await (await C("GET", "/twin", null, cC)).json();
+      const sFile = await C("GET", "/voice-sample", null, cC), sOther = await C("GET", "/voice-sample", null, cB);
+      check("…then a short sample in her new voice, by itself: one reading (~100 characters, eleven_v4, her voice), counted like any reading; she can play it, nobody else can",
+        scard?.kind === "reading" && scard.mode === "real" && scard.status === "done" && sreq.steps.length === 1 && sbody.model_id === "eleven_v4" && sreq.voice_id === tv.voice_id
+        && scard.credits_max >= 80 && scard.credits_max <= 120 && scard.approved_at && twinC.sample?.state === "done" && twinC.sample.url === "/api/creator/voice-sample"
+        && sFile.status === 200 && sFile.headers.get("content-type") === "audio/mpeg" && (await sFile.arrayBuffer()).byteLength > 1000 && sOther.status === 404,
+        JSON.stringify({ smp, s: scard?.status, max: scard?.credits_max, twin: twinC.sample, f: sFile.status, o: sOther.status }));
       const again = await (await C("POST", "/setup/done", {}, cC)).json();
       const noMore = await raw("/setup/photo?slot=look", png, cC);
       await C("POST", "/setup/notify", { choice: "denied" }, cC);
@@ -1262,7 +1287,8 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
       check("once per talent: 'Make my twin' again starts nothing new, photos are closed; after the notifications answer she goes on; the agency's creator page shows her photos, recording, twin and voice",
         again.twin === "already" && again.voice === "already" && noMore.status === 409 && ["preparing", "rules", "meet"].includes(meC.step) && meC.photosDone
         && page.onboarding?.photos.length === 4 && page.onboarding.recording?.url.startsWith("/audio/") && page.onboarding.voice?.state === "done" && page.onboarding.progress.voice === "done"
-        && page.setup && tdb.prepare("SELECT COUNT(*) n FROM voice_cards WHERE talent_id=?").get(cc.id).n === 1, JSON.stringify({ again, meC, ob: page.onboarding }).slice(0, 600));
+        && page.onboarding.sample?.state === "done" && page.onboarding.sample.url?.startsWith("/audio/") && (await fetch(`${B}${page.onboarding.sample.url}`, { headers: { cookie } })).status === 200
+        && page.setup && tdb.prepare("SELECT COUNT(*) n FROM voice_cards WHERE talent_id=?").get(cc.id).n === 2, JSON.stringify({ again, meC, ob: page.onboarding }).slice(0, 600));
 
       // her files only: another creator's picture and films not sent to her are refused; the app is served at /c
       const otherPic = await C("GET", `/media/${imgB.id}`, null, cA), film = await C("GET", "/films/exp_000000000000", null, cA);

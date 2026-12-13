@@ -168,9 +168,12 @@ function Onboarding({ o }: { o: NonNullable<CreatorPage["onboarding"]> }) {
         ))}
       </div>}
       <Facts rows={[
-        [t("ob.recording"), o.recording ? <audio controls preload="none" src={o.recording.url} className="h-9 w-full max-w-[320px]" /> : "—"],
+        [t("ob.recording"), o.recording ? <span className="flex flex-col gap-1"><audio controls preload="none" src={o.recording.url} className="h-9 w-full max-w-[320px]" />
+          <span className="caption text-ink-muted">{t(o.recording.from === "upload" ? "ob.rec.upload" : "ob.rec.recorded")}{o.recording.trimmedFrom != null ? ` · ${t("ob.rec.trimmed", { len: Math.round(o.recording.trimmedFrom) })}` : ""}</span></span> : "—"],
         [t("ob.twin"), <span className={failed ? "text-changes" : ""}>{twin}</span>],
         [t("ob.voice"), <span className={v?.state === "failed" ? "text-changes" : ""}>{voice}</span>],
+        ...(o.sample ? [[t("ob.sample"), o.sample.url ? <span className="flex flex-col gap-1"><audio controls preload="none" src={o.sample.url} className="h-9 w-full max-w-[320px]" /><span className="caption text-ink-muted">{t("ob.sample.what")}</span></span>
+          : <span className={o.sample.state === "failed" ? "text-changes" : ""}>{o.sample.state === "failed" ? t("ob.sample.failed", { why: o.sample.why || "—" }) : t("ob.sample.making")}</span>] as [string, React.ReactNode]] : []),
       ]} />
     </div>
   );
