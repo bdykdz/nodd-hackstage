@@ -12,6 +12,7 @@ import { MakingCard, MakingMedia } from "./VideoMaking";
 import { Spinner } from "./Spinner";
 import { ScriptText } from "./ScriptText";
 import { CriticNotes } from "./CriticNotes";
+import { RedoVoices } from "./RedoVoices";
 import { Markdown } from "./Markdown";
 import { useT } from "../i18n";
 import { FilmCapBefore, FilmMoney, usd } from "./FilmCap";
@@ -117,13 +118,16 @@ export function VideoPanel({ cid, row, who, photo, cap }: { cid: string; row: Vi
                   <div key={i} className="body-s flex flex-col gap-0.5">
                     <span>“{l.line}”</span>
                     <span className={`caption ${l.verdict === "as written" ? "text-ink-muted" : "text-changes"}`}>{t(`v.verdict.${l.verdict === "as written" ? "ok" : l.verdict === "not heard" ? "none" : "wrong"}`)}
-                      {l.heard && l.verdict !== "as written" ? ` · ${t("v.heardAs", { text: l.heard })}` : ""}{l.reread ? ` · ${t("v.reread", { name: who })}` : ""}</span>
+                      {l.heard && l.verdict !== "as written" ? ` · ${t("v.heardAs", { text: l.heard })}` : ""}{l.reread && !l.character ? ` · ${t("v.reread", { name: who })}` : ""}{l.character && l.voice ? ` · ${t("v.line.character", { voice: l.voice })}` : ""}</span>
+                    {l.noMouth ? <span className="caption flex items-center gap-1 text-changes"><Warning weight="fill" />{t("v.line.noMouth")}</span>
+                      : l.unheard && (l.laid === "on the mouth" || l.laid === "past the mouth") ? <span className="caption text-ink-muted">{t("v.line.unheardMouth")}</span> : null}
                   </div>
                 ))}
               </div>
             )}
             {v.script && <details className="body-s"><summary className="cursor-pointer font-semibold">{t("v.fromScript", { key: row.key })}</summary><div className="mt-2 max-h-[30vh] overflow-y-auto pr-2"><ScriptText text={v.script.text} /></div></details>}
             <p className="body-s m-0 text-ink-muted">{t("v.lookFor")}</p>
+            <RedoVoices cid={cid} v={v} onStarted={(id) => setPick(id)} />
             <div className="mt-auto flex flex-wrap items-center justify-end gap-3 border-t border-line pt-5">
               {v.id === row.latest?.id && start(true)}
               {v.approved ? <span className="nd-status nd-status--approved"><CheckCircle weight="fill" />{t("v.approvedV", { n: v.n })}</span> : (

@@ -1,6 +1,6 @@
 // Claude Opus 5.5 calls: always dated, structured JSON out, cost written to the ledger.
 import Anthropic from "@anthropic-ai/sdk";
-import { insert, newId, now } from "./db.js";
+import { getSetting, insert, newId, now } from "./db.js";
 import fs from "node:fs";
 import path from "node:path";
 import { today } from "./dates.js";
@@ -65,7 +65,9 @@ function priceOf(model, u) {
  */
 // The smoke test only: a purpose named in NODD_FAKE_CLAUDE (comma-separated) gets a stand-in answer (the caller's `fake`, else
 // one made from the schema); nothing is sent and nothing is billed. Every other call is unchanged (NODD_NO_CLAUDE still refuses).
-const fakeOn = (purpose) => String(process.env.NODD_FAKE_CLAUDE || "").split(",").map((s) => s.trim()).filter(Boolean).includes(purpose);
+// With NODD_FAKE_CLAUDE set (the smoke test only), the setting "test.fake_claude" can name more purposes for a while.
+const fakeOn = (purpose) => String(process.env.NODD_FAKE_CLAUDE || "").split(",").map((s) => s.trim()).filter(Boolean).includes(purpose)
+  || (!!process.env.NODD_FAKE_CLAUDE && (getSetting("test.fake_claude") || []).includes(purpose));
 const fakeFrom = (schema) => Object.fromEntries(Object.entries(schema?.properties || {}).map(([k, v]) => [k, ["integer", "number"].includes(v.type) ? 1 : v.type === "array" ? [] : v.type === "boolean" ? false : `(test) ${k}`]));
 
 export async function askJSON({ system, content, schema, purpose, talentId, jobId, activationId, effort = "high", notes = [], fake = null }) {

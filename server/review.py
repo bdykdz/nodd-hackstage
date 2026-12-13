@@ -1,10 +1,10 @@
 # The free part of a film's review, on this machine (nothing leaves it):
-#   frames every <step> s (JPEG), the transcript with word timings (faster-whisper "small", CPU), and the mouths:
+#   frames every <step> s (JPEG) and the mouths (the transcript comes from ElevenLabs, server/stt.js):
 #   every face seen (MediaPipe face landmarker), how open its lips are in each frame (inner-lip gap over mouth width),
 #   where it is visible and where its mouth opens and closes.
 # Run: python3 -I server/review.py job.json   → prints JSON
-#   job: {"stt": <faster-whisper packages dir>, "stt_models": <dir>, "face": <mediapipe packages dir>, "face_model": <face_landmarker.task>, "face_libs": <dir with libEGL.so.1>,
-#         "file": <media>, "out": <dir for frames and mouth.json>, "language": "ro" | "", "step": 0.5, "fps": 12, "whisper": "small",
+#   job: {"face": <mediapipe packages dir>, "face_model": <face_landmarker.task>, "face_libs": <dir with libEGL.so.1>,
+#         "file": <media>, "out": <dir for frames and mouth.json>, "language": "ro" | "", "step": 0.5, "fps": 12,
 #         "skip": ["transcript"|"mouths"]}
 import json, os, subprocess, sys
 
@@ -35,24 +35,9 @@ names = sorted(os.listdir(os.path.join(OUT, "frames")))
 res["frames"] = [{"t": round(i * step, 2), "file": n} for i, n in enumerate(names) if i * step < seconds]
 res["step"] = step
 
-# 2. the transcript, every word with its time
-if "transcript" not in skip and has_audio:
-    sys.path.insert(0, J["stt"])
-    import numpy as np
-    from faster_whisper import WhisperModel
-    audio = np.frombuffer(subprocess.run(["ffmpeg", "-v", "error", "-i", J["file"], "-vn", "-ac", "1", "-ar", "16000", "-f", "f32le", "-"],
-                                         capture_output=True, check=True).stdout, np.float32)
-    name = J.get("whisper") or "small"
-    m = WhisperModel(name, device="cpu", compute_type="int8", download_root=J["stt_models"])
-    segs, info = m.transcribe(audio, language=J.get("language") or None, word_timestamps=True, vad_filter=False, condition_on_previous_text=False)
-    out = []
-    for s in segs:
-        out.append({"start": round(s.start, 2), "end": round(s.end, 2), "text": s.text.strip(),
-                    "words": [{"start": round(w.start, 2), "end": round(w.end, 2), "word": w.word.strip(), "p": round(w.probability, 2)} for w in (s.words or [])]})
-    res["transcript"] = {"model": name, "language": info.language, "segments": out}
-    sys.path.remove(J["stt"])
-else:
-    res["transcript"] = {"model": None, "language": None, "segments": [], "note": "no sound" if not has_audio else "skipped"}
+# 2. the transcript: not here any more. Every transcript comes from ElevenLabs speech to text (server/stt.js, the owner's
+#    decision of 2026-12-13: no local whisper); server/review-numbers.js measure() adds it.
+res["transcript"] = {"model": None, "language": None, "segments": [], "note": "no sound" if not has_audio else "not transcribed here"}
 
 # 3. the mouths
 if "mouths" not in skip and W and H:

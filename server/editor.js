@@ -26,6 +26,7 @@ import { sameWords } from "./autoedit.js";
 import { latestBrief } from "./activations.js";
 import { assertPictureAllowed, loadTalent } from "./talents.js";
 import { ANIMS, BLENDS, OVERLAY_FONTS, cleanEditor } from "./editor-spec.js";
+import { transcribe } from "./stt.js";
 
 const DIR = path.join(CACHE, "editor");
 fs.mkdirSync(DIR, { recursive: true });
@@ -239,7 +240,10 @@ async function transcribeFor(source, { language } = {}) {
     const step = Math.max(0.12, (dur - 0.4) / Math.max(1, said.length));
     return { words: said.map((w, i) => ({ w, s: +(0.2 + i * step).toFixed(2), e: +(0.2 + (i + 0.9) * step).toFixed(2) })), model: "fake", language: language || "" };
   }
-  throw new Error("captions need the cloud speech helper, which is not in this build yet");
+  // the shared cloud helper (server/stt.js: ElevenLabs Scribe, sent once, logged in costs; the click on "Captions" asks for it)
+  const out = await transcribe(sourcePath(source), { language: language || "ro", purpose: "editor captions" });
+  const words = out.segments.flatMap((sg) => sg.words).map((w) => ({ w: w.word, s: w.start, e: w.end, ...(w.p != null ? { p: w.p } : {}) }));
+  return { words, model: out.model, language: out.language || language || "" };
 }
 registerHandler("editor_transcribe", async ({ sources, language }, job) => {
   const done = {};

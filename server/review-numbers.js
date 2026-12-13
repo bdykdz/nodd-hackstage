@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CACHE = path.join(ROOT, ".cache");
-export const TOOLS = { stt: path.join(CACHE, "stt"), stt_models: path.join(CACHE, "stt-models"), face: path.join(CACHE, "face"),
+export const TOOLS = { face: path.join(CACHE, "face"),
   face_model: path.join(CACHE, "face-models", "face_landmarker.task"), face_libs: path.join(CACHE, "face-libs", "root", "usr", "lib", "x86_64-linux-gnu") };
 
 export const norm = (s, loose) => { let x = String(s).normalize("NFC").toLowerCase().replace(/[şţ]/g, (c) => ({ "ş": "ș", "ţ": "ț" })[c]); if (loose) x = x.normalize("NFD").replace(/\p{M}/gu, ""); return x.replace(/[^\p{L}\p{N}]+/gu, " ").trim(); };
@@ -61,15 +61,22 @@ export const wordCount = (text) => String(text || "").split(/\s+/).filter((w) =>
 
 // ---------- measuring (the free part) ----------
 /** Runs server/review.py on a media file: frames every `step` s into out/frames, the transcript, the mouths. */
-export function measure(file, out, { language = "", step = 0.5, whisper = "small", skip = [] } = {}) {
+// The transcript comes from `transcribe(file)` (server/stt.js, ElevenLabs speech to text: the one transcriber, the owner's
+// decision of 2026-12-13); without one (by hand, server/review-cli.js) there is none. Its failure is kept, not thrown.
+export async function measure(file, out, { language = "", step = 0.5, skip = [], transcribe = null } = {}) {
   fs.mkdirSync(out, { recursive: true });
   const job = path.join(out, "job.json");
-  fs.writeFileSync(job, JSON.stringify({ ...TOOLS, file, out, language, step, fps: 12, whisper, skip }));
-  return new Promise((res, rej) => execFile("python3", ["-I", path.join(ROOT, "server/review.py"), job], { maxBuffer: 64 << 20, timeout: 20 * 60000 },
+  fs.writeFileSync(job, JSON.stringify({ ...TOOLS, file, out, language, step, fps: 12, skip: [...new Set([...skip, "transcript"])] }));
+  const m = await new Promise((res, rej) => execFile("python3", ["-I", path.join(ROOT, "server/review.py"), job], { maxBuffer: 64 << 20, timeout: 20 * 60000 },
     (e, stdout, stderr) => {
       if (e) return rej(new Error(`measuring failed: ${String(stderr || e.message).split("\n").filter((l) => l && !/^[WI]\d{4}|INFO:|^WARNING/.test(l)).at(-1) || e.message}`));
       try { res(JSON.parse(stdout)); } catch (x) { rej(new Error(`measuring gave no JSON: ${x.message}`)); }
     }));
+  if (transcribe && !skip.includes("transcript") && m.transcript?.note !== "no sound") {
+    try { const t = await transcribe(file); m.transcript = { model: t.model, language: t.language, segments: t.segments, source: t.source }; }
+    catch (e) { m.transcript = { model: null, language: null, segments: [], error: e.message }; }
+  }
+  return m;
 }
 
 // ---------- lines against mouths ----------

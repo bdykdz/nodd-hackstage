@@ -106,7 +106,7 @@ export async function agencyApi(req, res, url, body, send) {
     if (cc !== undefined) { send(res, 200, cc); return true; }
     const ed = await editorApi(a, M, cm[2] || "", body, lang); // the video editor (server/editor.js)
     if (ed !== undefined) { send(res, 200, ed); return true; }
-    const v = videosApi(a, M, cm[2] || "", body, () => { const t = one("SELECT t.name FROM activation_talents x JOIN talents t ON t.id=x.talent_id WHERE x.activation_id=? ORDER BY x.position LIMIT 1", a.id); return { scripts: scriptsOf(a), who: t?.name?.split(" ")[0] || "", by: s.user.email }; });
+    const v = await videosApi(a, M, cm[2] || "", body, () => { const t = one("SELECT t.name FROM activation_talents x JOIN talents t ON t.id=x.talent_id WHERE x.activation_id=? ORDER BY x.position LIMIT 1", a.id); return { scripts: scriptsOf(a), who: t?.name?.split(" ")[0] || "", by: s.user.email }; });
     if (v !== undefined) { send(res, 200, v); return true; }
     const ba = campaignAssetsApi(a, M, cm[2] || "", body);
     if (ba !== undefined) { send(res, 200, ba); return true; }

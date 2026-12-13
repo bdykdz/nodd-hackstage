@@ -74,7 +74,11 @@ const fake = { // never leaves the machine: readings are the local Piper voice, 
     if (p.startsWith("/v1/models")) return [{ model_id: "eleven_v4", name: "Eleven v4 (test)", can_do_text_to_speech: true, languages: [{ language_id: "ro" }], model_rates: { character_cost_multiplier: 1 }, maximum_text_length_per_request: 5000 },
       { model_id: "eleven_v3", name: "Eleven v3 (test)", can_do_text_to_speech: true, languages: [{ language_id: "ro" }], model_rates: { character_cost_multiplier: 1 }, maximum_text_length_per_request: 5000 },
       { model_id: "eleven_multilingual_v2", name: "Multilingual v2 (test)", can_do_text_to_speech: true, languages: [{ language_id: "ro" }], model_rates: { character_cost_multiplier: 1 }, maximum_text_length_per_request: 10000 }];
+    if (p.startsWith("/v1/shared-voices")) return { voices: [ // two made-up library voices that speak Romanian
+      { public_owner_id: "test-owner", voice_id: "test-lib-bunica", name: "Test Bunica (library)", gender: "female", age: "old", accent: "standard", descriptive: "warm", use_case: "characters_animation", language: "ro", description: "A warm Romanian grandmother.", verified_languages: [{ language: "ro", model_id: "eleven_v4" }], free_users_allowed: true, fiat_rate: null },
+      { public_owner_id: "test-owner", voice_id: "test-lib-barbat", name: "Test Bărbat (library)", gender: "male", age: "middle_aged", accent: "standard", descriptive: "calm", use_case: "conversational", language: "ro", description: "A calm Romanian man.", verified_languages: [{ language: "ro", model_id: "eleven_v4" }], free_users_allowed: true, fiat_rate: null }] };
     if (p.startsWith("/v2/voices")) return { voices: [{ voice_id: "test-voice-ro", name: "Test RO voice", category: "premade", labels: { language: "ro", gender: "male" } },
+      ...(getSetting("voice.fake_added") || []).map((v) => ({ voice_id: v.id, name: v.name, category: "professional", labels: { language: "ro" }, sharing: { status: "copied", name: v.name } })),
       ...all("SELECT DISTINCT voice_id, voice_name FROM talent_voices WHERE voice_id LIKE 'test-%'").map((v) => ({ voice_id: v.voice_id, name: v.voice_name, category: "cloned", labels: { language: "ro" } }))] };
     throw new Error(`fake: ${p}`);
   },
@@ -95,6 +99,7 @@ const fake = { // never leaves the machine: readings are the local Piper voice, 
     if (step.what === "isolate") { bump(step.credits); return { status: 200, headers: { "content-type": "audio/mpeg" }, buf: files[step.files[0].sha256] }; }
     if (step.what === "change") { bump(step.credits); return { status: 200, headers: { "content-type": "audio/mpeg" }, buf: files[step.files[0].sha256] }; }
     if (step.what === "add_voice") return { status: 200, headers: {}, buf: Buffer.from(JSON.stringify({ voice_id: `test-${c.id.slice(4)}`, requires_verification: false })) };
+    if (step.what === "add_library_voice") { const id = step.path.split("/").at(-1); setSetting("voice.fake_added", [...(getSetting("voice.fake_added") || []), { id, name: JSON.parse(step.body_text).new_name }]); return { status: 200, headers: {}, buf: Buffer.from(JSON.stringify({ voice_id: id })) }; }
     throw new Error("fake: unknown step");
   },
 };
@@ -292,13 +297,46 @@ export async function readingCard(aid, talent, body) {
   const each = Math.ceil(chars(text) * model.multiplier);
   const steps = Array.from({ length: readings }, (_, i) => ({ what: "reading", n: i + 1, json: true, path: `/v1/text-to-speech/${voice.id}?output_format=${OUTPUT_FORMAT}`, body_text, credits: each }));
   const max = each * readings;
-  const display = { line: text, speaker: talent ? talent.name : "someone else", voice, model: model.id, ...(Object.keys(vs).length ? { voice_settings: vs } : {}), multiplier: model.multiplier, readings, chars: chars(text), each, notices,
+  const display = { line: text, speaker: talent ? talent.name : str(body.speaker, 120) || "someone else", voice, model: model.id, ...(Object.keys(vs).length ? { voice_settings: vs } : {}), multiplier: model.multiplier, readings, chars: chars(text), each, notices,
     usd: Math.round(max / 1000 * (PRICE_PER_1K[model.multiplier] ?? 0.08) * 1000) / 1000,
     note: "No seed, so each reading comes out differently. Each request is sent once, in order; nothing is retried." };
   const c = { id: newId("vc"), kind: "reading", mode, status: "card", activation_id: aid, talent_id: talent?.id || null, display: JSON.stringify(display),
     request: JSON.stringify({ address: EL, steps, voice_id: voice.id, talent_voice: voice.talent_voice }), approval_code: codeOf("reading", mode, steps, max), credits_est: max, credits_max: max, created_at: now() };
   insert("voice_cards", c);
   return { card: cardView(live(c.id)), notices };
+}
+
+// ---------- voices for characters who aren't talents (the owner, 2026-12-13; server/cast.js picks among these) ----------
+/** Every talent's voice, ever: never used for anyone else. */
+export const talentVoiceIds = () => new Set(all("SELECT DISTINCT voice_id FROM talent_voices WHERE voice_id IS NOT NULL").map((r) => r.voice_id));
+/** The voices a character who isn't a talent may be read in: the account's own non-cloned voices (premade, and library
+ * voices already added), and the ElevenLabs voice library's Romanian voices (free read). Never a clone, never a talent's
+ * voice; library voices with a price of their own (fiat_rate) are left out. */
+export async function castCandidates(mode) {
+  const mine = talentVoiceIds();
+  const acc = ((await cached(mode, "/v2/voices?page_size=100", 60000)).voices || []).filter((v) => v.category !== "cloned" && !mine.has(v.voice_id));
+  const langs = (v) => [...new Set((v.verified_languages || []).map((l) => l.language))];
+  const out = acc.map((v) => ({ id: v.voice_id, name: v.name, source: "account", gender: v.labels?.gender || null, age: v.labels?.age || null, accent: v.labels?.accent || null, descriptive: v.labels?.descriptive || null,
+    use_case: v.labels?.use_case || null, language: v.labels?.language || null, languages: langs(v), v4_ro: (v.verified_languages || []).some((l) => l.language === "ro" && /eleven_v4/.test(l.model_id || "")), description: String(v.description || "").slice(0, 240) || null }));
+  let lib = [];
+  try { lib = (await cached(mode, "/v1/shared-voices?page_size=100&language=ro", 10 * 60000)).voices || []; } catch (e) { out.library_error = e.message; }
+  for (const v of lib) {
+    if (v.fiat_rate != null || mine.has(v.voice_id) || out.some((x) => x.id === v.voice_id)) continue;
+    out.push({ id: v.voice_id, owner: v.public_owner_id, name: v.name, source: "library", gender: v.gender || null, age: v.age || null, accent: v.accent || null, descriptive: v.descriptive || null, use_case: v.use_case || null,
+      language: v.language || null, languages: langs(v), v4_ro: (v.verified_languages || []).some((l) => l.language === "ro" && /eleven_v4/.test(l.model_id || "")), description: String(v.description || "").slice(0, 240) || null });
+  }
+  return out;
+}
+/** A library voice added to the account so it can read (free, no characters; one voice slot). Sent once. */
+export async function addLibraryVoice(mode, v, name) {
+  if (talentVoiceIds().has(v.id)) throw new Error("that is a talent's voice");
+  const T = transport(mode);
+  const step = { what: "add_library_voice", json: true, path: `/v1/voices/add/${encodeURIComponent(v.owner)}/${encodeURIComponent(v.id)}`, body_text: JSON.stringify({ new_name: name.slice(0, 100) }) };
+  const r = await T.send(step, {}, { id: "cast", scenario: null }, 1);
+  let j = null; try { j = JSON.parse(r.buf.toString("utf8")); } catch {}
+  if (r.status < 200 || r.status >= 300 || !j?.voice_id) throw new Error(`ElevenLabs didn't add the library voice (HTTP ${r.status}): ${r.buf.toString("utf8").slice(0, 200)}`);
+  await accountVoices(mode, true); // so the reading card finds it
+  return j.voice_id;
 }
 
 /** A voice from a recording: trimmed here (mp3 192 kbps), optionally isolated by ElevenLabs (paid), then an instant clone. */

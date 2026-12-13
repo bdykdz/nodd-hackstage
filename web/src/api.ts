@@ -69,8 +69,14 @@ export type VideoPage = Video & { conversation: string; script: { id: string; te
   pictures: { name: string; url: string }[]; shots: { name: string; status: string; done: boolean; url: string | null; test: boolean }[];
   spent: { usd: number; claude: number; video: number; held: boolean; cap: number | null; used: number;
     film?: { cap: number; spent: number }; total?: { cap: number | null; used: number } }; // film: this film's own cap and what it spent or holds; total: all films
-  lines: { who: string; line: string; verdict: string; heard: string | null; reread: boolean; likeness: number | null }[];
-  versions: { id: string; n: number; test: boolean; ready: boolean; at: string }[]; critic?: Critic };
+  lines: { who: string; line: string; verdict: string; heard: string | null; reread: boolean; likeness: number | null;
+    character?: boolean; voice?: string | null; laid?: string | null; noMouth?: boolean; unheard?: boolean }[];
+  versions: { id: string; n: number; test: boolean; ready: boolean; at: string }[]; critic?: Critic; redoOf?: string | null; canRedoVoices?: boolean };
+/** "Redo the voices": what one click would do and spend (server/revoice.js), before the click. */
+export type RedoQuote = { run: string; mode: "real" | "test"; code: string; readings: number; model: string; chars_max: number; video_usd: number;
+  lines: { who: string; line: string; kind: "talent" | "character"; voice: string | null; to_pick: boolean; problem: string | null; chars: number; max_chars: number }[];
+  allowance: { allowance: number | null; used: number; after: number; over: boolean } | null;
+  stt: { model: string; usd_per_hour: number; film_s: number; readings_s: number; usd_max: number }; to_pick: string[]; claude_usd_about: number; busy: string | null };
 /** The critic (docs/craft/critic.md): its rounds with the director before the card, the review of the film, the owner's ★ / ✗. The notes are the critic's own words (English). */
 export type CriticRound = { round: number; status: "done" | "failed"; verdict: "ready" | "another round" | null; notes: string | null; error: string | null;
   director_said: string | null; changes: { name: string; what: "changed" | "the same" | "new" | "gone"; words_before: number; words_after: number }[] | null; at: string };
