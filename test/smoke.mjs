@@ -225,14 +225,14 @@ try {
   let rc = (await call("POST", "/api/clips/cards", omni)).body;
   check("a real card shows the cap and the maximum", rc.mode === "real" && rc.status === "card" && rc.max_usd >= rc.estimate_usd && rc.cap.over === true);
   r = await call("POST", `/api/clips/${rc.id}/approve`, { code: rc.approval_code });
-  check("no buying without a cap", r.status === 409 && /cap/.test(r.body.error));
+  check("no buying without a total limit (all films)", r.status === 409 && /No total limit \(all films\)/.test(r.body.error));
   await call("PUT", "/api/clips/cap", { usd: 0.01 });
   r = await call("POST", `/api/clips/${rc.id}/approve`, { code: rc.approval_code });
-  check("a card over the cap can't be approved", r.status === 409 && /over your cap/.test(r.body.error));
+  check("a card over the total limit (all films) can't be approved, and says which limit", r.status === 409 && /over the total limit \(all films\)/.test(r.body.error));
   await call("PUT", "/api/clips/cap", { usd: rc.max_usd * 1.5 });
   const rc2 = (await call("POST", "/api/clips/cards", { ...omni, prompt: "Another test." })).body;
   const both = await Promise.all([rc, rc2].map((c) => call("POST", `/api/clips/${c.id}/approve`, { code: c.approval_code })));
-  check("two clicks at once can't both pass the cap", both.filter((x) => x.status === 200).length === 1 && both.some((x) => x.status === 409 && /over your cap/.test(x.body.error)), JSON.stringify(both.map((x) => x.status)));
+  check("two clicks at once can't both pass the cap", both.filter((x) => x.status === 200).length === 1 && both.some((x) => x.status === 409 && /over the total limit/.test(x.body.error)), JSON.stringify(both.map((x) => x.status)));
   const boughtId = both[0].status === 200 ? rc.id : rc2.id;
   clips = (await call("GET", "/api/clips")).body;
   check("an approved clip is written down at its maximum at once", Math.abs(clips.committed - rc.max_usd) < 1e-9);
@@ -1036,6 +1036,61 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
         JSON.stringify({ p0, p1, run: run && { progress: run.progress, live: run.live }, spent: det?.spent, sc: cv.scripts && { progress: cv.scripts.progress, liveCode: cv.scripts.liveCode } }));
       check("the script card's consent pills come from the creator's records (an invented creator: none needed)", cv.creator?.consent?.synthetic === true, JSON.stringify(cv.creator));
     }
+    { // the owner, 2026-12-13: "cap per film, editable per film". Each video has its own cap (default film.cap_usd = 15); a
+      // purchase must fit it and the total limit (all films); the agency edits it (never below what the film spent or holds), logged
+      const { DatabaseSync } = await import("node:sqlite");
+      const P = `/agency/campaigns/${made.id}`, at = new Date().toISOString(), fdb = new DatabaseSync(path.join(DATA, "nodd.db"));
+      const totalBefore = (await call("GET", "/api/clips")).body.cap;
+      fdb.prepare("INSERT INTO films(id,activation_id,conversation_id,model,raw,shots,created_at) VALUES(?,?,?,?,?,?,?)").run("film_cap_smk", made.id, "conv_dir_cap_smk", omni.model, "x", "[]", at);
+      fdb.prepare("INSERT INTO producer_runs(id,activation_id,status,phase,options,state,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)").run("prod_cap_smk", made.id, "paused", "price", JSON.stringify({ auto: true }), JSON.stringify({ film_id: "film_cap_smk", director_conv: "conv_dir_cap_smk", treatment_conv: "conv_cap_smk" }), at, at);
+      const dflt = fdb.prepare("SELECT value FROM settings WHERE key='film.cap_usd'").get()?.value;
+      await call("PUT", "/api/clips/cap", { usd: 100 });
+      const card = (await call("POST", "/api/clips/cards", { ...omni, prompt: "A film's shot." })).body;
+      fdb.prepare("UPDATE clips SET film_id='film_cap_smk' WHERE id=?").run(card.id);
+      const d0 = await (await A("GET", `${P}/videos/prod_cap_smk`, null, cookie)).json();
+      const low = Math.floor(card.max_usd * 50) / 100; // half the card's maximum: the film's cap is too low, the total has room
+      const setLow = await A("PUT", `${P}/videos/prod_cap_smk/cap`, { usd: low }, cookie);
+      const cardView = (await call("GET", "/api/clips")).body.real.find((x) => x.id === card.id);
+      const overFilm = await call("POST", `/api/clips/${card.id}/approve`, { code: card.approval_code });
+      check("a film without a cap of its own gets the default (film.cap_usd, made with 15); a purchase over the film's cap stops even when the total has room, and says it is the film's cap",
+        dflt === "15" && d0.spent?.film?.cap === 15 && d0.spent.film.spent === 0 && d0.spent.total?.cap === 100 && setLow.status === 200
+        && cardView.cap?.over === true && cardView.cap.limit === "film" && overFilm.status === 409 && /over this film's cap/.test(overFilm.body.error) && /Nothing was sent/.test(overFilm.body.error),
+        JSON.stringify({ dflt, d0: d0.spent, setLow: setLow.status, cv: cardView.cap, overFilm: overFilm.body }).slice(0, 800));
+      const bad = await Promise.all([0, -3, 201, "abc", null].map(async (usd) => { const r = await A("PUT", `${P}/videos/prod_cap_smk/cap`, { usd }, cookie); return [r.status, (await r.json()).key]; }));
+      const raise = await A("PUT", `${P}/videos/prod_cap_smk/cap`, { usd: Math.ceil(card.max_usd * 120) / 100 }, cookie);
+      const bought = await call("POST", `/api/clips/${card.id}/approve`, { code: card.approval_code });
+      const below = await A("PUT", `${P}/videos/prod_cap_smk/cap`, { usd: 0.01 }, cookie), belowJ = await below.json();
+      const d1 = await (await A("GET", `${P}/videos/prod_cap_smk`, null, cookie)).json();
+      check("editing a film's cap: a positive amount up to $200 (the error says so), never below what the film already spent or holds; raising it lets the purchase through",
+        bad.every(([st, k]) => st === 400 && k === "err.filmCapRange") && raise.status === 200 && bought.status === 200
+        && below.status === 409 && belowJ.key === "err.filmCapBelow" && d1.spent.film.spent > 0 && d1.spent.film.spent <= card.max_usd + 0.006, JSON.stringify({ bad, raise: raise.status, bought: bought.body, belowJ, d1: d1.spent }).slice(0, 800));
+      // the total still stops: the film has room, the total (all films) hasn't
+      const card2 = (await call("POST", "/api/clips/cards", { ...omni, prompt: "A film's second shot." })).body;
+      fdb.prepare("UPDATE clips SET film_id='film_cap_smk' WHERE id=?").run(card2.id);
+      await A("PUT", `${P}/videos/prod_cap_smk/cap`, { usd: 150 }, cookie);
+      const used = (await call("GET", "/api/clips")).body.committed;
+      await call("PUT", "/api/clips/cap", { usd: Math.floor((used + card2.max_usd / 2) * 100) / 100 });
+      const overTotal = await call("POST", `/api/clips/${card2.id}/approve`, { code: card2.approval_code });
+      check("the total limit (all films) still stops a film's purchase when the film's cap has room, and the message names the total",
+        overTotal.status === 409 && /over the total limit \(all films\)/.test(overTotal.body.error) && !/film's cap/.test(overTotal.body.error), JSON.stringify(overTotal.body));
+      const steps = fdb.prepare("SELECT * FROM producer_steps WHERE run_id='prod_cap_smk' AND step='cap' ORDER BY at, rowid").all().map((x) => JSON.parse(x.detail));
+      check("every change of a film's cap is in its log: who, from, to, when (refused changes aren't)",
+        steps.length === 3 && steps.every((x) => x.by === "as@smoke.test" && x.at) && steps[0].from === 15 && steps[0].to === low && steps[1].from === low && steps[2].to === 150, JSON.stringify(steps));
+      // a stop at a limit says which one; "Try again" stays the only way on
+      const failAt = (why) => { fdb.prepare("INSERT INTO producer_steps(id,run_id,at,step,action,why) VALUES(?,?,?,?,?,?)").run(`pst_cap_${Math.random().toString(16).slice(2, 10)}`, "prod_cap_smk", new Date().toISOString(), "price", "failed", why); fdb.prepare("UPDATE producer_runs SET status='failed' WHERE id='prod_cap_smk'").run(); };
+      failAt(`This film's video would go over this film's cap: $0.00 already spent or held for this film + at most $16.00 = $16.00, the film's cap $15.00. Nothing was bought.`);
+      const sF = (await (await A("GET", `${P}/videos/prod_cap_smk`, null, cookie)).json()).stop;
+      failAt(`This card would go over the total limit (all films): $29.00 already spent or held + at most $5.72 = $34.72, total limit $30.00. Nothing was sent.`);
+      const sT = (await (await A("GET", `${P}/videos/prod_cap_smk`, null, cookie)).json()).stop;
+      const preBad = await A("PUT", `${P}/scripts/conv_smk/video/cap`, { usd: 0 }, cookie);
+      const pre = await A("PUT", `${P}/scripts/conv_smk/video/cap`, { usd: 22 }, cookie);
+      const row = (await (await A("GET", P, null, cookie)).json()).videos.find((v) => v.conversation === "conv_smk");
+      check("a stop at a limit says which (this film's cap, or the total), and can be tried again; a script's cap can be set before its video starts",
+        sF?.k === "v.fail.filmCap" && sF.retry && sT?.k === "v.fail.totalCap" && sT.retry && preBad.status === 400 && pre.status === 200 && row?.filmCap === 22, JSON.stringify({ sF, sT, row: row && { filmCap: row.filmCap } }));
+      fdb.prepare("UPDATE producer_runs SET status='ended' WHERE id='prod_cap_smk'").run();
+      fdb.close();
+      await call("PUT", "/api/clips/cap", { usd: totalBefore });
+    }
     { // 2.04: a handle and a name are needed; a handle the TikTok package doesn't have gets a quote (no error, nothing made or
       // bought); the click on "Read from TikTok · at most $5" makes the creator and runs the pipeline once (here the fake one,
       // which buys nothing): the held maximum is replaced by the pipeline's own costs, and the profile is read from the package
@@ -1197,8 +1252,13 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
       const sent2 = await A("POST", `/agency/campaigns/${act.id}/scripts/${conv.id}/send`, { treatment_id: tr2.id }, cookie);
       const item2 = await (await C("GET", `/approvals/scr_${act.id}`, null, cA)).json();
       const stale = await C("POST", `/approvals/scr_${act.id}/answer`, { conversation: conv.id, treatment_id: tr1.id, answer: "approve" }, cA);
+      const preCap = await A("PUT", `/agency/campaigns/${act.id}/scripts/${conv.id}/video/cap`, { usd: 9.5 }, cookie); // the agency sets this video's cap before she approves
       const ok2 = await (await C("POST", `/approvals/scr_${act.id}/answer`, { conversation: conv.id, treatment_id: tr2.id, answer: "approve" }, cA)).json();
       const vr = tdb.prepare("SELECT * FROM video_requests WHERE activation_id=?").all(act.id);
+      let capRun = null; for (let i = 0; i < 40 && !capRun; i++) { const q = tdb.prepare("SELECT run_id FROM video_requests WHERE activation_id=?").get(act.id); capRun = q?.run_id ? tdb.prepare("SELECT * FROM run_caps WHERE run_id=?").get(q.run_id) : null; if (!capRun) await new Promise((res) => setTimeout(res, 100)); }
+      const capWhy = capRun && tdb.prepare("SELECT why FROM producer_steps WHERE run_id=? AND step='start'").get(capRun.run_id)?.why;
+      check("the cap the agency set on a script before the creator approved it is that video's cap when her approval makes it",
+        preCap.status === 200 && capRun?.cap_usd === 9.5 && /this film's cap \(\$9\.50\)/.test(capWhy || ""), JSON.stringify({ pre: preCap.status, capRun, capWhy }));
       const ans = tdb.prepare("SELECT * FROM script_answers WHERE conversation_id=? ORDER BY created_at DESC").get(conv.id);
       check("4.12 → C2.06 → its video: a revised version goes back (the agency's approval with it), shown as revised; her approval of it starts the video by the agency's own path",
         sent2.status === 200 && ans.treatment_id === tr2.id && item2.scripts[0].revised && item2.scripts[0].n === 2 && stale.status === 409 && ok2.video?.started === true

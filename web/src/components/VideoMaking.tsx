@@ -65,7 +65,7 @@ export function MakingMedia({ v }: { v: VideoPage }) {
           </div>
         </div>
       )}
-      {sp && (
+      {sp && !sp.film && ( // a film's own cap is shown by FilmMoney (FilmCap.tsx)
         <p className="body-s m-0 text-ink-muted">
           <CurrencyDollar weight="bold" className="mr-1.5 inline align-[-2px]" />
           {v.test ? t("mk.spentTest", { usd: money(sp.usd) }) : t("mk.spent", { usd: money(sp.usd) })}{sp.cap != null ? ` · ${t("mk.cap", { used: money(sp.used), cap: money(sp.cap) })}` : ""}

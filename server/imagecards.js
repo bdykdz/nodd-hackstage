@@ -10,7 +10,7 @@ import { on } from "./api.js";
 import { enqueue, jobView, registerHandler, setLive } from "./jobs.js";
 import { httpError, readVerified, sha256, storeImage } from "./media.js";
 import { loadTalent } from "./talents.js";
-import { committed } from "./clips.js";
+import { capCheck, runOfImageCard } from "./filmcap.js";
 
 db.exec(`CREATE TABLE IF NOT EXISTS image_cards(
   id TEXT PRIMARY KEY, mode TEXT NOT NULL, status TEXT NOT NULL, talent_id TEXT NOT NULL, model TEXT NOT NULL,
@@ -60,12 +60,9 @@ async function modelInfo(id) {
 }
 
 function view(c) {
-  const cap = getSetting("video.cap_usd"), used = committed();
-  const after = used + c.max_usd;
+  const k = c.mode === "real" && c.status === "card" ? capCheck(runOfImageCard(c), c.max_usd) : null; // both limits (server/filmcap.js)
   return { ...c, body: JSON.parse(c.body), refs: refsOf(c), count: countOf(c), image_ids: c.image_ids ? JSON.parse(c.image_ids) : (c.image_id ? [c.image_id] : []), answers: c.answers ? JSON.parse(c.answers) : null, answer: c.answer ? JSON.parse(c.answer) : null, code: c.approval_code.slice(0, 12), address: ADDRESS,
-    cap: c.mode === "real" && c.status === "card" ? { cap, used, after, over: cap == null || after > cap + 1e-9,
-      text: cap == null ? "No spending cap set yet." : after > cap + 1e-9 ? `This card would go over your cap: $${used.toFixed(2)} + at most $${c.max_usd.toFixed(2)} = $${after.toFixed(2)}, cap $${cap.toFixed(2)}.`
-        : `Cap $${cap.toFixed(2)} · $${used.toFixed(2)} already spent or held · this card at most $${c.max_usd.toFixed(2)} → at most $${after.toFixed(2)}.` } : null };
+    cap: k ? { cap: k.total.cap, used: k.total.used, after: k.total.after, over: k.over, limit: k.limit, film: k.film, text: k.text } : null };
 }
 
 try { db.exec("ALTER TABLE image_cards ADD COLUMN prep TEXT"); } catch {} // JSON {conversation, row}: asked for by the picture preparer's @@MAKE
@@ -140,8 +137,8 @@ on("POST", "/api/image-cards/:id/approve", ({ params, body }) => {
     c = live(c.id);
     if (c.status !== "card") throw httpError(409, "This card was already approved.");
     if (c.mode === "real") {
-      const cap = getSetting("video.cap_usd"), used = committed();
-      if (cap == null || used + c.max_usd > cap + 1e-9) throw httpError(409, `Over the cap ($${used.toFixed(2)} + $${c.max_usd.toFixed(2)}, cap ${cap == null ? "not set" : `$${cap.toFixed(2)}`}). Nothing was sent.`);
+      const k = capCheck(runOfImageCard(c), c.max_usd); // the total (all films) and, for a film's picture, the film's cap
+      if (k.over) throw httpError(409, `${k.text} Nothing was sent.`);
       const id = newId("cost");
       insert("costs", { id, at: now(), provider: "openrouter", model: c.model, purpose: `picture ${c.id} (held at the card's maximum until the real price is known)`, usd: c.max_usd });
       update("image_cards", c.id, { ledger_id: id, cost_note: "held at the card's maximum until the real price is known" });
