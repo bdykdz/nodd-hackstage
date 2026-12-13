@@ -1,5 +1,5 @@
 // Reading a new creator from TikTok: the colleague's CreatorIntel Pipeline A (`creatorintel run-creator`), run by Nodd for a
-// handle the TikTok package doesn't have yet, only after the agency's click on its quote ("Read from TikTok · at most $3").
+// handle the TikTok package doesn't have yet, only after the agency's click on its quote ("Read from TikTok · at most $5").
 // It costs real money on the colleague's own keys (Apify scrape, OpenAI whisper-1 transcription, Gemini clip analysis and
 // profile), so:
 // - it is started once per click and never again by itself (a job resumed after a restart doesn't start it again);
@@ -19,7 +19,7 @@ import { DATA } from "./env.js";
 import { T } from "./i18n.js";
 
 /** The quote. Measured on the colleague's runs (README §7 and @selly): 50 posts cost $1.20–2.00 and took 20–60 min. */
-export const PIPE = { clips: 50, low: 1.2, high: 2.0, max: 3, minutes: [20, 60], apifyCap: 0.5, workers: 4, timeoutMin: 120,
+export const PIPE = { clips: 50, low: 1.2, high: 2.0, max: 5, minutes: [20, 60], apifyCap: 0.5, workers: 4, timeoutMin: 120,
   usdPerClipSecond: 0.0005, // whisper-1 $0.006/min + Gemini ~$0.0004/s of clip (selly: $1.29 for 3141 s), rounded up
   profileReserve: 0.3, clipFloor: 0.05 }; // the profile is ~$0.10–0.14 on Gemini; a clip in flight at least 5 cents
 
@@ -75,6 +75,12 @@ async function settle(row, out, runsSince) {
   const tag = fakePipeline() ? " (test run: nothing was bought)" : "";
   if (clean) { done(row, "done", sum, `from CreatorIntel runs: ${rows.map((r) => `${r.step} $${Number(r.usd).toFixed(4)}`).join(", ")}${tag}`); return { usd: sum }; }
   if (nothing) { done(row, "failed", 0, `nothing was bought: ${String(out.why || "").slice(0, 300)}${tag}`); throw new Error(`Reading @${row.handle} from TikTok stopped before anything was bought: ${out.why || "the pipeline failed"}.`); }
+  if (out.capped && rows) { // the owner (2026-12-13): a run Nodd stopped itself is settled from what it spent, plus the clips that were in flight
+    const counted = Math.max(sum, Number(out.spent || 0)), allow = PIPE.workers * Number(out.perClip || PIPE.clipFloor);
+    const usd = Math.min(row.max_usd, Math.round((counted + allow) * 10000) / 10000);
+    done(row, "stopped", usd, `stopped by Nodd: $${counted.toFixed(2)} spent (runs $${sum.toFixed(2)}, clips read so far) + $${allow.toFixed(2)} for ${PIPE.workers} clips in flight: ${String(out.why || "").slice(0, 300)}${tag}`);
+    throw new Error(`Reading @${row.handle} was stopped to stay within $${row.max_usd.toFixed(2)}: ${out.why}. Counted as $${usd.toFixed(2)}: what it spent, plus the clips that were being read.`);
+  }
   done(row, out.capped ? "stopped" : "unclear", row.max_usd, `counted at the maximum (outcome unclear); runs so far say $${sum.toFixed(2)}: ${String(out.why || "").slice(0, 300)}${tag}`);
   throw new Error(out.capped
     ? `Reading @${row.handle} was stopped to stay within $${row.max_usd.toFixed(2)}: ${out.why}. It's counted as $${row.max_usd.toFixed(2)} spent (the maximum) until the real price is checked.`
@@ -159,7 +165,7 @@ async function realRun(row, show) {
     const fresh = Object.entries(man).filter(([k, v]) => JSON.stringify(before[k]) !== JSON.stringify(v)).map(([, v]) => v);
     const clipUsd = fresh.reduce((s, v) => s + Number(v.cost_openai_usd || 0) + Number(v.cost_gemini_usd || 0) + (v.status === "error" ? 0.02 : 0), 0);
     const perClip = Math.max(PIPE.clipFloor, ...fresh.map((v) => Number(v.cost_openai_usd || 0) + Number(v.cost_gemini_usd || 0)));
-    st.n = fresh.length;
+    st.n = fresh.length; st.perClip = perClip;
     if (st.scraped) st.m = clipCount(rawDir) ?? (a ? Number(a[2]) : toDo ? Number(toDo[1]) : null);
     st.analysed = /^pipeline: \d+ ok/m.test(log); st.profiled = /^profile → /m.test(log);
     const scrapeUsd = st.scraped ? apify : (/new Apify run/.test(log) ? PIPE.apifyCap : 0);
@@ -182,7 +188,7 @@ async function realRun(row, show) {
   const ex = await exited;
   clearInterval(timer);
   try { tick(); } catch { /* the log is gone */ }
-  if (killedFor) return { ok: false, killed: true, capped: !/still running/.test(killedFor), why: killedFor };
+  if (killedFor) return { ok: false, killed: true, capped: !/still running/.test(killedFor), why: killedFor, spent: st.spent, perClip: st.perClip ?? PIPE.clipFloor };
   if (ex.code === 0) return { ok: true };
   const tail = readText(logPath).trim().split("\n").filter((l) => !/key|token|secret|password|postgres(ql)?:\/\//i.test(l)).slice(-1)[0] || "";
   return { ok: false, why: ex.err || `the pipeline stopped (exit ${ex.code ?? ex.sig})${tail ? `: ${tail.slice(0, 200)}` : ""}` };

@@ -1,7 +1,7 @@
 // 2.04–2.05 Add a creator: their TikTok handle and a few details, then Nodd reads them from the TikTok package
 // (steps shown as they happen). 2.06, checking the proposed style rows, is on the creator's page ("Looks right").
 // 2.07, the invite, comes with the creator app. A handle the package doesn't have gets a quote: reading it from TikTok
-// costs money (the colleague's pipeline), so it starts only with "Read from TikTok · at most $3", and the steps show here.
+// costs money (the colleague's pipeline), so it starts only with "Read from TikTok · at most $5", and the steps show here.
 import { useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";

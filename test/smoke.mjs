@@ -1036,7 +1036,7 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
       check("the script card's consent pills come from the creator's records (an invented creator: none needed)", cv.creator?.consent?.synthetic === true, JSON.stringify(cv.creator));
     }
     { // 2.04: a handle and a name are needed; a handle the TikTok package doesn't have gets a quote (no error, nothing made or
-      // bought); the click on "Read from TikTok · at most $3" makes the creator and runs the pipeline once (here the fake one,
+      // bought); the click on "Read from TikTok · at most $5" makes the creator and runs the pipeline once (here the fake one,
       // which buys nothing): the held maximum is replaced by the pipeline's own costs, and the profile is read from the package
       const pk = await (await A("GET", "/agency/roster/package", null, cookie)).json();
       const noHandle = await A("POST", "/agency/roster/add", { handle: "", name: "X" }, cookie);
@@ -1044,12 +1044,12 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
       const q = await A("POST", "/agency/roster/add", { handle: "@Some.One", name: "Some One", email: "some@one.test" }, cookie), qj = await q.json();
       const rosterAfterQuote = await (await A("GET", "/agency/roster", null, cookie)).json();
       const wrongMax = await A("POST", "/agency/roster/add", { handle: "some.one", name: "Some One", buy: true, max: 1 }, cookie);
-      check("add a creator: not in the TikTok package means a quote (about $1.20–2.00, 20–60 min, at most $3), not an error; nothing is made until the click, and only at the quoted maximum",
+      check("add a creator: not in the TikTok package means a quote (about $1.20–2.00, 20–60 min, at most $5), not an error; nothing is made until the click, and only at the quoted maximum",
         pk.ready === true && pk.creators.length === 0 && noHandle.status === 400 && noName.status === 400
-        && q.status === 200 && qj.id === null && qj.quote?.handle === "Some.One" && qj.quote.max === 3 && qj.quote.low === 1.2 && qj.quote.high === 2 && qj.quote.ready === true
+        && q.status === 200 && qj.id === null && qj.quote?.handle === "Some.One" && qj.quote.max === 5 && qj.quote.low === 1.2 && qj.quote.high === 2 && qj.quote.ready === true
         && !rosterAfterQuote.creators.some((c) => c.name === "Some One") && wrongMax.status === 409 && (await wrongMax.json()).key === "err.quoteChanged", JSON.stringify({ pk, qj }));
       const bought = await (await A("POST", "/agency/roster/add", { handle: "some.one", name: "Some One", email: "some@one.test", buy: true, max: qj.quote.max }, cookie)).json();
-      const again = await A("POST", "/agency/roster/add", { handle: "some.one", name: "Some One 2", buy: true, max: 3 }, cookie);
+      const again = await A("POST", "/agency/roster/add", { handle: "some.one", name: "Some One 2", buy: true, max: 5 }, cookie);
       let rd; for (let i = 0; i < 100; i++) { rd = await (await A("GET", `/agency/roster/${bought.id}/reading`, null, cookie)).json(); if (["done", "failed"].includes(rd.job?.status)) break; await new Promise((r) => setTimeout(r, 100)); }
       const page = await (await A("GET", `/agency/roster/${bought.id}`, null, cookie)).json();
       const { DatabaseSync } = await import("node:sqlite");
@@ -1059,16 +1059,16 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
       // Claude is off in the smoke test, so the reading stops at the style rows, after the profile was read
       check("…the click makes the creator and reads them from TikTok once (scrape, n of m clips, profile, spend shown), the ledger holds the pipeline's own $1.11, the profile is kept; a second click is refused",
         !!bought.id && !!bought.job && again.status === 409 && rd.job?.status === "failed" && /Claude calls are off/.test(rd.job.error || "")
-        && ["add.pRead", "add.found", "add.watched"].every((k) => keys.includes(k)) && rd.pipeline?.status === "done" && rd.pipeline.usd === 1.11 && rd.pipeline.max === 3
+        && ["add.pRead", "add.found", "add.watched"].every((k) => keys.includes(k)) && rd.pipeline?.status === "done" && rd.pipeline.usd === 1.11 && rd.pipeline.max === 5
         && led.length === 1 && led[0].usd === 1.11 && /test run: nothing was bought/.test(led[0].note || "")
         && page.tiktokProfile?.clips === 5 && page.followers === 1200 && page.reading === null, JSON.stringify({ bought, rd, led, tp: page.tiktokProfile }));
-      const fq = await (await A("POST", "/agency/roster/add", { handle: "fake_fail1", name: "Fail Case", buy: true, max: 3 }, cookie)).json();
+      const fq = await (await A("POST", "/agency/roster/add", { handle: "fake_fail1", name: "Fail Case", buy: true, max: 5 }, cookie)).json();
       let fr; for (let i = 0; i < 100; i++) { fr = await (await A("GET", `/agency/roster/${fq.id}/reading`, null, cookie)).json(); if (["done", "failed"].includes(fr.job?.status)) break; await new Promise((r) => setTimeout(r, 100)); }
       const fled = ndb.prepare("SELECT usd FROM costs WHERE provider='creatorintel' AND talent_id=?").all(fq.id);
       const fpage = await (await A("GET", `/agency/roster/${fq.id}`, null, cookie)).json();
-      check("…a reading that ends unclearly fails plainly, is counted at its maximum ($3), keeps its steps, and the creator stays on the roster without a profile",
-        fr.job?.status === "failed" && /counted as \$3\.00 spent/.test(fr.job.error || "") && fr.pipeline?.status === "unclear" && fr.pipeline.usd === 3
-        && fled.length === 1 && fled[0].usd === 3 && (fr.job.steps || []).some((x) => x.k === "add.pAnalyse") && fpage.id === fq.id && fpage.tiktokProfile === null, JSON.stringify({ fr, fled }));
+      check("…a reading that ends unclearly fails plainly, is counted at its maximum ($5), keeps its steps, and the creator stays on the roster without a profile",
+        fr.job?.status === "failed" && /counted as \$5\.00 spent/.test(fr.job.error || "") && fr.pipeline?.status === "unclear" && fr.pipeline.usd === 5
+        && fled.length === 1 && fled[0].usd === 5 && (fr.job.steps || []).some((x) => x.k === "add.pAnalyse") && fpage.id === fq.id && fpage.tiktokProfile === null, JSON.stringify({ fr, fled }));
       ndb.close();
     }
     { // the roster (2.01–2.03) and checking the style profile: a change is a new line, the old one kept as removed
