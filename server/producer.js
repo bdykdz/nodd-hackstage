@@ -21,6 +21,7 @@ import { addMessage, apiMessages, convView, messagesOf, newConversation, startTr
 import { addFilmPicture, filmOf, startDirector } from "./director.js";
 import { findPicture, givenImageId, givenPictures, startPictures, steerPictures, versionsOf } from "./pictures.js";
 import { approveClip, clipView, makeCard } from "./clips.js";
+import { capCheck } from "./filmcap.js";
 import { filmClips, graphicLine, graphicWords, sameWords, startAuto } from "./autoedit.js";
 import { sourcePath } from "./edits.js";
 import { approveVoiceCard, readingCard } from "./voice.js";
@@ -381,6 +382,9 @@ async function produce(run, job) {
             save(run, { phase: "director" });
             break;
           }
+          // the whole film within both limits before any shot is bought (server/filmcap.js); each card is checked again under the lock
+          const fits = capCheck(run, cards.filter((c) => c.status === "card").reduce((s, c) => s + c.max_usd, 0), "This film's video");
+          if (fits.over) throw new Error(`${fits.text} Nothing was bought.`);
           for (const c of cards) if (c.status === "card") await approveClip(c.id, c.approval_code);
           S.bought = cards.map((c) => ({ clip: c.id, shot: c.shot_name, max_usd: c.max_usd })); save(run);
           log(run, "video", "bought", `By your click on “Generate” for this script: ${cards.map((c) => `“${c.shot_name}” at most $${Number(c.max_usd).toFixed(2)}`).join(", ")}. It goes on by itself when the film comes back.`, { bought: S.bought });
