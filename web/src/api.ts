@@ -48,7 +48,7 @@ export type CampaignPage = {
 };
 export type Film = { id: string; url: string; at: string; seconds: number | null; label: boolean; required: { line: string; on: boolean }[]; safe: boolean; sound: boolean | null; stills: string[] };
 export type Video = { id: string; n: number; test: boolean; status: string; phase: string; at: string; steps: Step[];
-  stop: (Code & { detail?: string | null; retry?: boolean; answer?: boolean; ended?: boolean }) | null; film: Film | null; approved: boolean };
+  stop: (Code & { detail?: string | null; more?: string | null; retry?: boolean; answer?: boolean; ended?: boolean }) | null; film: Film | null; approved: boolean };
 export type VideoRow = { key: string; conversation: string; title: string; scriptApproved: { id: string; n: number } | null;
   waiting: { test: boolean; behind: boolean } | null; latest: Video | null; versions: number };
 export type VideoPage = Video & { conversation: string; script: { id: string; text: string } | null;

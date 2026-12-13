@@ -392,6 +392,7 @@ export const ro: Dict = {
   "v.chip.approved": "Aprobat",
   "v.chip.check": "Verificarea ta",
   "v.chip.done": "Gata",
+  "v.more": "Toată nota",
   "v.make": "Fă videoclipul",
   "v.makeAgain": "Fă-l din nou",
   "v.makeTest": "Videoclip de test",

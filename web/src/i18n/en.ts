@@ -393,6 +393,7 @@ export const en: Dict = {
   "v.chip.approved": "Approved",
   "v.chip.check": "Your check",
   "v.chip.done": "Done",
+  "v.more": "The whole note",
   "v.make": "Make the video",
   "v.makeAgain": "Make it again",
   "v.makeTest": "Test video",

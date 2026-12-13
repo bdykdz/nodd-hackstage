@@ -68,7 +68,10 @@ function stopOf(r) {
   if (r.status === "stopped" && r.stop === "answer") {
     const ask = r.state.asking;
     const q = ask?.conversation ? one("SELECT text FROM messages WHERE conversation_id=? AND role='assistant' ORDER BY seq DESC LIMIT 1", ask.conversation)?.text : ask?.what || null; // the producer's own question has no conversation
-    return { ...T("v.asks"), detail: String(q || "").replace(/^[ \t]*@@[A-Z]+.*$/gm, "").trim().slice(0, 1500) || null, answer: true };
+    // the questions themselves first (a model's @@QUESTIONS block), its note before them behind "More"; nothing cut
+    const text = String(q || ""), qs = text.match(/@@QUESTIONS[^\n]*\n([\s\S]*?)(?=\n[ \t]*@@[A-Z]|$)/)?.[1]?.trim();
+    const note = text.split(/\n[ \t]*@@[A-Z]/)[0].replace(/^[ \t]*@@[A-Z]+.*$/gm, "").trim();
+    return { ...T("v.asks"), detail: qs || note || null, more: qs && note ? note : null, answer: true };
   }
   if (r.status === "paused") return { ...T("v.paused"), retry: true };
   if (r.status === "ended") return { ...T("v.ended"), ended: true };
