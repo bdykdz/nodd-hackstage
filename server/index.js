@@ -92,6 +92,7 @@ const server = http.createServer(async (req, res) => {
       if (req.method === "POST" && url.pathname === "/api/clips/audio") return send(res, 200, await uploadAudioRef(req, url.searchParams.get("name"))); // raw bytes
       const up = req.method === "POST" && url.pathname.match(/^\/api\/activations\/([^/]+)\/videos$/);
       if (up) return send(res, 200, await uploadVideo(req, up[1], url.searchParams.get("name"), url.searchParams.get("song") ? "song" : "upload")); // raw bytes, streamed to disk
+      if (req.method === "POST" && /^\/api\/creator\/setup\/(photo|voice)$/.test(url.pathname)) return send(res, 200, await creatorApi(req, url, null)); // her photo or recording, raw bytes
       const body = ["POST", "PATCH", "PUT"].includes(req.method) ? await readBody(req) : {};
       if (url.pathname.startsWith("/api/creator/")) { // the creator app: her session only, her own data only (server/creator.js)
         const out = await creatorApi(req, url, body);

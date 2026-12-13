@@ -112,6 +112,7 @@ export function Creator() {
                 <span className="body-s text-ink-muted">{t("creator.setupNote", { first: first(d.name) })}</span>
               </div>
             )}
+            {d.onboarding && <Onboarding o={d.onboarding} />}
             <div className="nd-card flex flex-col gap-4 p-6">
               <span className="label">{t("creator.twin")}</span>
               {d.twin ? <div className="flex flex-col gap-2">
@@ -142,6 +143,35 @@ export function Creator() {
           </section>
         </div>
       )}
+    </div>
+  );
+}
+
+/** What the creator gave in the creator app (her photos, her recording), and where her twin and her voice are. */
+function Onboarding({ o }: { o: NonNullable<CreatorPage["onboarding"]> }) {
+  const { t, dayMonthYear, time } = useT();
+  const p = o.progress;
+  const failed = !p.ready && (p.face === "failed" || p.sheet === "failed" || !!p.twinWhy);
+  const twin = p.ready ? t("ob.twin.ready") : failed ? t("ob.twin.failed", { why: p.twinWhy === "not_started" ? t("ob.twin.notStarted") : p.twinWhy || "—" })
+    : p.face === "working" || p.sheet === "working" ? t("ob.twin.working", { pct: p.percent }) : t("ob.twin.waiting");
+  const v = o.voice;
+  const voice = v?.state === "done" ? t("ob.voice.done", { name: v.voice || "—" }) : v?.state === "making" ? t("ob.voice.making") : v?.state === "failed" ? t("ob.voice.failed", { why: v.why || "—" }) : t("ob.voice.none");
+  return (
+    <div className="nd-card flex flex-col gap-4 p-6">
+      <span className="label">{t("ob.title")} <span className="caption font-normal text-ink-muted">· {o.done ? t("ob.done", { date: dayMonthYear(o.done), time: time(o.done) }) : t("ob.notDone")}</span></span>
+      {!!o.photos.length && <div className="flex flex-wrap gap-3">
+        {o.photos.map((ph) => (
+          <a key={ph.url} href={ph.url} target="_blank" rel="noreferrer" className="flex w-[92px] flex-col gap-1 text-ink no-underline">
+            <img src={ph.url} alt="" className="h-[122px] w-[92px] rounded-m object-cover bg-surface-sunk" />
+            <span className="caption truncate">{ph.slot === "look" && ph.name ? ph.name : t(`ob.slot.${ph.slot}`)}</span>
+          </a>
+        ))}
+      </div>}
+      <Facts rows={[
+        [t("ob.recording"), o.recording ? <audio controls preload="none" src={o.recording.url} className="h-9 w-full max-w-[320px]" /> : "—"],
+        [t("ob.twin"), <span className={failed ? "text-changes" : ""}>{twin}</span>],
+        [t("ob.voice"), <span className={v?.state === "failed" ? "text-changes" : ""}>{voice}</span>],
+      ]} />
     </div>
   );
 }

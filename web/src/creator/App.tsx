@@ -1,9 +1,16 @@
-// The creator app (C1–C3), at /c. Signed-out screens: the invite, install, sign-in. Signed in: consent first (C1.08),
-// then her rules (C1.20, "Finish setup"), then the four tabs: My twin, Approvals, Rules, Usage.
+// The creator app (C1–C3), at /c. Signed-out screens: the invite, install, sign-in. Signed in, in the design's order:
+// consent (C1.08), her photos and voice (C1.09–C1.12), notifications (C1.13–C1.15), her twin being made (C1.16), the
+// reveal (C1.17–C1.19), her rules (C1.20, "Finish setup"), then the four tabs: My twin, Approvals, Rules, Usage.
+// The server says which step comes next (/me.step); a phone browser gets the install screen first (C1.02/C1.03).
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { capi, type CMe } from "./capi";
+import { installKind, needsInstall } from "./platform";
+import { Photos } from "./pages/Photos";
+import { Notify } from "./pages/Notify";
+import { Preparing } from "./pages/Preparing";
+import { Meet } from "./pages/Meet";
 import { getLang, setLang } from "../i18n";
 import { Invite } from "./pages/Invite";
 import { Install } from "./pages/Install";
@@ -26,14 +33,18 @@ export function useCMe() {
   return q;
 }
 
-/** Signed-in screens; consent and setup come first, in that order. */
-function Signed({ children, setup }: { children: React.ReactNode; setup?: "consent" | "rules" }) {
+type SetupStep = "consent" | "photos" | "notifications" | "preparing" | "meet" | "rules";
+const STEP_ROUTE: Record<SetupStep, string> = { consent: "/setup/consent", photos: "/setup/photos", notifications: "/setup/notifications", preparing: "/setup/preparing", meet: "/setup/meet", rules: "/setup/rules" };
+/** Signed-in screens; the setup steps come first, in order. Her rules can be set while her twin is being made. */
+function Signed({ children, setup }: { children: React.ReactNode; setup?: SetupStep }) {
   const me = useCMe(), loc = useLocation();
+  if (needsInstall()) return <Navigate to={`/install?p=${installKind()}`} replace state={{ back: loc.pathname }} />;
   if (me.isPending) return <div className="nd c-app min-h-dvh bg-bg" aria-busy="true" />;
   if (me.isError) return <Navigate to="/sign-in" replace state={{ from: loc.pathname + loc.search }} />;
-  if (!me.data.consent && setup !== "consent") return <Navigate to="/setup/consent" replace />;
-  if (me.data.consent && setup === "consent") return <Navigate to={me.data.setupDone ? "/twin" : "/setup/rules"} replace />;
-  if (me.data.consent && !me.data.setupDone && setup !== "rules") return <Navigate to="/setup/rules" replace />;
+  const step = me.data.step as SetupStep | null;
+  const ok = setup === step || (step === "preparing" && setup === "rules") || (setup === "preparing" && (step === "rules" || !step));
+  if (step && !ok) return <Navigate to={STEP_ROUTE[step]} replace />;
+  if (!step && setup && !ok) return <Navigate to="/twin" replace />;
   return <>{children}</>;
 }
 
@@ -44,6 +55,10 @@ export function CreatorApp() {
       <Route path="/install" element={<Install />} />
       <Route path="/sign-in" element={<SignIn />} />
       <Route path="/setup/consent" element={<Signed setup="consent"><Consent /></Signed>} />
+      <Route path="/setup/photos" element={<Signed setup="photos"><Photos /></Signed>} />
+      <Route path="/setup/notifications" element={<Signed setup="notifications"><Notify /></Signed>} />
+      <Route path="/setup/preparing" element={<Signed setup="preparing"><Preparing /></Signed>} />
+      <Route path="/setup/meet" element={<Signed setup="meet"><Meet /></Signed>} />
       <Route path="/setup/rules" element={<Signed setup="rules"><Rules onboarding /></Signed>} />
       <Route path="/approvals" element={<Signed><Approvals /></Signed>} />
       <Route path="/approvals/:itemId" element={<Signed><Item /></Signed>} />

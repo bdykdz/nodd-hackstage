@@ -64,17 +64,17 @@ Before tonight: **nothing** (`/c` and `/c/*` answered 404 "Not here yet"). "Toni
 | Screen | Before | Tonight | Where (tonight) |
 |---|---|---|---|
 | C1.01 Invite landing | missing | done | web/src/creator/pages/Invite.tsx, server/creator.js |
-| C1.02 Install · iPhone | missing | done (instructions, Safari only, not standalone) | creator/pages/Install.tsx |
-| C1.03 Install · Android | missing | done (fires the browser's install prompt when there is one) | creator/pages/Install.tsx |
+| C1.02 Install · iPhone | missing | done; **fixed 2026-12-13**: shown on any phone browser while not installed (also before sign-in and for a signed-in browser session), skippable for the visit; iPhone in Chrome or an in-app browser gets "Open Nodd in Safari first" with a copy-link button | creator/pages/Install.tsx, creator/platform.ts |
+| C1.03 Install · Android | missing | done (fires the browser's install prompt when there is one, else the ⋮ menu steps) | creator/pages/Install.tsx |
 | C1.04 Sign in · code | missing | done | creator/pages/SignIn.tsx |
 | C1.05 Sign in · wrong code | missing | done | creator/pages/SignIn.tsx |
 | C1.06 Sign in · returning, email | missing | done | creator/pages/SignIn.tsx |
 | C1.07 Sign in · email not found | missing | done | creator/pages/SignIn.tsx |
-| C1.08 Consent, hold to agree | missing | done | creator/pages/Consent.tsx (a consent record, providers as the screen states: none) |
-| C1.09–C1.12 Photos and voice | missing | missing | the agency makes the twin in the app today; upload + quality check + voice recording not built |
-| C1.13–C1.15 Notifications | missing | missing | no Web Push; requests would go by email (decision 4) |
-| C1.16 Twin being prepared | missing | missing | no twin pipeline from her photos |
-| C1.17–C1.19 Meet your twin | missing | missing (lower priority) | |
+| C1.08 Consent, hold to agree | missing | done | creator/pages/Consent.tsx (the record names anthropic, openai, higgsfield, elevenlabs, as the 4th promise says; an older hold without ElevenLabs is asked again) |
+| C1.09–C1.12 Photos and voice | missing | done 2026-12-13: face ×3, outfits (named looks, up to 6), upload ring, a first quality check on the phone (too small / too dark → C1.11 sheet), the voice recorded in the browser (2:00, a Romanian text to read, timer, listen, record again, upload) | creator/pages/Photos.tsx, creator/Recorder.tsx, creator/readText.ts, server/onboarding.js |
+| C1.13–C1.15 Notifications | missing | done as screens: the real permission ask, the answer recorded; **push sending isn't wired** (no service worker / VAPID) | creator/pages/Notify.tsx |
+| C1.16 Twin being prepared | missing | done: live from the real steps (face prompt, voice clone, sheet n of 2, ready), failures said plainly | creator/pages/Preparing.tsx |
+| C1.17–C1.19 Meet your twin | missing | done: unlock ring, the sheet on the stage, her looks, "Tap to hear your voice" plays the start of her own recording (no hello clip, no word captions) | creator/pages/Meet.tsx, creator/Stage.tsx |
 | C1.20 Set your rules | missing | done (same component as C3.08, "Finish setup") | creator/pages/Rules.tsx |
 | C2.01 Approvals · several | missing | done | creator/pages/Approvals.tsx |
 | C2.02 Campaign invite | missing | done | creator/pages/Item.tsx |
@@ -86,7 +86,7 @@ Before tonight: **nothing** (`/c` and `/c/*` answered 404 "Not here yet"). "Toni
 | C2.08 Request changes, video | missing | done | creator/pages/Item.tsx |
 | C2.09 Video revised | missing | done ("v2 · revised") | creator/pages/Item.tsx |
 | C2.10 All caught up | missing | done | creator/pages/Approvals.tsx |
-| C3.01 My twin | missing | partly (her twin sheet as a still on the studio colour; no looks, no hello clip) | creator/pages/Twin.tsx |
+| C3.01 My twin | missing | partly → more (2026-12-13): the sheet fills the stage ("Whole sheet" for all of it), her outfits as looks (thumbnails, name, n of N), her voice state + listen, progress while the twin is made; no hello clip, no look twins, no kill switch | creator/pages/Twin.tsx |
 | C3.02 Swiping between looks | missing | missing | no looks |
 | C3.03 Kill switch hold | missing | missing (decision 3 marked "ask Alex") | |
 | C3.04–C3.06 Add a look | missing | missing | |
@@ -101,7 +101,7 @@ Before tonight: **nothing** (`/c` and `/c/*` answered 404 "Not here yet"). "Toni
 |---|---|---|
 | A Staff sign-in | done | Better Auth email OTP, AGENCY_EMAILS |
 | B Adding a creator | partly | 2.04–2.06 done; the invite (B4–B5) built tonight (no email sent tonight) |
-| C Joining Nodd | missing → partly | invite, install, sign-in, consent, rules built; photos/voice, notifications, twin preparation and the reveal missing |
+| C Joining Nodd | missing → mostly | invite, install, sign-in, consent, photos + voice, notifications (ask only), twin being made, the reveal, rules; the twin and her ElevenLabs voice are made by themselves after "Make my twin" |
 | D Brief and match | done | drafts aren't kept part-way |
 | E The invite | missing → done | real campaign invite for creators who can sign in (real, with an email); synthetic creators are still picked at once |
 | F Scripts | partly → mostly | agency side done; tonight: send to the creator, her approve / request changes, revised versions, her approval starts the video (within the cap) |
@@ -119,14 +119,14 @@ Before tonight: **nothing** (`/c` and `/c/*` answered 404 "Not here yet"). "Toni
 | 2 | Brief reading | yes | agency.js readBrief (Claude, low effort) |
 | 3 | Matching | yes (rules: plain + Claude; ranking by Claude) | server/match.js |
 | 4 | Script writing and editing | yes (three scripts, the author conversation, readers, card) | scripts.js, craft.js, agency-campaign.js |
-| 5 | Twin and look preparation | partly: the twin is a character sheet the agency makes in the app (Codex / Nano Banana / Seedream); no looks, no cut-outs, no idle/hello clips, no photo quality check | talents (old app at /), imagecards.js |
+| 5 | Twin and look preparation | partly: the twin is a character sheet, made by itself from her app photos (server/autotwin.js: Claude prompt + 2 Codex sheets) or by the agency; a first photo check on the phone; no look twins, no cut-outs, no idle/hello clips | autotwin.js, onboarding.js, imagecards.js |
 | 6 | Video generation | yes: Higgsfield (Seedance 2.5) through the producer, voice lines re-read by ElevenLabs, auto edit, export | clips.js, higgsfield.js, producer.js, autoedit.js, edits.js |
 | 7 | Sign-in | agency yes; creators built tonight (same Better Auth, emails on talents.email) | server/auth.js |
 | 8 | Email | sign-in code yes (Resend); invite built tonight (not sent tonight); request messages no | server/mail.js |
 | 9 | Push notifications | no | |
 | 10 | Export, labels, audit | yes (visible "Generat cu AI" label, audit log); no C2PA, no paid-partnership tag | edits.js, agency-videos.js |
 | 11 | Private storage of her media | partly: files need the agency session from outside; tonight the creator gets only her own pictures and films through /api/creator/ | server/index.js, server/creator.js |
-| — | Voice (her voice for lines) | yes, ElevenLabs (eleven_v4 readings, voice changer, instant clone) | voice.js |
+| — | Voice (her voice for lines) | yes, ElevenLabs (eleven_v4 readings, voice changer, instant clone); her voice is cloned by itself from her 2-minute app recording (0 credits) and set as her talent voice | voice.js (autoVoice), onboarding.js |
 
 ## After the merge (screens that need files other agents own tonight)
 

@@ -14,7 +14,32 @@ export async function capi<T>(method: string, path: string, body?: unknown): Pro
   return j as T;
 }
 
-export type CMe = { id: string; name: string; first: string; email: string; lang: "en" | "ro" | null; photo: string | null; consent: string | null; setupDone: boolean; twin: boolean; waiting: number };
+export type Step = "consent" | "photos" | "notifications" | "meet" | "rules" | null;
+export type CMe = { id: string; name: string; first: string; email: string; lang: "en" | "ro" | null; photo: string | null; consent: string | null; setupDone: boolean; twin: boolean; waiting: number;
+  step: Step; photosDone: boolean };
+
+/** Raw bytes (a photo or her recording) with upload progress (0–1). */
+export function capiUpload<T>(path: string, blob: Blob, onProgress?: (p: number) => void): Promise<T> {
+  return new Promise((res, rej) => {
+    const x = new XMLHttpRequest();
+    x.open("POST", `/api/creator${path}`);
+    x.withCredentials = true;
+    x.setRequestHeader("content-type", blob.type || "application/octet-stream");
+    x.upload.onprogress = (e) => { if (e.lengthComputable) onProgress?.(e.loaded / e.total); };
+    x.onload = () => {
+      let j: any = {}; try { j = JSON.parse(x.responseText); } catch { /* not JSON */ }
+      if (x.status >= 200 && x.status < 300) res(j as T);
+      else rej(new ApiError(x.status, j.error || `HTTP ${x.status}`, j.key || (j.error ? undefined : "err.http"), j.vars || { status: x.status }));
+    };
+    x.onerror = () => rej(new ApiError(0, "Network error", "err.http", { status: 0 }));
+    x.send(blob);
+  });
+}
+export type Photo = { id: string; image: string; url: string; name: string | null };
+export type StepState = "waiting" | "working" | "done" | "failed";
+export type Progress = { ready: boolean; face: StepState; voice: StepState; sheet: StepState; drawn: number; of: number; percent: number; minutesLeft: number; twinWhy: string | null; voiceWhy: string | null };
+export type Setup = { face: { front: Photo | null; left: Photo | null; right: Photo | null }; looks: Photo[]; voice: { id: string; url: string; seconds: number | null } | null;
+  done: string | null; notify: string | null; progress?: Progress };
 export type InviteInfo = { name: string; email: string; by: string; agency: string | null };
 export type QItem = { id: string; kind: "invite" | "scripts" | "video"; campaign: string; brand: string; due: string | null; placement?: string; isNew: boolean; revised: boolean;
   n?: number; keys?: string[]; key?: string; photo?: string | null; still?: string | null };
@@ -29,7 +54,8 @@ export type VideoItem = { id: string; kind: "video"; campaign: string; brand: st
 export type Item = InviteItem | ScriptsItem | VideoItem;
 export type Rules = { categories: { key: string; refused: boolean; at: string | null }[]; other: { kind: string; text: string }[]; limit: number | null;
   exclusive: { brand: string | null; category: string | null; until: string | null }[]; done: boolean };
-export type Twin = { name: string; sheet: string | null; looks: unknown[]; madeThisWeek: number };
+export type Twin = { name: string; sheet: string | null; looks: Photo[]; front: string | null; recording: { url: string; seconds: number | null } | null; progress: Progress | null;
+  voice: { state: "making" | "done" | "failed"; why: string | null } | null; madeThisWeek: number };
 export type MyConsent = { consent: { at: string; method: string; promises: string[] } | null; photos: number; recordings: number };
 export type Usage = { limit: number | null; month: number; reset: string; videos: { brand: string; campaign: string; key: string; placement: string; at: string }[] };
 export type { Code };

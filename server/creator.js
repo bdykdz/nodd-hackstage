@@ -23,6 +23,8 @@ import { exportOf, videosApi } from "./agency-videos.js";
 import { readVerified } from "./media.js";
 import { exportFile } from "./edits.js";
 import { inviteEmail, sendMail } from "./mail.js";
+import { isHerUpload, nextStep, progressOf, setupApi, setupView } from "./onboarding.js";
+import { autoVoiceOf } from "./voice.js";
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS creator_invites(  -- the invite to join Nodd (2.07): her personal link /c/i/<code>
@@ -53,13 +55,17 @@ export const REASONS = {
 };
 // The refused categories drawn on C1.20 / C3.08, kept as her banned topics (the rule checks and matching already read them).
 export const CATEGORIES = ["Alcohol", "Gambling", "Politics", "Fast food"];
-// What she agrees to on C1.08, word for word in English (the record keeps what the screen said; it names no provider).
+// What she agrees to on C1.08, word for word in English (the record keeps what the screen said, the providers included).
 const PROMISES = [
   "Your face and voice: used only for videos you approve, one by one.",
   "Your rules, always: refused categories, usage limits and exclusivity are hard limits. Nobody can change them but you.",
   "Off whenever you want: hold one button to switch your twin off. You don't need anyone's permission.",
-  "Who makes it: your photos and voice go only to the tools that make your twin and videos: Claude (Anthropic), Codex (OpenAI) and Higgsfield.",
+  "Who makes it: your photos and voice go only to the tools that make your twin and videos: Claude (Anthropic), Codex (OpenAI), Higgsfield and ElevenLabs.",
 ];
+// What the hold grants (the owner, 2026-12-13): the default providers, and ElevenLabs for her voice (named on the screen).
+export const HOLD_PROVIDERS = [...DEFAULT_CONSENT_PROVIDERS, "elevenlabs"];
+/** Her active consent held in the app, if it names every provider the screen names now (an older one, without ElevenLabs, is asked again). */
+const holdOf = (tid) => consentsOf(tid).filter((c) => c.method === "hold" && c.active && HOLD_PROVIDERS.every((p) => c.providers.includes(p))).at(-1) || null;
 
 const first = (n) => String(n || "").split(" ")[0];
 const initials = (email) => { const ps = String(email || "").split("@")[0].split(/[._-]/).filter(Boolean); return (ps.length > 1 ? ps.slice(0, 2).map((p) => p[0]) : [(ps[0] || "").slice(0, 2)]).join("").toUpperCase() || "AS"; };
@@ -97,6 +103,7 @@ export function creatorSetup(t) {
   return [
     { k: "setup.invite", done: !!inv?.sent_at },
     { k: "setup.consent", done: hold },
+    { k: "setup.photosVoice", done: !!t.photos_done_at },
     { k: "setup.twinReady", done: readiness(t).avatar.ok },
     { k: "setup.rulesSet", done: !!t.setup_done_at },
   ];
@@ -319,9 +326,10 @@ export async function creatorApi(req, url, body) {
   if (!who) throw E(401, "err.signIn", {}, "Sign in first.");
   const t = who.talent, lang = langOfT(t), L = LANGS[lang || "en"];
   if (p === "/me" && M === "GET") {
-    const hold = consentsOf(t.id).filter((c) => c.method === "hold" && c.active).at(-1);
+    const hold = holdOf(t.id);
     return { id: t.id, name: t.name, first: first(t.name), email: t.email, lang, photo: facePhoto(t) ? `/api/creator/media/${t.profile_image_id || t.avatar_image_id}` : null,
-      consent: hold ? hold.created_at : null, setupDone: !!t.setup_done_at, twin: !!t.avatar_image_id, waiting: approvals(t).length };
+      consent: hold ? hold.created_at : null, setupDone: !!t.setup_done_at, twin: !!t.avatar_image_id && readiness(t).avatar.ok, waiting: approvals(t).length,
+      step: nextStep(t, !!hold), photosDone: !!t.photos_done_at };
   }
   if (p === "/me" && M === "PUT") {
     if (!LANGS[body?.lang]) throw E(400, "err.lang", {}, "Pick English or Romanian.");
@@ -329,10 +337,12 @@ export async function creatorApi(req, url, body) {
     return { lang: body.lang };
   }
   if (p === "/consent" && M === "POST") { // C1.08: held to the end; recorded with the date, the method and what the screen said
-    if (consentsOf(t.id).some((c) => c.method === "hold" && c.active)) return { ok: true, already: true };
-    const c = insert("consents", { id: newId("con"), talent_id: t.id, granted_by: `${t.name} (in the Nodd app)`, purpose: PROMISES.join(" "), providers: JSON.stringify(DEFAULT_CONSENT_PROVIDERS), until: null,
+    if (holdOf(t.id)) return { ok: true, already: true };
+    const c = insert("consents", { id: newId("con"), talent_id: t.id, granted_by: `${t.name} (in the Nodd app)`, purpose: PROMISES.join(" "), providers: JSON.stringify(HOLD_PROVIDERS), until: null,
       document: null, created_at: now(), method: "hold", promises: JSON.stringify(PROMISES) });
-    logEvent(t.id, "consent.hold", { id: c.id, providers: DEFAULT_CONSENT_PROVIDERS }); // the owner (2026-12-13): the hold grants the default providers, named on the screen
+    // she holds the rights to her own face: her consent in the app is what lets her photos go to the providers it names
+    if (!t.rights_held) update("talents", t.id, { rights_held: 1, updated_at: now() });
+    logEvent(t.id, "consent.hold", { id: c.id, providers: HOLD_PROVIDERS }); // the owner (2026-12-13): the hold grants the default providers and ElevenLabs, named on the screen
     return { ok: true, at: c.created_at };
   }
   if (p === "/consent" && M === "GET") { // C3.07
@@ -342,6 +352,8 @@ export async function creatorApi(req, url, body) {
     const voices = one("SELECT COUNT(*) n FROM talent_voices WHERE talent_id=? AND recording IS NOT NULL", t.id).n;
     return { consent: c ? { at: c.created_at, method: c.method, promises: parse(c.promises, PROMISES) } : null, photos, recordings: voices };
   }
+  const setup = await setupApi(req, t, M, p, body, url, holdOf(t.id));
+  if (setup !== undefined) return setup;
   if (p === "/rules" && M === "GET") return rulesView(t);
   if (p === "/rules/category" && M === "PUT") { // C3.08 / C3.09: a switch, applied at once
     const c = CATEGORIES.find((x) => x === body?.key);
@@ -391,17 +403,18 @@ export async function creatorApi(req, url, body) {
     if (!a) throw E(404, "c.err.noItem", {}, "That isn't waiting for you.");
     return answerVideo(t, a, { ...body, run: r.id });
   }
-  if (p === "/twin" && M === "GET") { // C3.01: her twin's sheet (a still); looks come later
-    const r = readiness(t);
+  if (p === "/twin" && M === "GET") { // C3.01: her twin's sheet (a still), her outfits, her voice; looks as twins come later
+    const r = readiness(t), sv = setupView(t), vo = autoVoiceOf(t.id);
     return { name: first(t.name), sheet: t.avatar_image_id && r.avatar.ok ? `/api/creator/media/${t.avatar_image_id}` : null,
-      looks: [], madeThisWeek: all("SELECT created_at FROM creator_answers WHERE talent_id=? AND kind='video' AND answer='approve'", t.id).filter((x) => Date.now() - Date.parse(x.created_at) < 7 * 864e5).length };
+      looks: sv.looks, front: sv.face.front?.url || null, recording: sv.voice, progress: t.photos_done_at ? progressOf(t) : null,
+      voice: vo ? { state: vo.state, why: vo.why } : null, madeThisWeek: all("SELECT created_at FROM creator_answers WHERE talent_id=? AND kind='video' AND answer='approve'", t.id).filter((x) => Date.now() - Date.parse(x.created_at) < 7 * 864e5).length };
   }
   if (p === "/usage" && M === "GET") return usageView(t);
   // her own pictures, and the films sent to her (not public URLs: the session is checked on every request)
   m = p.match(/^\/media\/(img_[a-f0-9]+)$/);
   if (m && M === "GET") {
     const img = one("SELECT * FROM images WHERE id=? AND talent_id=?", m[1], t.id);
-    if (!img || ![t.avatar_image_id, t.profile_image_id].includes(img.id)) throw E(404, "c.err.noFile", {}, "Not yours.");
+    if (!img || (![t.avatar_image_id, t.profile_image_id].includes(img.id) && !isHerUpload(t.id, img.id))) throw E(404, "c.err.noFile", {}, "Not yours.");
     const { buf } = readVerified(img);
     return { __image: { mime: img.mime, buf } };
   }

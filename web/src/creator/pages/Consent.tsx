@@ -1,5 +1,5 @@
 // C1.08 Consent: the three promises, then "Hold to give consent" (1.2 s). Completion records it in her vault with the date.
-// The record names no provider: the screen names none (the agency's consent records name them).
+// The record keeps the providers the 4th promise names (Claude, Codex, Higgsfield, ElevenLabs); then her photos and voice (C1.09).
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
@@ -14,7 +14,7 @@ export function Consent() {
   const { t, te, dayMonthYear } = useT(), nav = useNavigate(), qc = useQueryClient();
   const [err, setErr] = useState<string | null>(null);
   const done = async () => {
-    try { await capi("POST", "/consent", {}); await qc.invalidateQueries({ queryKey: ["cme"] }); setTimeout(() => nav("/setup/rules", { replace: true }), 500); }
+    try { await capi("POST", "/consent", {}); await qc.invalidateQueries({ queryKey: ["cme"] }); setTimeout(() => nav("/setup/photos", { replace: true }), 500); }
     catch (e) { setErr(te(e)); }
   };
   return (

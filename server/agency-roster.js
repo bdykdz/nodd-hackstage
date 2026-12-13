@@ -11,6 +11,7 @@ import { enqueue, jobView } from "./jobs.js";
 import { packageList, packageReady, readProfile } from "./tiktok.js";
 import { pipelineOf, quoteOf } from "./tiktok-pipeline.js";
 import { autoTwinOf } from "./autotwin.js";
+import { onboardingOf } from "./onboarding.js";
 
 const photo = facePhoto;
 const pastOf = (t) => all(`SELECT a.id, a.title, b.name brand FROM activation_talents x JOIN activations a ON a.id=x.activation_id
@@ -34,6 +35,7 @@ function creatorView(t) {
     style, proposed: lines.filter((l) => l.status !== "confirmed").length,
     autoTwin: autoTwinOf(t.id),
     reading: (() => { const j = readJob(t.id); return j && ["queued", "running"].includes(j.status) ? { status: j.status, paid: !!JSON.parse(j.payload || "{}").pipeline } : null; })(),
+    onboarding: onboardingOf(t), // what the creator gave in the app (photos, recording) and where her twin and voice are
     tiktokProfile: (() => { try { return JSON.parse(one("SELECT profile FROM tiktok_profiles WHERE talent_id=?", t.id)?.profile || "null"); } catch { return null; } })(),
     rules: {
       refused: all("SELECT kind, text FROM banned WHERE talent_id=? AND deleted_at IS NULL ORDER BY created_at", t.id).map((b) => b.text),

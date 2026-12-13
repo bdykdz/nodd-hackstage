@@ -1149,8 +1149,9 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
       const con = await (await C("POST", "/consent", {}, cA)).json();
       const tA = (await call("GET", `/api/talents/${ca.id}`)).body;
       const meA2 = await (await C("GET", "/me", null, cA)).json();
-      check("C1.08: holding records consent with the date, method 'hold' and the default providers (anthropic, openai, higgsfield, named on the screen); C3.07 shows it",
-        con.ok && tA.consents?.length === 1 && tA.consents[0].providers.join() === "anthropic,openai,higgsfield" && tA.consents[0].method === "hold" && !!meA2.consent
+      check("C1.08: holding records consent with the date, method 'hold' and the default providers plus ElevenLabs (named on the screen); C3.07 shows it; the next step is her photos",
+        con.ok && tA.consents?.length === 1 && tA.consents[0].providers.join() === "anthropic,openai,higgsfield,elevenlabs" && tA.consents[0].method === "hold" && !!meA2.consent && meA2.step === "photos"
+        && /Higgsfield and ElevenLabs/.test(tA.consents[0].purpose)
         && (await (await C("GET", "/consent", null, cA)).json()).consent?.promises?.length === 4, JSON.stringify(tA.consents));
 
       // C3.08 rules: her switch is a banned topic the matching reads; Bea doesn't see Ana's
@@ -1213,10 +1214,60 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
       const acc = await C("POST", `/approvals/inv_${kinv3.id}/accept`, {}, cB);
       check("C2.02 Accept: she becomes the campaign's creator", acc.status === 200 && !!tdb.prepare("SELECT 1 FROM activation_talents WHERE activation_id=? AND talent_id=?").get(act3.id, cb.id));
 
+      // C1.09–C1.16: her photos and her 2-minute recording, then "Make my twin": the twin and the voice start by themselves
+      const cc = mk("Cora Creator", "cora@creator.test");
+      await C("POST", "/sign-in/code", { email: "cora@creator.test" });
+      await new Promise((res) => setTimeout(res, 300));
+      const cC = await signIn("cora@creator.test");
+      const raw = (pth, buf, cookie, type = "application/octet-stream") => fetch(`${B}/api/creator${pth}`, { method: "POST", headers: { "content-type": type, origin: B, ...(cookie ? { cookie } : {}) }, body: buf });
+      const before = await raw("/setup/photo?slot=face_front", png, cC);
+      await C("POST", "/consent", {}, cC);
+      const upF = await (await raw("/setup/photo?slot=face_front", png, cC)).json();
+      const herImg = tdb.prepare("SELECT * FROM images WHERE id=?").get(upF.face.front.image);
+      const seeOwn = await C("GET", `/media/${herImg.id}`, null, cC), seeOther = await C("GET", `/media/${herImg.id}`, null, cB);
+      check("C1.09: before consent no photo is taken; her photo lands as her own talent's picture (source 'upload', her profile photo), and only she can open it in the app",
+        before.status === 403 && herImg.talent_id === cc.id && herImg.source === "upload" && seeOwn.status === 200 && seeOther.status === 404
+        && tdb.prepare("SELECT profile_image_id p, rights_held r FROM talents WHERE id=?").get(cc.id).p === herImg.id && tdb.prepare("SELECT COUNT(*) n FROM images WHERE talent_id IN (?,?) AND id=?").get(ca.id, cb.id, herImg.id).n === 0,
+        JSON.stringify({ b: before.status, own: seeOwn.status, other: seeOther.status }));
+      await raw("/setup/photo?slot=face_left", png, cC); await raw("/setup/photo?slot=face_right", png, cC);
+      const lk = await (await raw("/setup/photo?slot=look&name=White%20tee", png, cC)).json();
+      const early = await C("POST", "/setup/done", {}, cC);
+      const audio = (secs, file) => { const f = path.join(DATA, file); execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", `sine=frequency=220:duration=${secs}`, "-c:a", "aac", "-f", "mp4", f]); return fs.readFileSync(f); };
+      const short = await raw("/setup/voice", audio(5, "short.m4a"), cC, "audio/mp4");
+      const rec = await (await raw("/setup/voice", audio(40, "rec.m4a"), cC, "audio/mp4")).json();
+      const recFile = await C("GET", "/recording", null, cC);
+      check("C1.12: the recording (audio/mp4, as an iPhone records it) is kept as mp3 under her name; too short is refused; she can play it back; 'Make my twin' waits for all three faces, an outfit and the voice",
+        lk.looks.length === 1 && lk.looks[0].name === "White tee" && early.status === 400 && (await early.json()).key === "c.err.missing" && short.status === 400
+        && rec.voice?.seconds >= 39 && recFile.status === 200 && recFile.headers.get("content-type") === "audio/mpeg", JSON.stringify({ rec, short: short.status }));
+      const atBefore = tdb.prepare("SELECT value FROM settings WHERE key=?").get(`autotwin:${cc.id}`);
+      const done = await (await C("POST", "/setup/done", {}, cC)).json();
+      const atAfter = JSON.parse(tdb.prepare("SELECT value FROM settings WHERE key=?").get(`autotwin:${cc.id}`)?.value || "null");
+      check("'Make my twin' starts the twin at once (not a quiet minute later): Claude's sheet prompt from her front photo, her photos as Codex's references",
+        !atBefore && done.twin === "started" && atAfter?.state && atAfter.refs.length === 4 && atAfter.refs[0] === herImg.id
+        && tdb.prepare("SELECT face_id FROM image_prompts WHERE id=?").get(atAfter.prompt).face_id === herImg.id, JSON.stringify({ done, atAfter }));
+      let tv = null;
+      for (let i = 0; i < 40 && !tv; i++) { await new Promise((res) => setTimeout(res, 250)); tv = tdb.prepare("SELECT * FROM talent_voices WHERE talent_id=? ORDER BY version DESC").get(cc.id); }
+      const vcard = tv && tdb.prepare("SELECT * FROM voice_cards WHERE id=?").get(tv.card_id);
+      const holdC = tdb.prepare("SELECT * FROM consents WHERE talent_id=? AND method='hold'").get(cc.id);
+      const agencyVoice = (await call("GET", `/api/talents/${cc.id}/voice`)).body;
+      check("…and her ElevenLabs voice by itself (fake here): an instant clone of her recording, 0 characters, no isolation, set as her voice under her consent, advertising allowed by her own consent",
+        done.voice === "started" && tv?.how === "made" && tv.consent_id === holdC.id && tv.ads_allowed === 1 && /the creator, in the Nodd app/.test(tv.confirmed_by) && tv.real_person === 1
+        && vcard.mode === "real" && vcard.credits_max === 0 && !JSON.parse(vcard.request).steps.some((x) => x.what === "isolate") && vcard.status === "done"
+        && agencyVoice.problem === null && agencyVoice.voice?.voice_id === tv.voice_id, JSON.stringify({ tv, vcard: vcard && { s: vcard.status, m: vcard.credits_max }, p: agencyVoice.problem }));
+      const again = await (await C("POST", "/setup/done", {}, cC)).json();
+      const noMore = await raw("/setup/photo?slot=look", png, cC);
+      await C("POST", "/setup/notify", { choice: "denied" }, cC);
+      const meC = await (await C("GET", "/me", null, cC)).json();
+      const page = await (await A("GET", `/agency/roster/${cc.id}`, null, cookie)).json();
+      check("once per talent: 'Make my twin' again starts nothing new, photos are closed; after the notifications answer she goes on; the agency's creator page shows her photos, recording, twin and voice",
+        again.twin === "already" && again.voice === "already" && noMore.status === 409 && ["preparing", "rules", "meet"].includes(meC.step) && meC.photosDone
+        && page.onboarding?.photos.length === 4 && page.onboarding.recording?.url.startsWith("/audio/") && page.onboarding.voice?.state === "done" && page.onboarding.progress.voice === "done"
+        && page.setup && tdb.prepare("SELECT COUNT(*) n FROM voice_cards WHERE talent_id=?").get(cc.id).n === 1, JSON.stringify({ again, meC, ob: page.onboarding }).slice(0, 600));
+
       // her files only: another creator's picture and films not sent to her are refused; the app is served at /c
       const otherPic = await C("GET", `/media/${imgB.id}`, null, cA), film = await C("GET", "/films/exp_000000000000", null, cA);
-      const page = await fetch(`${B}/c/approvals`);
-      check("her own pictures and films only; /c serves the creator app (not 'Not here yet')", otherPic.status === 404 && film.status === 404 && page.status !== 404, `${otherPic.status} ${film.status} ${page.status}`);
+      const cpage = await fetch(`${B}/c/approvals`);
+      check("her own pictures and films only; /c serves the creator app (not 'Not here yet')", otherPic.status === 404 && film.status === 404 && cpage.status !== 404, `${otherPic.status} ${film.status} ${cpage.status}`);
       await A("POST", "/auth/sign-out", {}, cA);
       check("…and a creator signing out ends her session", (await C("GET", "/me", null, cA)).status === 401);
     }

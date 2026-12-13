@@ -1,7 +1,7 @@
 // C1.06 email (returning) → C1.04 the code (6 boxes, resend after 60 s) · C1.05 wrong code · C1.07 email not found.
 // From the invite the code is sent at once to her invited email.
 import { useEffect, useRef, useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { Warning } from "@phosphor-icons/react";
 import { authClient } from "../../auth";
@@ -10,11 +10,17 @@ import { getLang, useT } from "../../i18n";
 import { Spinner } from "../../components/Spinner";
 import { Bottom, LangSwitch, Logo, Screen } from "../bits";
 import { InviteCard } from "./Invite";
+import { installKind, needsInstall } from "../platform";
 
 type St = { email?: string; invite?: { by: string; agency: string | null }; autoSend?: boolean; from?: string } | null;
 const send = (email: string) => capi<{ sent: boolean; wait: number }>("POST", "/sign-in/code", { email, lang: getLang() });
 
 export function SignIn() {
+  const st = (useLocation().state as St) || {};
+  if (needsInstall()) return <Navigate to={`/install?p=${installKind()}`} replace state={{ ...st, back: "/sign-in" }} />; // a phone browser: install first (C1.02/C1.03)
+  return <SignInSteps />;
+}
+function SignInSteps() {
   const st = (useLocation().state as St) || {};
   const [email, setEmail] = useState<string | null>(st.autoSend && st.email ? st.email : null);
   const [sentAt, setSentAt] = useState<number>(0);

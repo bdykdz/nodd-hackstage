@@ -25,6 +25,9 @@ import { VIDEO_DIR, probe, storeOnce } from "./edits.js";
 import { isPast, today } from "./dates.js";
 
 const EL = "https://api.elevenlabs.io";
+// A voice made from the creator's own recording in the creator app points at her consent record (held in the app, no end
+// date): the voice can be used while that consent is active, and stops when she withdraws it.
+if (!db.prepare("PRAGMA table_info(talent_voices)").all().some((c) => c.name === "consent_id")) { try { db.exec("ALTER TABLE talent_voices ADD COLUMN consent_id TEXT"); } catch {} }
 const VOICE_DIR = path.join(DATA, "media", "voice");
 fs.mkdirSync(VOICE_DIR, { recursive: true });
 const OUTPUT_FORMAT = "mp3_44100_192"; // Creator tier and above (the docs); the account is Creator
@@ -164,8 +167,9 @@ export function voiceOf(talentId) { return one("SELECT * FROM talent_voices WHER
 export function voiceProblem(t, v = voiceOf(t.id)) {
   if (!v || v.how === "none") return `${t.name || "This talent"} has no voice.`;
   if (v.real_person) {
-    if (!v.consent_by || !v.consent_document || !v.consent_until) return `${t.name}'s voice is a real person's (${v.owner}): their written consent isn't recorded.`;
-    if (isPast(v.consent_until)) return `${t.name}'s voice: ${v.consent_by}'s consent ENDED on ${v.consent_until} (today is ${today()}).`;
+    if (!v.consent_by || !v.consent_document || (!v.consent_until && !v.consent_id)) return `${t.name}'s voice is a real person's (${v.owner}): their written consent isn't recorded.`;
+    if (v.consent_until && isPast(v.consent_until)) return `${t.name}'s voice: ${v.consent_by}'s consent ENDED on ${v.consent_until} (today is ${today()}).`;
+    if (v.consent_id && !consentsOf(t.id).some((c) => c.id === v.consent_id && c.active)) return `${t.name}'s voice: the consent it was made under (${v.consent_id}) is no longer active.`;
   }
   if (t.origin === "real" && !consentsOf(t.id).some((c) => c.active && c.providers.includes("elevenlabs"))) return `${t.name} is a real person and no active consent names ElevenLabs.`;
   if (!v.ads_allowed) return `${t.name}'s voice: its terms, as recorded, don't allow advertising.`;
@@ -185,7 +189,7 @@ function consentDocument(text, by) {
 }
 /** A line in the rights register saying whose voice the talent speaks with. Real voices only; never changed. */
 function rightsNote(t, v, ref) {
-  const text = `${t.name}'s voice is ${v.real_person ? `${v.owner}'s` : `not a real person's (${v.owner})`}: “${v.voice_name}” (ElevenLabs ${v.voice_id})${v.real_person ? `, by written consent of ${v.consent_by} until ${v.consent_until}` : ""}; advertising ${v.ads_allowed ? `allowed (confirmed by ${v.confirmed_by})` : "not allowed"}.`;
+  const text = `${t.name}'s voice is ${v.real_person ? `${v.owner}'s` : `not a real person's (${v.owner})`}: “${v.voice_name}” (ElevenLabs ${v.voice_id})${v.real_person ? `, by written consent of ${v.consent_by} ${v.consent_until ? `until ${v.consent_until}` : `while consent record ${v.consent_id} stays active`}` : ""}; advertising ${v.ads_allowed ? `allowed (confirmed by ${v.confirmed_by})` : "not allowed"}.`;
   insert("rights_notes", { id: newId("rn"), at: now(), talent_id: t.id, talent_name: t.name, kind: "voice", text, document: v.consent_document || null, document_sha256: v.consent_sha256 || null, ref });
 }
 function voiceFields(b, t) {
@@ -300,11 +304,13 @@ export async function readingCard(aid, talent, body) {
 /** A voice from a recording: trimmed here (mp3 192 kbps), optionally isolated by ElevenLabs (paid), then an instant clone. */
 on("POST", "/api/talents/:id/voice-cards", async ({ params, body }) => {
   const t = loadTalent(params.id);
+  return makeVoiceCard(t, body, voiceFields({ ...body, real_person: body.real_person !== false }, t));
+});
+async function makeVoiceCard(t, body, f) {
   const mode = body.mode === "test" ? "test" : "real";
   if (mode === "real" && !key() && !FAKE_ALL) throw httpError(400, "ELEVENLABS_API_KEY isn't set in .env.");
   const ref = one("SELECT * FROM audio_refs WHERE id=?", body.recording_id);
   if (!ref) throw httpError(400, "Upload the recording first.");
-  const f = voiceFields({ ...body, real_person: body.real_person !== false }, t);
   if (!f.ads_allowed) throw httpError(400, "Tick whether the voice may be used in advertising (and who confirmed it): a voice made here is for the talent's ads.");
   const name = str(body.name, 100);
   if (!name) throw httpError(400, "Name the voice (as it will appear in ElevenLabs).");
@@ -336,7 +342,44 @@ on("POST", "/api/talents/:id/voice-cards", async ({ params, body }) => {
     request: JSON.stringify({ address: EL, steps }), approval_code: codeOf("make_voice", mode, steps, max), credits_est: isolate ? isoEst : 0, credits_max: max, created_at: now() };
   insert("voice_cards", c);
   return { card: cardView(live(c.id)), notices };
-});
+}
+
+/** The creator's voice, made by itself from the recording she gave in the creator app (the owner, 2026-12-13: "make an
+ * instant voice clone automatically"). An instant clone without isolation: ElevenLabs documents no charge (0 characters
+ * on the card; it takes one voice slot). Her consent record must name ElevenLabs; advertising is allowed by her own
+ * consent, confirmed by her in the app. Once per talent: a failure is shown and left for a person, never retried. */
+const AUTO = (tid) => `autovoice:${tid}`;
+export async function autoVoice(t, recordingId, consent) {
+  if (getSetting(AUTO(t.id))) return "already";
+  if (!consent?.active || !consent.providers.includes("elevenlabs")) return "consent";
+  const day = consent.created_at.slice(0, 10);
+  const f = { owner: t.name, real_person: 1, consent_by: `${t.name} (held to agree in the Nodd app)`, consent_document: `Nodd consent record ${consent.id}, given by ${t.name} in the creator app on ${day}; it names ElevenLabs`,
+    consent_sha256: null, consent_until: null, consent_id: consent.id, terms: "Her own voice, from the recording she made in the Nodd app; used only for videos she approves, one by one (her consent).",
+    ads_allowed: 1, confirmed_by: `${t.name} (the creator, in the Nodd app: her own consent)`, note: "Made by itself from the creator's recording (instant clone, no isolation)." };
+  setSetting(AUTO(t.id), { state: "making", recording: recordingId, at: now() });
+  try {
+    const { card } = await makeVoiceCard(t, { mode: "real", recording_id: recordingId, name: `Nodd · ${t.name}`.slice(0, 100), description: `Nodd: ${t.name}'s own voice, from the creator app` }, f);
+    if (card.credits_max !== 0) throw new Error("the card would use characters"); // never: no isolation step
+    await approveVoiceCard(card.id, card.approval_code, "by itself (the creator's recording in the Nodd app; an instant clone uses no characters)");
+    setSetting(AUTO(t.id), { state: "making", recording: recordingId, card: card.id, at: now() });
+    logEvent(t.id, "autovoice.started", { card: card.id, recording: recordingId });
+    return null;
+  } catch (e) {
+    setSetting(AUTO(t.id), { state: "failed", recording: recordingId, why: e.message, at: now() });
+    logEvent(t.id, "autovoice.failed", { why: e.message });
+    return "failed";
+  }
+}
+/** Where the automatic voice is: making | done | failed (with why), and the voice made. */
+export function autoVoiceOf(tid) {
+  const st = getSetting(AUTO(tid));
+  if (!st) return null;
+  if (st.state === "failed" || !st.card) return { state: st.state, why: st.why || null, at: st.at, recording: st.recording };
+  const c = one("SELECT status, error, results FROM voice_cards WHERE id=?", st.card);
+  const v = one("SELECT voice_name, voice_id FROM talent_voices WHERE card_id=?", st.card);
+  const state = v ? "done" : !c || ["card", "approved", "sending"].includes(c.status) ? "making" : "failed";
+  return { state, why: state === "failed" ? c?.error || c?.status || "no card" : null, at: st.at, recording: st.recording, card: st.card, voice: v ? v.voice_name : null };
+}
 
 /** A film's own voice, changed into the talent's voice (timing and pauses kept): the film's sound is isolated by
  * ElevenLabs, then the isolated voice goes through the Voice Changer with the talent's voice. Two paid calls, each once.
@@ -397,7 +440,8 @@ async function recheck(c) {
     }
   } else {
     const t = loadTalent(c.talent_id), D = JSON.parse(c.display);
-    if (D.voice.real_person && isPast(D.voice.consent_until)) throw new Error(`${D.voice.consent_by}'s consent ENDED on ${D.voice.consent_until}`);
+    if (D.voice.real_person && D.voice.consent_until && isPast(D.voice.consent_until)) throw new Error(`${D.voice.consent_by}'s consent ENDED on ${D.voice.consent_until}`);
+    if (D.voice.consent_id && !consentsOf(t.id).some((x) => x.id === D.voice.consent_id && x.active)) throw new Error(`the consent record ${D.voice.consent_id} is no longer active`);
     if (t.origin === "real" && !consentsOf(t.id).some((x) => x.active && x.providers.includes("elevenlabs"))) throw new Error(`no active consent of ${t.name} names ElevenLabs`);
     for (const s of R.steps) for (const f of s.files || []) if (f.file && sha256(fs.readFileSync(path.join(VOICE_DIR, f.file))) !== f.sha256) throw new Error("the recording to send changed since the card was made");
   }
@@ -415,7 +459,7 @@ export async function approveVoiceCard(id, code, by) {
   try {
     c = live(c.id);
     if (c.status !== "card") throw httpError(409, "This card was already approved.");
-    if (c.mode === "real") { const L = allowanceLine(c.credits_max); if (L.over) throw httpError(409, `${L.text} Nothing was sent.`); }
+    if (c.mode === "real" && c.credits_max > 0) { const L = allowanceLine(c.credits_max); if (L.over) throw httpError(409, `${L.text} Nothing was sent.`); } // a card that uses no characters can't go over it
     run("UPDATE voice_cards SET status='approved', approved_at=?, used_note=? WHERE id=? AND status='card'", now(), c.mode === "real" ? "held at the card's maximum until measured" : null, c.id);
     db.exec("COMMIT");
   } catch (e) { db.exec("ROLLBACK"); throw e; }
@@ -510,7 +554,7 @@ registerHandler("voice_send", async ({ cardId }, job) => {
       const t = loadTalent(c.talent_id), v = D.voice;
       const row = insert("talent_voices", { id: newId("tvo"), talent_id: t.id, version: nextVersion(t.id), how: "made", voice_id: j.voice_id, voice_name: s.form.name, category: "cloned",
         owner: v.owner, real_person: v.real_person, consent_by: v.consent_by, consent_document: v.consent_document, consent_sha256: v.consent_sha256, consent_until: v.consent_until, terms: v.terms, ads_allowed: v.ads_allowed,
-        confirmed_by: v.confirmed_by, note: v.note, card_id: c.id, created_at: now(),
+        confirmed_by: v.confirmed_by, note: v.note, card_id: c.id, created_at: now(), ...(v.consent_id ? { consent_id: v.consent_id } : {}),
         recording: JSON.stringify({ ...D.recording, isolated: D.isolate ? results.find((r) => r.what === "isolate")?.sha256 : null }) });
       if (c.mode === "real") rightsNote(t, row, c.id);
       logEvent(t.id, "voice.made", { name: s.form.name, voice_id: j.voice_id, card: c.id });

@@ -1,20 +1,13 @@
 // C1.01 Invite landing: who invited her, Nodd in one line, the three steps, her email. Get started → install (C1.02/C1.03)
-// on a phone that can install, else straight to the code (sent to her invited email).
+// on any phone browser while Nodd isn't installed, else straight to the code (sent to her invited email).
 import { useNavigate, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { capi, type InviteInfo } from "../capi";
 import { useT } from "../../i18n";
 import { Bottom, LangSwitch, Logo, Screen } from "../bits";
+import { installKind, needsInstall } from "../platform";
 
-export const isStandalone = () => window.matchMedia?.("(display-mode: standalone)").matches || (navigator as { standalone?: boolean }).standalone === true;
-export const isIosSafari = () => /iP(hone|ad|od)/.test(navigator.userAgent) && /Safari/.test(navigator.userAgent) && !/CriOS|FxiOS|EdgiOS/.test(navigator.userAgent);
-/** Where "Get started" goes: the install step when this phone can install Nodd and it isn't installed yet, else the code. */
-export function afterInvite(): "ios" | "android" | null {
-  if (isStandalone()) return null;
-  if (isIosSafari()) return "ios";
-  if (window.__nodd_bip) return "android";
-  return null;
-}
+export { isStandalone, isIosSafari } from "../platform";
 
 export function InviteCard({ by, agency }: { by: string; agency: string | null }) {
   const { t } = useT();
@@ -30,9 +23,9 @@ export function Invite() {
   const { code = "" } = useParams(), { t } = useT(), nav = useNavigate();
   const q = useQuery({ queryKey: ["invite", code], queryFn: () => capi<InviteInfo>("GET", `/invite/${code}`), retry: false });
   const start = () => {
-    const inv = q.data!, next = afterInvite();
-    const state = { email: inv.email, invite: { by: inv.by, agency: inv.agency }, autoSend: true };
-    if (next) nav(`/install?p=${next}`, { state }); else nav("/sign-in", { state });
+    const inv = q.data!;
+    const state = { email: inv.email, invite: { by: inv.by, agency: inv.agency }, autoSend: true, back: "/sign-in" };
+    if (needsInstall()) nav(`/install?p=${installKind()}`, { state }); else nav("/sign-in", { state });
   };
   if (q.isError) return (
     <Screen><div className="c-pad flex flex-col gap-4 pt-6"><Logo /><h1 className="display-m m-0">{t("c.inv.gone")}</h1><p className="body m-0 text-ink-muted">{t("c.inv.goneSub")}</p></div></Screen>
