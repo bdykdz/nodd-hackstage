@@ -145,7 +145,7 @@ function Scripts({ d }: { d: ScriptsItem }) {
           {c?.product && <p className="body-s m-0"><strong>{t("c.it.product")}</strong> {c.product}</p>}
           {s.card?.status === "running" && <p className="caption m-0 flex items-center gap-2 text-ink-muted"><Spinner />{t("c.it.reading")}</p>}
           <div className="nd-card flex items-center gap-4 p-3">
-            {lk?.sheet || me.data?.photo ? <img src={lk?.sheet || me.data!.photo!} alt="" className="h-14 w-14 flex-none rounded-[12px] object-cover" style={{ objectPosition: "22% 18%" }} /> : <span className="h-14 w-14 flex-none rounded-[12px] bg-surface-sunk" />}
+            {lk?.thumb || me.data?.photo ? <img src={lk?.thumb || me.data!.photo!} alt="" className="h-14 w-14 flex-none rounded-[12px] object-cover" style={{ objectPosition: "50% 22%" }} /> : <span className="h-14 w-14 flex-none rounded-[12px] bg-surface-sunk" />}
             <span className="min-w-0"><strong className="body block">{lk?.name ? (lk.status === "done" ? t("c.lk.picked", { name: lk.name }) : lk.name) : c?.look || t("c.it.yourTwin")}</strong>
               <span className="caption block text-ink-muted">{lk?.why || meta}</span></span>
           </div>

@@ -15,7 +15,7 @@ import { all, db, getSetting, insert, logEvent, newId, now, one, setSetting, upd
 import { E, LANGS, T } from "./i18n.js";
 import { auth, creatorByEmail, creatorSessionOf } from "./auth.js";
 import { PUBLIC_URL } from "./env.js";
-import { consentsOf, facePhoto, readiness, DEFAULT_CONSENT_PROVIDERS } from "./talents.js";
+import { consentsOf, readiness, DEFAULT_CONSENT_PROVIDERS } from "./talents.js";
 import { latestBrief, startCheck } from "./activations.js";
 import { startScripts } from "./scripts.js";
 import { cardOf, scriptsOf } from "./agency-campaign.js";
@@ -25,6 +25,8 @@ import { exportFile } from "./edits.js";
 import { inviteEmail, sendMail } from "./mail.js";
 import { isHerUpload, nextStep, progressOf, setupApi, setupView } from "./onboarding.js";
 import { MAX_LOOKS, isHerLookSheet, looksApi, looksView, scriptLookView } from "./looks.js";
+import { framesView, profileFrame } from "./frames.js";
+import { redrawApi, redrawView } from "./redraw.js";
 import { autoVoiceOf } from "./voice.js";
 
 db.exec(`
@@ -69,6 +71,8 @@ export const HOLD_PROVIDERS = [...DEFAULT_CONSENT_PROVIDERS, "elevenlabs"];
 const holdOf = (tid) => consentsOf(tid).filter((c) => c.method === "hold" && c.active && HOLD_PROVIDERS.every((p) => c.providers.includes(p))).at(-1) || null;
 
 const first = (n) => String(n || "").split(" ")[0];
+/** Her own photo in the creator app, on her own media route (she can't open /media/...): her front photo, else her twin. */
+const myPhoto = (t) => { const id = t.profile_image_id || t.avatar_image_id; return id ? `/api/creator/media/${id}` : null; };
 const initials = (email) => { const ps = String(email || "").split("@")[0].split(/[._-]/).filter(Boolean); return (ps.length > 1 ? ps.slice(0, 2).map((p) => p[0]) : [(ps[0] || "").slice(0, 2)]).join("").toUpperCase() || "AS"; };
 const agencyName = () => getSetting("agency.name") || null;
 const parse = (s, d) => { try { return s ? JSON.parse(s) : d; } catch { return d; } };
@@ -122,12 +126,12 @@ export function inviteToCampaign(a, t) {
 export function campaignInviteView(aid) {
   const r = campaignInviteOf(aid);
   if (!r) return null;
-  const t = one("SELECT id, name, avatar_image_id, profile_image_id FROM talents WHERE id=?", r.talent_id);
+  const t = one("SELECT * FROM talents WHERE id=?", r.talent_id);
   const reminders = parse(r.reminders, []);
   const last = reminders.at(-1) || r.created_at;
   return { id: r.id, status: r.status, at: r.created_at, opened_at: r.opened_at, answered_at: r.answered_at, reasons: parse(r.reasons, []), note: r.note || "",
     reminders, remind_after: new Date(Date.parse(last) + 24 * 3600e3).toISOString(),
-    creator: t ? { id: t.id, name: t.name, photo: facePhoto(t) } : null };
+    creator: t ? { id: t.id, name: t.name, photo: profileFrame(t) } : null }; // the agency's view (4.01)
 }
 function accept(a, inv) {
   if (one("SELECT 1 FROM activation_talents WHERE activation_id=?", a.id)) throw E(409, "err.hasCreator", {}, "This campaign already has its creator.");
@@ -200,9 +204,9 @@ function approvals(t) {
   for (const a of myCampaigns(t)) {
     const waiting = sentScripts(a).filter((s) => !s.answer);
     if (waiting.length) items.push({ id: `scr_${a.id}`, kind: "scripts", campaign: campaignName(a), brand: brandOf(a).name || "", due: a.due || null, n: waiting.length,
-      keys: waiting.map((s) => s.key), revised: waiting.some((s) => s.revised), isNew: waiting.some((s) => !s.opened_at), photo: facePhoto(t) });
+      keys: waiting.map((s) => s.key), revised: waiting.some((s) => s.revised), isNew: waiting.some((s) => !s.opened_at), photo: myPhoto(t) });
     for (const v of sentVideos(a).filter((x) => !x.answer))
-      items.push({ id: `vid_${v.run}`, kind: "video", campaign: campaignName(a), brand: brandOf(a).name || "", due: a.due || null, key: v.key, n: v.n, revised: v.n > 1, isNew: false, still: v.film.stills[0] ? `/api/creator/films/${v.film.id}/still/0` : null, photo: facePhoto(t) });
+      items.push({ id: `vid_${v.run}`, kind: "video", campaign: campaignName(a), brand: brandOf(a).name || "", due: a.due || null, key: v.key, n: v.n, revised: v.n > 1, isNew: false, still: v.film.stills[0] ? `/api/creator/films/${v.film.id}/still/0` : null, photo: myPhoto(t) });
   }
   return items.sort((x, y) => (x.due || "9999").localeCompare(y.due || "9999"));
 }
@@ -329,7 +333,7 @@ export async function creatorApi(req, url, body) {
   const t = who.talent, lang = langOfT(t), L = LANGS[lang || "en"];
   if (p === "/me" && M === "GET") {
     const hold = holdOf(t.id);
-    return { id: t.id, name: t.name, first: first(t.name), email: t.email, lang, photo: facePhoto(t) ? `/api/creator/media/${t.profile_image_id || t.avatar_image_id}` : null,
+    return { id: t.id, name: t.name, first: first(t.name), email: t.email, lang, photo: myPhoto(t),
       consent: hold ? hold.created_at : null, setupDone: !!t.setup_done_at, twin: !!t.avatar_image_id && readiness(t).avatar.ok, waiting: approvals(t).length,
       step: nextStep(t, !!hold), photosDone: !!t.photos_done_at };
   }
@@ -408,18 +412,22 @@ export async function creatorApi(req, url, body) {
   if (p === "/twin" && M === "GET") { // C3.01: her twin's sheet (a still), her looks (one sheet per outfit, server/looks.js), her voice
     const r = readiness(t), sv = setupView(t), vo = autoVoiceOf(t.id);
     return { name: first(t.name), sheet: t.avatar_image_id && r.avatar.ok ? `/api/creator/media/${t.avatar_image_id}` : null,
+      frames: t.avatar_image_id && r.avatar.ok ? framesView(t.avatar_image_id, (img) => `/api/creator/media/${img}`) : null, // the main twin's profile, front, back (server/frames.js)
       looks: looksView(t, (img) => `/api/creator/media/${img}`), maxLooks: MAX_LOOKS, front: sv.face.front?.url || null, recording: sv.voice, progress: t.photos_done_at ? progressOf(t) : null,
-      voice: vo ? { state: vo.state, why: vo.why } : null,
+      voice: vo ? { state: vo.state, why: vo.why } : null, redraw: redrawView(t), // "Edit my twin" going on (server/redraw.js)
       sample: vo?.sample ? { state: vo.sample.state, url: vo.sample.audio ? "/api/creator/voice-sample" : null, seconds: vo.sample.seconds ?? null } : null, madeThisWeek: all("SELECT created_at FROM creator_answers WHERE talent_id=? AND kind='video' AND answer='approve'", t.id).filter((x) => Date.now() - Date.parse(x.created_at) < 7 * 864e5).length };
   }
   if (p === "/usage" && M === "GET") return usageView(t);
+  const redraw = await redrawApi(req, t, M, p, url, holdOf(t.id)); // "Edit my twin": new face photos or voice, then the twin redrawn (server/redraw.js)
+  if (redraw !== undefined) return redraw;
   const looks = await looksApi(req, t, M, p, url, holdOf(t.id)); // her looks: see, add, remove (C3.01, C3.04–C3.06)
   if (looks !== undefined) return looks;
   // her own pictures, and the films sent to her (not public URLs: the session is checked on every request)
   m = p.match(/^\/media\/(img_[a-f0-9]+)$/);
   if (m && M === "GET") {
     const img = one("SELECT * FROM images WHERE id=? AND talent_id=?", m[1], t.id);
-    if (!img || (![t.avatar_image_id, t.profile_image_id].includes(img.id) && !isHerUpload(t.id, img.id) && !isHerLookSheet(t.id, img.id))) throw E(404, "c.err.noFile", {}, "Not yours.");
+    const ok = (id) => [t.avatar_image_id, t.profile_image_id].includes(id) || isHerUpload(t.id, id) || isHerLookSheet(t.id, id);
+    if (!img || !(ok(img.id) || (img.kind === "frame" && ok(img.parent_id)))) throw E(404, "c.err.noFile", {}, "Not yours."); // a frame of one of her sheets (server/frames.js) too
     const { buf } = readVerified(img);
     return { __image: { mime: img.mime, buf } };
   }

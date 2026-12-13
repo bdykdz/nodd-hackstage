@@ -349,23 +349,27 @@ async function makeVoiceCard(t, body, f) {
  * on the card; it takes one voice slot). Her consent record must name ElevenLabs; advertising is allowed by her own
  * consent, confirmed by her in the app. Once per talent: a failure is shown and left for a person, never retried. */
 const AUTO = (tid) => `autovoice:${tid}`;
-export async function autoVoice(t, recordingId, consent) {
-  if (getSetting(AUTO(t.id))) return "already";
+export async function autoVoice(t, recordingId, consent, { again = false } = {}) {
+  // again: "Edit my twin" (server/redraw.js), her new recording made into a new voice once more; the earlier rounds are kept in `before`
+  const prev = getSetting(AUTO(t.id));
+  if (prev && !again) return "already";
+  if (prev && again && autoVoiceOf(t.id)?.state === "making") return "running";
+  const before = prev ? [...(prev.before || []), { ...prev, before: undefined }] : undefined;
   if (!consent?.active || !consent.providers.includes("elevenlabs")) return "consent";
   const day = consent.created_at.slice(0, 10);
   const f = { owner: t.name, real_person: 1, consent_by: `${t.name} (held to agree in the Nodd app)`, consent_document: `Nodd consent record ${consent.id}, given by ${t.name} in the creator app on ${day}; it names ElevenLabs`,
     consent_sha256: null, consent_until: null, consent_id: consent.id, terms: "Her own voice, from the recording she made in the Nodd app; used only for videos she approves, one by one (her consent).",
     ads_allowed: 1, confirmed_by: `${t.name} (the creator, in the Nodd app: her own consent)`, note: "Made by itself from the creator's recording (instant clone, no isolation)." };
-  setSetting(AUTO(t.id), { state: "making", recording: recordingId, at: now() });
+  setSetting(AUTO(t.id), { state: "making", recording: recordingId, at: now(), before });
   try {
     const { card } = await makeVoiceCard(t, { mode: "real", recording_id: recordingId, name: `Nodd · ${t.name}`.slice(0, 100), description: `Nodd: ${t.name}'s own voice, from the creator app` }, f);
     if (card.credits_max !== 0) throw new Error("the card would use characters"); // never: no isolation step
     await approveVoiceCard(card.id, card.approval_code, "by itself (the creator's recording in the Nodd app; an instant clone uses no characters)");
-    setSetting(AUTO(t.id), { state: "making", recording: recordingId, card: card.id, at: now() });
+    setSetting(AUTO(t.id), { state: "making", recording: recordingId, card: card.id, at: now(), before });
     logEvent(t.id, "autovoice.started", { card: card.id, recording: recordingId });
     return null;
   } catch (e) {
-    setSetting(AUTO(t.id), { state: "failed", recording: recordingId, why: e.message, at: now() });
+    setSetting(AUTO(t.id), { state: "failed", recording: recordingId, why: e.message, at: now(), before });
     logEvent(t.id, "autovoice.failed", { why: e.message });
     return "failed";
   }

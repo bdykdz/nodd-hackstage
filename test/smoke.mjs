@@ -10,7 +10,7 @@ const PORT = Number(process.env.SMOKE_PORT) || 4391, B = `http://127.0.0.1:${POR
 const DATA = path.join(ROOT, ".cache", `test-data-${PORT}`);
 fs.rmSync(DATA, { recursive: true, force: true });
 const srv = spawn("node", ["server/index.js"], { cwd: ROOT, env: { ...process.env, PORT, NODD_DATA: DATA, NODD_VIDEO_MODELS: "test/fixtures/video-models.json", OPENROUTER_API_KEY: "dummy-smoke-never-sent", HIGGSFIELD_API_KEY: "dummy-smoke-never-sent", AGENCY_EMAILS: "as@smoke.test", NODD_NO_EMAIL: "1", NODD_FAKE_OPENROUTER: "1", NODD_NO_CLAUDE: "1", ELEVENLABS_API_KEY: "dummy-smoke-never-sent", NODD_FAKE_ELEVENLABS: "1", CREATORINTEL_URL: "off", NODD_FAKE_CREATORINTEL: "1",
-  NODD_FAKE_CLAUDE: "look sheet prompt,look pick", ...(process.argv.includes("--codex") ? {} : { NODD_FAKE_CODEX: "1" }) }, stdio: ["ignore", "pipe", "inherit"] });
+  NODD_FAKE_CLAUDE: "look sheet prompt,look pick,redraw sheet prompt", ...(process.argv.includes("--codex") ? {} : { NODD_FAKE_CODEX: "1" }) }, stdio: ["ignore", "pipe", "inherit"] });
 let srvOut = ""; srv.stdout.on("data", (d) => { srvOut += d; });
 await new Promise((r) => srv.stdout.on("data", (d) => String(d).includes("running") && r()));
 
@@ -1390,6 +1390,92 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
           && LK.sheetFor(cora, trL.id).image_id === rows[2].sheet_image_id && kept?.removed === true && kept.used === true && kept.name === "Grey hoodie"
           && (!v2look || !JSON.parse(v2look.offered).includes(l2.id)) && LK.sheetFor(cora, trL2.id).image_id !== rows[2].sheet_image_id,
           JSON.stringify({ sent: sentL.status, p2: pick2?.look_id, rm: rmMain.status, p3: pick3 && { o: pick3.offered, l: pick3.look_id }, kept, v2look }).slice(0, 600));
+      }
+
+      // Each twin sheet in its three frames (server/sheet-split.js, server/frames.js), the agency's picture after vault setup, and
+      // "Edit my twin" (server/redraw.js): Claude's fill and Codex's drawings are fakes here (NODD_FAKE_CLAUDE / NODD_FAKE_CODEX)
+      {
+        const SS = await import(path.join(ROOT, "server/sheet-split.js"));
+        const pic = (c) => media(`edit-${c}.png`, ["-f", "lavfi", "-i", `color=c=${c}:s=64x80`, "-frames:v", "1"]);
+        const synth = path.join(DATA, "synthetic-sheet.png");
+        execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "color=c=0x8a8a8a:s=900x600", "-vf",
+          "drawbox=x=40:y=60:w=300:h=540:color=0xb04030:t=fill,drawbox=x=470:y=40:w=120:h=540:color=0x30a050:t=fill,drawbox=x=700:y=40:w=120:h=540:color=0x3050c0:t=fill", "-frames:v", "1", synth]);
+        const sp = await SS.splitSheet(synth);
+        const pxAt = (buf, x, y) => { const f = path.join(DATA, "frame-probe.jpg"); fs.writeFileSync(f, buf); return [...execFileSync("ffmpeg", ["-v", "error", "-i", f, "-vf", `format=rgb24,crop=1:1:${x}:${y}`, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])]; };
+        const near = (a, b) => a.length === 3 && a.every((v, i) => Math.abs(v - b[i]) < 40);
+        const RED = [0xb0, 0x40, 0x30], GREEN = [0x30, 0xa0, 0x50], BLUE = [0x30, 0x50, 0xc0], GREY = [0x8a, 0x8a, 0x8a];
+        check("frames: a synthetic 3-panel sheet (a close-up reaching the bottom, two standing figures) is split into 3 portrait crops, in order, each on its own person, the neighbours left out",
+          sp.frames.length === 3 && sp.method === "figures" && sp.rects.every((r) => r.width === 450 && r.height === 600)
+          && near(pxAt(sp.frames[0], 225, 300), RED) && near(pxAt(sp.frames[1], 225, 300), GREEN) && near(pxAt(sp.frames[2], sp.centres[2] - sp.rects[2].left, 300), BLUE)
+          && near(pxAt(sp.frames[1], 4, 300), GREY) && near(pxAt(sp.frames[1], 445, 300), GREY) && near(pxAt(sp.frames[2], 4, 300), GREY),
+          JSON.stringify({ m: sp.method, r: sp.rects, c: sp.centres }));
+        // the server splits every sheet by itself (the backfill at start, then new ones within seconds): 3 frames each, linked to the sheet
+        const sheetIds = [tdb.prepare("SELECT avatar_image_id a FROM talents WHERE id=?").get(cc.id).a, ...tdb.prepare("SELECT sheet_image_id s FROM talent_looks WHERE talent_id=? AND main=0 AND removed_at IS NULL AND state='ready'").all(cc.id).map((r) => r.s)];
+        const split = await (async () => { for (let i = 0; i < 40; i++) { const rs = sheetIds.map((id) => tdb.prepare("SELECT * FROM sheet_frames WHERE sheet_image_id=?").get(id)); if (rs.every((r) => r?.frames)) return rs; await new Promise((res) => setTimeout(res, 500)); } return null; })();
+        const frameRows = (split || []).map((r) => JSON.parse(r.frames).map((id) => tdb.prepare("SELECT * FROM images WHERE id=?").get(id)));
+        check("frames: each of her sheets got 3 crops (pictures of kind 'frame', the sheet as parent, the sheet untouched); the start said so in the log",
+          /frames: at start/.test(srvOut) && split?.length === sheetIds.length && frameRows.every((fr, i) => fr.length === 3 && fr.every((im) => im?.kind === "frame" && im.parent_id === sheetIds[i] && im.source === "derived" && im.talent_id === cc.id))
+          && tdb.prepare("SELECT kind FROM images WHERE id=?").get(sheetIds[0]).kind === "sheet", JSON.stringify(split).slice(0, 300));
+        const F = (i, n) => `/media/${frameRows[i][n].id}`, CF = (i, n) => `/api/creator/media/${frameRows[i][n].id}`;
+        const pageF = await (await A("GET", `/agency/roster/${cc.id}`, null, cookie)).json();
+        check("2.02: the agency's creator page gives every look its three frames (profile, front, back), the main twin first, and the main twin's frames; never asks for the whole sheet in the row",
+          pageF.looks.length === 2 && pageF.looks[0].main && pageF.looks.every((l) => l.frames?.length === 3) && pageF.looks[0].frames.join() === [F(0, 0), F(0, 1), F(0, 2)].join()
+          && pageF.looks[1].frames.join() === [F(1, 0), F(1, 1), F(1, 2)].join() && pageF.twinFrames?.join() === pageF.looks[0].frames.join()
+          && (await fetch(`${B}${F(1, 2)}`, { headers: { cookie } })).status === 200, JSON.stringify(pageF.looks.map((l) => l.frames)));
+        const twinF = await (await C("GET", "/twin", null, cC)).json();
+        const ownFrame = await C("GET", CF(1, 0).replace("/api/creator", ""), null, cC), otherFrame = await C("GET", CF(1, 0).replace("/api/creator", ""), null, cB);
+        check("C3.01: My twin gets the frames (face first) of each look; the round look thumbnails are frame 2 (the full body from the front), never her outfit photo; only she can open them",
+          twinF.frames?.join() === [CF(0, 0), CF(0, 1), CF(0, 2)].join() && twinF.looks.every((l) => l.frames?.length === 3 && l.thumb === l.frames[1]) && twinF.looks[1].thumb === CF(1, 1)
+          && twinF.looks.every((l) => l.thumb !== l.photo) && ownFrame.status === 200 && otherFrame.status === 404, JSON.stringify(twinF.looks.map((l) => [l.thumb, l.photo])));
+        const twinSrc = fs.readFileSync(path.join(ROOT, "web/src/creator/pages/Twin.tsx"), "utf8"), stageSrc = fs.readFileSync(path.join(ROOT, "web/src/creator/Stage.tsx"), "utf8");
+        const enC = fs.readFileSync(path.join(ROOT, "web/src/i18n/creator.en.ts"), "utf8");
+        check("C3.01: the 'Your voice' card under the looks is gone (the stage's 'Tap to hear your voice' stays), and so is the floating 'Whole sheet' button",
+          !/VoiceRow|"c\.tw\.voice"|c\.tw\.voiceSample/.test(twinSrc) && !/"c\.tw\.voice":|"c\.st\.whole"/.test(enC) && !/c\.st\.whole|setWhole/.test(stageSrc) && /c\.st\.hear/.test(stageSrc));
+        // the agency's picture of her: before her vault setup, what it was (her front photo); after, frame 1 of her main twin
+        const rowOfCora = async () => (await (await A("GET", "/agency/roster", null, cookie)).json()).creators.find((x) => x.id === cc.id)?.photo;
+        const before = await rowOfCora();
+        await C("POST", "/rules/finish", {}, cC);
+        const after = await rowOfCora(), pageAfter = await (await A("GET", `/agency/roster/${cc.id}`, null, cookie)).json();
+        const campAfter = await (await A("GET", `/agency/campaigns/act_clooks`, null, cookie)).json();
+        const meC2 = await (await C("GET", "/me", null, cC)).json(), apprC = await (await C("GET", "/approvals", null, cC)).json();
+        check("the agency's picture of a creator: her front photo before vault setup; after it, frame 1 (the face) of her main twin, on the roster, her page and the campaign; the creator app keeps her own photo route",
+          before === `/media/${tdb.prepare("SELECT profile_image_id p FROM talents WHERE id=?").get(cc.id).p}` && after === F(0, 0) && pageAfter.photo === F(0, 0) && pageAfter.vaulted
+          && campAfter.creator?.photo === F(0, 0) && meC2.photo?.startsWith("/api/creator/media/") && apprC.items.every((it) => !it.photo || it.photo.startsWith("/api/creator/media/")),
+          JSON.stringify({ before, after, camp: campAfter.creator?.photo, me: meC2.photo }));
+        // "Edit my twin": a new front photo and a new recording, kept aside until she confirms; one click redraws the twin, then her other look, and makes her voice again
+        const avatar0 = tdb.prepare("SELECT avatar_image_id a FROM talents WHERE id=?").get(cc.id).a, look1 = pageF.looks[1].id;
+        const voices0 = tdb.prepare("SELECT COUNT(*) n FROM talent_voices WHERE talent_id=?").get(cc.id).n, cards0 = tdb.prepare("SELECT COUNT(*) n FROM voice_cards WHERE talent_id=?").get(cc.id).n;
+        const nothing = await C("POST", "/twin/edit/confirm", {}, cC), nothingJ = await nothing.json();
+        const ed1 = await (await raw("/twin/edit/photo?slot=face_front", pic("teal"), cC, "image/png")).json();
+        const ed2 = await (await raw("/twin/edit/voice", audio(30, "new-voice.m4a"), cC, "audio/mp4")).json();
+        const stillOld = tdb.prepare("SELECT profile_image_id p, avatar_image_id a FROM talents WHERE id=?").get(cc.id);
+        const bEdit = await C("POST", "/twin/edit/confirm", {}, cB), bEditJ = await bEdit.json(), bRec = await C("GET", "/twin/edit/recording", null, cB);
+        const go1 = await C("POST", "/twin/edit/confirm", {}, cC), go1J = await go1.json();
+        const go2 = await C("POST", "/twin/edit/confirm", {}, cC), go2J = await go2.json();
+        const upWhile = await raw("/twin/edit/photo?slot=face_left", pic("olive"), cC, "image/png");
+        const pageR = await (await A("GET", `/agency/roster/${cc.id}`, null, cookie)).json();
+        check("Edit my twin: nothing to redraw until she changes something; her new photo and recording wait aside (her twin unchanged); the screen says what it redraws and costs (2 Claude fills ≈ $0.14, 3 Codex drawings, the sample's ~99 characters)",
+          nothing.status === 400 && nothingJ.key === "c.err.nothingChanged" && ed1.changed?.front && !ed1.changed.left && ed2.changed?.voice && ed2.voice?.changed && ed2.voice.url === "/api/creator/twin/edit/recording"
+          && ed2.quote?.photos && ed2.quote.voice && ed2.quote.looks === 1 && ed2.quote.claude === 2 && ed2.quote.usd === 0.14 && ed2.quote.drawings === 3 && ed2.quote.sampleChars >= 90
+          && stillOld.a === avatar0 && stillOld.p === herImg.id, JSON.stringify({ n: nothingJ, q: ed2.quote, c: ed2.changed }));
+        check("Edit my twin: one click starts the redraw once; a second start while it runs is refused, and so are new photos meanwhile; another creator can't start it (it's only ever her own) nor hear her new recording; the agency's page shows it",
+          go1.status === 200 && go1J.redraw?.running && go2.status === 409 && go2J.key === "c.err.redrawRunning" && upWhile.status === 409 && ((bEdit.status === 409 && bEditJ.key === "c.err.twinNotReady") || (bEdit.status === 403 && bEditJ.key === "c.err.consentFirst")) && bRec.status === 404
+          && pageR.redraw?.running && pageR.redraw.photos && pageR.redraw.voice
+          && tdb.prepare("SELECT COUNT(*) n FROM jobs WHERE talent_id=? AND kind='sheet_fill' AND json_extract(payload,'$.extra.purpose')='redraw sheet prompt'").get(cc.id).n === 1, JSON.stringify({ go1: go1.status, go2: go2J, b: bEditJ, r: pageR.redraw }));
+        const doneR = await (async () => { for (let i = 0; i < 90; i++) { const st = JSON.parse(tdb.prepare("SELECT value FROM settings WHERE key=?").get(`redraw:${cc.id}`)?.value || "null"); if (st?.twin && ["done", "failed"].includes(st.twin.state)) return st; await new Promise((res) => setTimeout(res, 500)); } return null; })();
+        const tR = tdb.prepare("SELECT * FROM talents WHERE id=?").get(cc.id), lR = tdb.prepare("SELECT * FROM talent_looks WHERE id=?").get(look1);
+        const fillR = JSON.parse(tdb.prepare("SELECT payload FROM jobs WHERE talent_id=? AND kind='sheet_fill' AND json_extract(payload,'$.extra.purpose')='redraw sheet prompt'").get(cc.id).payload);
+        const promptR = tdb.prepare("SELECT face_id FROM image_prompts WHERE id=?").get(fillR.promptId);
+        const lookFills = tdb.prepare("SELECT COUNT(*) n FROM image_prompts WHERE talent_id=? AND notes LIKE ?").get(cc.id, `%(${look1})%`).n;
+        let tv2 = null; for (let i = 0; i < 40 && !tv2; i++) { tv2 = tdb.prepare("SELECT * FROM talent_voices WHERE talent_id=? ORDER BY version DESC").get(cc.id); if (tdb.prepare("SELECT COUNT(*) n FROM talent_voices WHERE talent_id=?").get(cc.id).n <= voices0) { tv2 = null; await new Promise((res) => setTimeout(res, 250)); } }
+        await new Promise((res) => setTimeout(res, 1500));
+        const cards1 = tdb.prepare("SELECT COUNT(*) n FROM voice_cards WHERE talent_id=?").get(cc.id).n;
+        const hist = JSON.parse(lR.history || "[]");
+        check("Edit my twin: her new photo became her front photo; Claude's fill read it; the new sheet is her twin (the old one kept); her other look was drawn again from it (its old sheet in its history); her voice was made again (a new voice, and its sample), once",
+          doneR?.twin.state === "done" && tR.profile_image_id === ed1.face.front.image && promptR.face_id === ed1.face.front.image && tR.avatar_image_id !== avatar0 && !!tdb.prepare("SELECT 1 FROM images WHERE id=?").get(avatar0)
+          && lR.state === "ready" && lR.sheet_image_id && lR.sheet_image_id !== sheetIds[1] && hist.length === 1 && hist[0].sheet === sheetIds[1] && lookFills === 2
+          && tv2 && tdb.prepare("SELECT COUNT(*) n FROM talent_voices WHERE talent_id=?").get(cc.id).n === voices0 + 1 && cards1 === cards0 + 2
+          && !(await (await A("GET", `/agency/roster/${cc.id}`, null, cookie)).json()).redraw?.running, JSON.stringify({ st: doneR?.twin, look: lR && { s: lR.state, h: hist.length }, lookFills, v: voices0, cards: [cards0, cards1] }));
       }
 
       // her files only: another creator's picture and films not sent to her are refused; the app is served at /c

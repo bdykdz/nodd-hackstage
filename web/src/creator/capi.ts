@@ -35,10 +35,10 @@ export function capiUpload<T>(path: string, blob: Blob, onProgress?: (p: number)
     x.send(blob);
   });
 }
-export type Photo = { id: string; image: string; url: string; name: string | null };
+export type Photo = { id: string; image: string; url: string; name: string | null; changed?: boolean };
 export type StepState = "waiting" | "working" | "done" | "failed";
 export type Progress = { ready: boolean; face: StepState; voice: StepState; sheet: StepState; drawn: number; of: number; percent: number; minutesLeft: number; twinWhy: string | null; voiceWhy: string | null };
-export type Setup = { face: { front: Photo | null; left: Photo | null; right: Photo | null }; looks: Photo[]; voice: { id: string; url: string; seconds: number | null; from: "recorded" | "upload"; trimmedFrom: number | null } | null;
+export type Setup = { face: { front: Photo | null; left: Photo | null; right: Photo | null }; looks: Photo[]; voice: { id: string; url: string; seconds: number | null; from: "recorded" | "upload"; trimmedFrom: number | null; changed?: boolean } | null;
   done: string | null; notify: string | null; progress?: Progress };
 export type InviteInfo = { name: string; email: string; by: string; agency: string | null };
 export type QItem = { id: string; kind: "invite" | "scripts" | "video"; campaign: string; brand: string; due: string | null; placement?: string; isNew: boolean; revised: boolean;
@@ -56,11 +56,19 @@ export type Rules = { categories: { key: string; refused: boolean; at: string | 
   exclusive: { brand: string | null; category: string | null; until: string | null }[]; done: boolean };
 /** One look: the twin in one outfit, its own sheet made by itself (server/looks.js). "waiting": starts once the twin is done. */
 export type Look = { id: string; name: string | null; state: "waiting" | "making" | "ready" | "failed"; why: string | null; sheet: string | null; photo: string | null; url: string | null;
+  frames: string[] | null; thumb: string | null; // its sheet cut in three: profile, front, back (server/frames.js); thumb = the front
   main: boolean; removable: boolean; outfit: string | null; isNew: boolean; at: string; readyAt: string | null;
   progress: { photo: StepState; match: StepState; ready: boolean; percent: number; minutesLeft: number } };
 export type Looks = { looks: Look[]; max: number };
-export type LookPick = { status: "done" | "running" | "failed" | "only"; id?: string | null; name?: string | null; why?: string | null; sheet?: string | null; removed?: boolean; used?: boolean; error?: string | null } | null;
-export type Twin = { name: string; sheet: string | null; looks: Look[]; maxLooks: number; front: string | null; recording: { url: string; seconds: number | null } | null; progress: Progress | null;
+export type LookPick = { status: "done" | "running" | "failed" | "only"; id?: string | null; name?: string | null; why?: string | null; sheet?: string | null; thumb?: string | null; removed?: boolean; used?: boolean; error?: string | null } | null;
+export type Redraw = { running: boolean; at: string; photos: boolean; voice: boolean; twin: string | null; why: string | null; voiceState: "making" | "done" | "failed" | null;
+  looks: { done: number; of: number; failed: number } | null; percent: number };
+/** "Edit my twin" (server/redraw.js): her photos and voice with what she changed (drafts until she confirms), what it costs. */
+export type TwinEdit = Setup & { changed: { front: boolean; left: boolean; right: boolean; voice: boolean };
+  quote: { photos: boolean; voice: boolean; looks: number; claude: number; usd: number; perSheet: number; drawings: number; sampleChars: number };
+  blocked: string | null; consent: { photos: boolean; voice: boolean };
+  progress: (Progress & { looks: { done: number; of: number; failed: number } | null; changed: { photos: boolean; voice: boolean }; at: string }) | null; redraw: Redraw | null };
+export type Twin = { name: string; sheet: string | null; frames: string[] | null; redraw: Redraw | null; looks: Look[]; maxLooks: number; front: string | null; recording: { url: string; seconds: number | null } | null; progress: Progress | null;
   sample: { state: "making" | "done" | "failed"; url: string | null; seconds: number | null } | null;
   voice: { state: "making" | "done" | "failed"; why: string | null } | null; madeThisWeek: number };
 export type MyConsent = { consent: { at: string; method: string; promises: string[] } | null; photos: number; recordings: number };

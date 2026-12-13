@@ -661,4 +661,7 @@ export const ro: Dict = {
   "lk.main": "Geamănul principal", "lk.making": "Se face…", "lk.waiting": "Pornește când geamănul e gata", "lk.failed": "Nu s-a putut face: {why}",
   "lk.none": "Încă niciun look: fiecare ținută pe care {first} o adaugă în aplicația creatorilor devine un look, făcut de la sine.", "lk.readOnly": "adăugate de {first}, doar citire",
   "lk.note": "Nodd alege look-ul pentru fiecare scenariu.",
+  "lk.frames": "Chip, față, spate", "lk.f.profile": "Chip", "lk.f.front": "Din față", "lk.f.back": "Din spate", "lk.prev": "Vederea anterioară", "lk.next": "Vederea următoare", "lk.preparing": "Pregătim vederile…",
+  "lk.redraw": "{first} își redesenează geamănul din poze noi, în aplicația creatorului · {pct}%", "lk.redrawVoice": "{first} a dat o înregistrare nouă; vocea e făcută din nou.",
+  "lk.redrawLooks": "Look-uri desenate din nou: {n} din {of}", "lk.redrawFailed": "Redesenarea geamănului din pozele noi ale lui {first} nu a mers: {why}. Geamănul rămâne cum era.",
 };

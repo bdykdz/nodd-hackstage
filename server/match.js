@@ -6,7 +6,8 @@ import { registerHandler, setLive } from "./jobs.js";
 import { askJSON } from "./claude.js";
 import { brandText, briefText, latestBrief } from "./activations.js";
 import { T } from "./i18n.js";
-import { consentsOf, loadTalent, readiness, talentContext, facePhoto } from "./talents.js";
+import { consentsOf, loadTalent, readiness, talentContext } from "./talents.js";
+import { profileFrame } from "./frames.js";
 import { isPast, untilText } from "./dates.js";
 const raw = (text) => T("raw", { text: String(text || "").replace(/\.$/, "") }); // words Claude wrote, already in the user's language
 
@@ -72,7 +73,7 @@ registerHandler("match_creators", async ({ activationId, lang = "English" }, job
     }
   }
   S.done(T("m.checked", { n: ready.length }));
-  const leftOut = ready.filter((t) => why.has(t.id)).map((t) => ({ id: t.id, name: t.name, handle: t.handle || null, photo: facePhoto(t), why: why.get(t.id) }));
+  const leftOut = ready.filter((t) => why.has(t.id)).map((t) => ({ id: t.id, name: t.name, handle: t.handle || null, photo: profileFrame(t), why: why.get(t.id) }));
   for (const l of leftOut) S.done(T("m.leftOut", { name: l.name, why: l.why }));
   const eligible = ready.filter((t) => !why.has(t.id));
 
@@ -108,7 +109,7 @@ registerHandler("match_creators", async ({ activationId, lang = "English" }, job
 
   const named = a.named_talent_id ? roster.find((t) => t.id === a.named_talent_id) || loadTalent(a.named_talent_id) : null;
   const shortlist = ranked.map((r) => ({
-    id: r.t.id, name: r.t.name, handle: r.t.handle || null, photo: facePhoto(r.t),
+    id: r.t.id, name: r.t.name, handle: r.t.handle || null, photo: profileFrame(r.t),
     score: Math.max(0, Math.min(100, r.score)), line: r.line, why: r.why.slice(0, 3),
     tags: [["hooks", r.hooks], ["formats", r.formats], ["tone", r.tone]].filter(([, v]) => v).map(([k, v]) => ({ k, v })),
     allow: allowList(r.t, brand), possible: possible.get(r.t.id) || [], named: r.t.id === named?.id,

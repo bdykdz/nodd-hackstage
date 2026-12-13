@@ -81,7 +81,7 @@ on("GET", "/api/talents/:id", ({ params }) => {
   return {
     talent: t, readiness: readiness(t), gate: gate(t),
     consents: consentsOf(t.id),
-    images: all("SELECT * FROM images WHERE talent_id=? ORDER BY created_at DESC", t.id).map((i) => ({ ...i, refs: JSON.parse(i.refs || "[]"), check: checkImage(i) })),
+    images: all("SELECT * FROM images WHERE talent_id=? AND kind IS NOT 'frame' ORDER BY created_at DESC", t.id) /* a sheet's frames are for display only (server/frames.js) */.map((i) => ({ ...i, refs: JSON.parse(i.refs || "[]"), check: checkImage(i) })),
     dna: all("SELECT * FROM dna WHERE talent_id=? AND deleted_at IS NULL ORDER BY created_at", t.id),
     banned: all("SELECT * FROM banned WHERE talent_id=? AND deleted_at IS NULL ORDER BY created_at", t.id),
     exclusivities: all("SELECT * FROM exclusivities WHERE talent_id=? AND deleted_at IS NULL ORDER BY created_at", t.id).map((e) => ({ ...e, ended: isPast(e.until) })),

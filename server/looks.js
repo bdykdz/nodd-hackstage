@@ -22,6 +22,7 @@ import { enqueue, registerHandler } from "./jobs.js";
 import { askJSON } from "./claude.js";
 import { checkImage, storeImage } from "./media.js";
 import { consentsOf, loadTalent } from "./talents.js";
+import { framesView } from "./frames.js";
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS talent_looks(   -- one outfit = one look: the twin in that outfit, with its own sheet (an image of kind 'sheet'); main = the first outfit, whose sheet is the main twin
@@ -198,13 +199,14 @@ function progressOf(l) { // C3.05: photo checked, matching to her twin (Claude's
 const stateOf = (l) => (l.state === "ready" ? "ready" : l.state === "failed" ? "failed" : "making");
 function viewOf(t, l, media) {
   const sheet = l.state === "ready" ? sheetOf(t, l) : null;
-  return { id: l.id, name: l.name, state: stateOf(l), why: l.state === "failed" ? l.why : null, sheet: sheet ? media(sheet) : null, photo: l.outfit_image_id ? media(l.outfit_image_id) : null,
+  const frames = sheet ? framesView(sheet, media) : null; // its sheet's profile, front and back (server/frames.js); thumb: the front
+  return { id: l.id, name: l.name, state: stateOf(l), why: l.state === "failed" ? l.why : null, sheet: sheet ? media(sheet) : null, frames, thumb: frames?.[1] || null, photo: l.outfit_image_id ? media(l.outfit_image_id) : null,
     url: sheet || l.outfit_image_id ? media(sheet || l.outfit_image_id) : null, main: !!l.main, removable: !l.main, outfit: l.outfit || null,
     isNew: !l.main && l.state === "ready" && !!l.ready_at && Date.now() - Date.parse(l.ready_at) < 3 * 864e5, at: l.created_at, readyAt: l.ready_at || null, progress: progressOf(l) };
 }
 function waitingView(t, u, media) { // an outfit whose look starts once her twin is done
   const main = isMainOutfit(t, u.image_id);
-  return { id: u.id, name: u.name, state: "waiting", why: null, sheet: null, photo: media(u.image_id), url: media(u.image_id), main, removable: !main, outfit: null,
+  return { id: u.id, name: u.name, state: "waiting", why: null, sheet: null, frames: null, thumb: null, photo: media(u.image_id), url: media(u.image_id), main, removable: !main, outfit: null,
     isNew: false, at: u.created_at, readyAt: null, progress: progressOf(null) };
 }
 /** Her looks, the first (the main twin) first, then outfits still waiting for her twin. `media`: a picture id → its URL. */
@@ -367,10 +369,10 @@ export function scriptLookView(treatmentId, lang, media) {
   const t = tr && leadOf(tr.activation_id);
   if (!t) return null;
   const r = ensurePick(treatmentId);
-  if (!r) { const ls = readyLooks(t); return ls.length === 1 ? { status: "only", name: ls[0].name, sheet: media(sheetOf(t, ls[0])) } : null; }
+  if (!r) { const ls = readyLooks(t); return ls.length === 1 ? { status: "only", name: ls[0].name, sheet: media(sheetOf(t, ls[0])), thumb: framesView(sheetOf(t, ls[0]), media)?.[1] || null } : null; }
   if (r.status !== "done") return { status: r.status, error: r.status === "failed" ? r.error : null };
   const l = one("SELECT * FROM talent_looks WHERE id=?", r.look_id);
   const s = sheetFor(t, treatmentId);
-  return { status: "done", id: l?.id || null, name: l?.name || null, why: lang === "ro" ? r.why_ro : r.why_en, sheet: s.image_id ? media(s.image_id) : null,
+  return { status: "done", id: l?.id || null, name: l?.name || null, why: lang === "ro" ? r.why_ro : r.why_en, sheet: s.image_id ? media(s.image_id) : null, thumb: s.image_id ? framesView(s.image_id, media)?.[1] || null : null,
     removed: !!l?.removed_at, used: s.look?.id === r.look_id };
 }

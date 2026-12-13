@@ -663,4 +663,7 @@ export const en: Dict = {
   "lk.main": "Main twin", "lk.making": "Being made…", "lk.waiting": "Starts once the twin is ready", "lk.failed": "Couldn't be made: {why}",
   "lk.none": "No looks yet: each outfit {first} adds in the creator app becomes a look, made by itself.", "lk.readOnly": "added by {first}, read only",
   "lk.note": "Nodd picks the look for each script.",
+  "lk.frames": "Face, front, back", "lk.f.profile": "Face", "lk.f.front": "Front", "lk.f.back": "Back", "lk.prev": "Previous view", "lk.next": "Next view", "lk.preparing": "Preparing the views…",
+  "lk.redraw": "{first} is redrawing their twin from new photos in the creator app · {pct}%", "lk.redrawVoice": "{first} gave a new voice recording; their voice is being made again.",
+  "lk.redrawLooks": "Looks drawn again: {n} of {of}", "lk.redrawFailed": "Redrawing the twin from {first}'s new photos didn't work: {why}. The twin stays as it was.",
 };

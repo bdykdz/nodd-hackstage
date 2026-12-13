@@ -12,7 +12,7 @@ import { clock, KEEP_S, MIN_S } from "./Recorder";
 export const VOICE_ACCEPT = "audio/*,video/*,.m4a,.mp3,.wav,.aac,.ogg,.oga,.opus,.webm,.mp4,.mov,.caf";
 const MAX_MB = 100;
 
-export function UploadVoice({ file, onClose, onPick, onDone }: { file: File | null; onClose: () => void; onPick: () => void; onDone: (s: Setup) => void }) {
+export function UploadVoice({ file, onClose, onPick, onDone, path = "/setup/voice" }: { file: File | null; onClose: () => void; onPick: () => void; onDone: (s: Setup) => void; path?: string }) {
   const { t, te } = useT();
   const [len, setLen] = useState<number | null | "?">(null), [playing, setPlaying] = useState(false), [busy, setBusy] = useState(false), [prog, setProg] = useState(0), [err, setErr] = useState<string | null>(null);
   const el = useRef<HTMLMediaElement | null>(null);
@@ -39,7 +39,7 @@ export function UploadVoice({ file, onClose, onPick, onDone }: { file: File | nu
   const use = async () => {
     if (!file) return;
     el.current?.pause(); setBusy(true); setErr(null); setProg(0);
-    try { const s = await capiUpload<Setup>("/setup/voice?from=upload", file, setProg); onDone(s); onClose(); }
+    try { const s = await capiUpload<Setup>(`${path}?from=upload`, file, setProg); onDone(s); onClose(); }
     catch (e) { setErr(te(e)); }
     finally { setBusy(false); }
   };
