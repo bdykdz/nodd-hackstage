@@ -59,7 +59,7 @@ Paths: server files in `server/`, agency pages in `web/src/pages/`.
 
 ## Creator app (C1.01–C3.12)
 
-Before tonight: **nothing** (`/c` and `/c/*` answered 404 "Not here yet"). Status after tonight's work is in the last column.
+Before tonight: **nothing** (`/c` and `/c/*` answered 404 "Not here yet"). "Tonight" is what was built on branch worktree-agent-a2ddbc09c4ebc0868 and checked by the smoke test (creator gate and flows) and by screenshots at 390×844 on throwaway data. Paths are under `web/src/creator/`; the API is `server/creator.js` (`/api/creator/*`). The creator app is a second Vite entry (`web/c/index.html`, `web/vite.creator.config.ts`, built into `web/dist-c` by the same `npx vite build`), served at `/c`.
 
 | Screen | Before | Tonight | Where (tonight) |
 |---|---|---|---|
@@ -106,7 +106,7 @@ Before tonight: **nothing** (`/c` and `/c/*` answered 404 "Not here yet"). Statu
 | E The invite | missing → done | real campaign invite for creators who can sign in (real, with an email); synthetic creators are still picked at once |
 | F Scripts | partly → mostly | agency side done; tonight: send to the creator, her approve / request changes, revised versions, her approval starts the video (within the cap) |
 | G Videos | partly | made, checked, approved by the agency; tonight: the creator's approve / request changes. Video editor (5.03–5.06) missing |
-| H Export and done | done | export uses the agency's approval (videos approved by both are marked) |
+| H Export and done | done | export still uses the agency's approval alone; her video answer is stored and shown, not yet required for export (question for the owner) |
 | I The vault | missing → partly | My twin (still), consent, rules, usage; looks, kill switch missing |
 | J Queues | partly | Review done; creator Approvals built tonight |
 | K Notifications and messages | missing | sign-in code email exists; invite email built (not sent tonight); no push, no request emails |

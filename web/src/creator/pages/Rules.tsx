@@ -21,7 +21,7 @@ export function Rules({ onboarding = false }: { onboarding?: boolean }) {
   };
   const finish = async () => { setBusy(true); try { await capi("POST", "/rules/finish", {}); await qc.invalidateQueries({ queryKey: ["cme"] }); nav("/twin", { replace: true }); } catch (e) { setErr(te(e)); setBusy(false); } };
   const r = q.data;
-  const ex = r?.exclusive.filter((e) => !e.until || e.until >= new Date().toISOString().slice(0, 10)).map((e) => e.brand || e.category).filter(Boolean).join(", ");
+  const ex = r?.exclusive.filter((e) => !e.until || e.until >= new Date().toISOString().slice(0, 10)).map((e) => [e.brand, e.category].filter(Boolean).join(", ")).filter(Boolean).join("; ");
   return (
     <Screen bottom={onboarding ? <Bottom><button className="nd-btn nd-btn--primary nd-btn--block c-btn" onClick={finish} disabled={busy || !r}>{busy && <Spinner />}{t("c.ru.finish")}</button></Bottom> : <TabBar />}>
       <div className="c-pad flex flex-col gap-4 pt-8 pb-4">

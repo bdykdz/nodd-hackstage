@@ -15,3 +15,4 @@ body { overscroll-behavior: none; -webkit-tap-highlight-color: transparent; }
 .c-dark .nd-tab { color: #B9BAC2; }
 .c-dark .nd-tab[aria-current="page"] { background: #2A2C31; color: #FFFFFF; }
 .c-stage-panel { background: #0B0C0E; color: #FFFFFF; border-radius: 32px 32px 0 0; }
+.c-app .overline { text-transform: uppercase; letter-spacing: 0.06em; }

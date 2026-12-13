@@ -46,7 +46,7 @@ function Row({ it }: { it: QItem }) {
           : <BrandTile name={it.brand} />}
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="overline text-ink-muted">{t(`c.ap.kind.${it.kind}`)}</span>
-          <span className="body truncate font-bold">{it.campaign}</span>
+          <span className="body line-clamp-2 font-bold">{it.campaign}</span>
           <span className="body-s text-ink-muted">{sub}</span>
         </span>
         <span className="flex flex-none flex-col items-end gap-2 self-start pt-5">
