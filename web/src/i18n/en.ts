@@ -282,7 +282,7 @@ export const en: Dict = {
   "ed.answer": "Answer Nodd",
   "ed.send": "Send",
 
-  "add.title": "Add a creator", "add.sub": "Their TikTok handle is enough to start: Nodd reads their public videos and proposes their style profile. No TikTok data? Add them with their name and email.",
+  "add.title": "Add a creator", "add.sub": "Their TikTok handle is enough to start: Nodd reads their public videos and proposes their style profile.",
   "add.handle": "TikTok handle", "add.name": "Name", "add.email": "Email (for the invite)", "add.rate": "Usual rate", "add.ratePh": "e.g. €800 per video",
   "add.brands": "Brands they've worked with", "add.brandsPh": "Separated by commas", "add.private": "Only public TikTok data is read; nothing about the person is looked up elsewhere.",
   "add.read": "Read their profile", "add.noPackage": "The TikTok package isn't set up on this server.",

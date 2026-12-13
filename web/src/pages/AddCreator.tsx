@@ -52,13 +52,9 @@ export function AddCreator() {
           <span className="body-s text-ink-muted">{t("add.sub")}</span>
         </div>
         {!id ? (
-          <form className="nd-card flex flex-col gap-4 p-6" onSubmit={(e) => { e.preventDefault(); if (f.handle && f.name && !add.isPending && !quote) add.mutate({}); }}>
+          <form className="nd-card flex flex-col gap-4 p-6" onSubmit={(e) => { e.preventDefault(); if (f.name && !add.isPending && !quote) add.mutate({}); }}>
             {field("handle", t("add.handle"), "@")}
-            <datalist id="pkg">{free.map((c) => <option key={c.handle} value={c.handle}>{c.name}{c.fans != null ? ` · ${compact(c.fans, lang)}` : ""}</option>)}</datalist>
             {pkg.data && !pkg.data.ready && <span className="caption text-ink-muted">{t("add.noPackage")}</span>}
-            {!!free.length && <div className="flex flex-wrap gap-2">{free.map((c) => (
-              <button key={c.handle} type="button" className="nd-chip" aria-pressed={f.handle.replace(/^@/, "").toLowerCase() === c.handle.toLowerCase()} onClick={() => pick(c.handle)}>
-                @{c.handle}{c.verified && <SealCheck weight="fill" />}{c.fans != null ? ` · ${compact(c.fans, lang)}` : ""}</button>))}</div>}
             {field("name", t("add.name"))}
             {field("email", t("add.email"), "", "email")}
             <div className="grid grid-cols-2 gap-4">{field("rate", t("add.rate"), t("add.ratePh"))}{field("brands", t("add.brands"), t("add.brandsPh"))}</div>
@@ -76,9 +72,8 @@ export function AddCreator() {
             <div className="flex items-center justify-between gap-3">
               <span className="caption text-ink-muted">{t("add.private")}</span>
               <span className="flex flex-wrap justify-end gap-2">
-                <button type="button" className="nd-btn nd-btn--ghost h-10" disabled={!f.name || add.isPending} onClick={() => add.mutate({ without: true })} title={t("add.withoutHint")}>{t("add.without")}</button>
                 {quote ? (quote.ready && <button type="button" className="nd-btn nd-btn--primary h-10" disabled={!f.name || add.isPending} onClick={() => add.mutate({ max: quote.max })}>{add.isPending ? <Spinner /> : <CurrencyDollar />}{t("add.buy", { max: usd(quote.max) })}</button>)
-                  : <button className="nd-btn nd-btn--primary h-10" disabled={!f.handle || !f.name || add.isPending}>{add.isPending ? <Spinner /> : <ArrowRight />}{t("add.read")}</button>}
+                  : <button className="nd-btn nd-btn--primary h-10" disabled={!f.name || add.isPending}>{add.isPending ? <Spinner /> : <ArrowRight />}{t("add.read")}</button>}
               </span>
             </div>
           </form>

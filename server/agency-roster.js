@@ -71,7 +71,7 @@ function readingOf(t) {
   return { name: t.name, handle: t.handle, job: v ? { status: v.status, steps: Array.isArray(v.live) ? v.live : kept || [], error: v.error, result: v.result, started: v.started_at || v.created_at } : null,
     pipeline: pr ? { status: pr.status, max: pr.max_usd, usd: pr.usd, minutes: quoteOf(pr.handle).minutes } : j && v?.payload?.pipeline ? { status: "queued", max: v.payload.pipeline.max, usd: null, minutes: quoteOf("").minutes } : null };
 }
-const readJob = (tid) => one("SELECT * FROM jobs WHERE talent_id=? AND kind='read_tiktok' ORDER BY created_at DESC LIMIT 1", tid);
+const readJob = (tid) => one("SELECT * FROM jobs WHERE talent_id=? AND kind IN ('read_tiktok','mock_tiktok') ORDER BY created_at DESC LIMIT 1", tid);
 const adding = new Set(); // handles being added right now: a double click never starts two paid readings
 async function addCreator(b, lang) {
   const handle = String(b?.handle || "").trim().replace(/^@/, "");
@@ -86,15 +86,22 @@ async function addCreator(b, lang) {
 async function addCreatorOnce(b, lang, handle) {
   const name = String(b?.name || "").trim().slice(0, 200);
   const without = !!b?.without; // the owner (2026-12-13): a creator can join without TikTok data; their style profile is written by hand
-  if (!(without && !handle) && !/^[\w.]{2,40}$/.test(handle)) throw E(400, "err.handle", {}, "Write their TikTok handle.");
+  const mock = !handle && !without; // the demo (owner, 2026-12-13): no handle → no scraping; a made-up TikTok profile so the creator isn't left incomplete
+  if (handle && !/^[\w.]{2,40}$/.test(handle)) throw E(400, "err.handle", {}, "Write their TikTok handle.");
   if (!name) throw E(400, "err.name", {}, "Write their name.");
   const email = String(b?.email || "").trim().slice(0, 200);
   if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw E(400, "err.email", {}, "That email doesn't look right.");
   if (handle && (one("SELECT 1 FROM tiktok_profiles WHERE lower(username)=lower(?)", handle) || one("SELECT 1 FROM talents WHERE lower(handle)=lower(?) AND withdrawn_at IS NULL", `@${handle}`)))
     throw E(409, "err.onRoster", { handle }, `@${handle} is on your roster already.`);
   if (email && one("SELECT 1 FROM talents WHERE lower(email)=lower(?) AND withdrawn_at IS NULL", email)) throw E(409, "err.emailOnRoster", { email }, `${email} is on your roster already.`);
+  if (mock) {
+    const t = insert("talents", { id: newId("tal"), name, handle: null, kind: "creator", origin: "real", email: email || null,
+      rate: String(b?.rate || "").trim().slice(0, 100) || null, past_brands: String(b?.brands || "").trim().slice(0, 500) || null, created_at: now(), updated_at: now() });
+    const job = enqueue("mock_tiktok", t.id, { talentId: t.id, name, brands: String(b?.brands || "").trim().slice(0, 500), lang });
+    return { id: t.id, job: jobView(job) };
+  }
   let p = null, buy = null;
-  if (!without) {
+  if (!without && handle) {
     if (!packageReady()) throw E(409, "err.noPackage", {}, "The TikTok package isn't set up.");
     p = await readProfile(handle);
     if (!p) {

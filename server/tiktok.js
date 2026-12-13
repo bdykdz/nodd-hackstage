@@ -136,3 +136,75 @@ if (packageReady() && !fakePipeline()) setTimeout(async () => {
     catch (e) { console.error(`TikTok profile for @${r.username}: ${e.message}`); }
   }
 }, 2000).unref();
+
+// ---- Demo: a creator added with no TikTok handle (the owner, 2026-12-13: "for this demo, Read their profile without a
+// handle doesn't scrape; generate a mock style profile and the data that would have been extracted, so the creator isn't
+// left incomplete; not the same mock for everyone, be creative"). Claude invents a plausible Romanian TikTok creator for
+// the name given: the numbers, the package's style profile (claims, phrases, distributions) and Nodd's six style rows.
+// Nothing is scraped and nothing about the real person is looked up. tiktok_profiles.mock marks it in the database.
+if (!db.prepare("PRAGMA table_info(tiktok_profiles)").all().some((c) => c.name === "mock")) db.exec("ALTER TABLE tiktok_profiles ADD COLUMN mock INTEGER");
+const SEEDS = ["street food", "fitness la sală de cartier", "gaming", "skincare pentru bărbați", "DIY și renovări", "viață de student", "comedie de familie",
+  "mașini și tuning", "fashion second-hand", "cafea de specialitate", "pescuit", "tech și gadgeturi", "parenting", "călătorii low-cost", "muzică și cover-uri",
+  "fotbal de cartier", "gătit tradițional", "productivitate și antreprenoriat", "animale de companie", "dans", "make-up artistic", "istorie povestită", "satiră politică ușoară",
+  "outdoor și drumeții", "barbering", "board games", "plante de apartament", "finanțe personale", "pranks", "ASMR", "horror povestit", "viață la țară", "skateboarding", "cosplay"];
+const pick = (n) => [...SEEDS].sort(() => Math.random() - 0.5).slice(0, n);
+const DIST = { type: "array", items: { type: "object", additionalProperties: false, required: ["value", "share", "n"], properties: { value: { type: "string" }, share: { type: "number" }, n: { type: "integer" } } } };
+const SEC_KEYS = ["persona_summary", "content_pillars", "hook_patterns", "structure_patterns", "humor_and_tone", "voice_and_language", "recurring_characters_and_bits", "production_style", "brand_integrations", "what_works_hypotheses", "writing_guidelines_do", "writing_guidelines_avoid", "open_questions"];
+const MOCK_SCHEMA = { type: "object", additionalProperties: false,
+  required: ["username", "display_name", "verified", "fans", "hearts", "video_count", "median_views", "engagement", "clips", "sponsored", "rhythm", "topics", "formats", "hooks", "tone", "sections", "phrases", "niches", ...Object.keys(SECTIONS).map((k) => `row_${k}`)],
+  properties: {
+    username: { type: "string" }, display_name: { type: "string" }, verified: { type: "boolean" }, fans: { type: "integer" }, hearts: { type: "integer" }, video_count: { type: "integer" },
+    median_views: { type: "integer" }, engagement: { type: "number" }, clips: { type: "integer" }, sponsored: { type: "integer" },
+    rhythm: { type: "object", additionalProperties: false, required: ["duration_s", "wpm", "cuts_per_10s", "shot_s", "first_word_s", "own_words", "speak_first_second", "with_speech"],
+      properties: Object.fromEntries(["duration_s", "wpm", "cuts_per_10s", "shot_s", "first_word_s", "own_words"].map((k) => [k, { type: "number" }]).concat([["speak_first_second", { type: "integer" }], ["with_speech", { type: "integer" }]])) },
+    topics: DIST, formats: DIST, hooks: DIST, tone: DIST,
+    sections: { type: "array", items: { type: "object", additionalProperties: false, required: ["key", "claims"], properties: { key: { type: "string", enum: SEC_KEYS },
+      claims: { type: "array", items: { type: "object", additionalProperties: false, required: ["text", "strength", "n"], properties: { text: { type: "string" }, strength: { type: "string", enum: ["strong", "moderate", "weak"] }, n: { type: "integer" } } } } } } },
+    phrases: { type: "array", items: { type: "object", additionalProperties: false, required: ["text", "note", "n"], properties: { text: { type: "string" }, note: { type: "string" }, n: { type: "integer" } } } },
+    niches: { type: "string" }, ...Object.fromEntries(Object.keys(SECTIONS).map((k) => [`row_${k}`, { type: "array", items: { type: "string" } }])),
+  } };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+registerHandler("mock_tiktok", async ({ talentId, name, brands, lang }, job) => {
+  const L = LANGS[lang] || "English", steps = [];
+  const done = (t) => { steps.push({ ...t, state: "done" }); setLive(job.id, [...steps]); };
+  const nowStep = (t, next = []) => setLive(job.id, [...steps, { ...t, state: "now" }, ...next.map((x) => ({ ...x, state: "todo" }))]);
+  nowStep(T("add.find", { handle: name }), [T("add.watch"), T("add.rows"), T("add.phrases")]);
+  const seeds = pick(3), clips = 38 + Math.floor(Math.random() * 13);
+  const { data, usd } = await askJSON({
+    purpose: "demo TikTok profile", talentId, jobId: job.id, effort: "medium", schema: MOCK_SCHEMA,
+    system: [
+      "This is a product demo. An agency adds a Romanian TikTok creator to its roster; Nodd would normally read their public TikTok videos and write a style profile.",
+      "Here there is no TikTok data, so invent a plausible, specific, vivid fictional Romanian TikTok creator for the name given: their niche, persona, recurring bits, how they open videos, how they talk, what their audience reacts to.",
+      "Be creative and particular, not generic: a real-feeling person with quirks, running jokes, a signature catchphrase or two, a particular setting. Make them clearly different from a typical lifestyle creator.",
+      `Numbers must be coherent with each other (hearts ≈ 20–80 × fans, median views vs fans, engagement 0.02–0.15, ${clips} clips analysed, shares in each distribution summing to about 1 with n = share × clips).`,
+      "rhythm: medians over their clips (duration in s, words per minute of their own speech, cuts per 10 s, typical shot length in s, first word in s, own_words = their share of the words 0–1), speak_first_second and with_speech are clip counts.",
+      "topics/formats/hooks/tone: 3–6 values each, short snake_case English labels like the analyser uses (e.g. talking_head, skit, bold_claim, playful).",
+      `sections: every key once (${SEC_KEYS.join(", ")}), 2–4 claims each, written in Romanian like the analyser writes, each with a strength and the number of clip moments that back it.`,
+      "phrases: 12–20 things they say again and again, in Romanian as they'd say them, each with a short Romanian note and how many clips it appears in.",
+      `Then Nodd's six style rows: ${Object.entries(SECTIONS).map(([k, v]) => `row_${k} = ${v}`).join("; ")}; a handful of short concrete lines each, drawn from the profile you invented, in ${L} (phrases stay in Romanian). niches: a few words, in ${L}.`,
+      "username: a believable TikTok handle for them (lowercase, no @). Don't use real public figures.",
+    ].join("\n"),
+    content: [{ type: "text", text: `Name: ${name}${brands ? `\nBrands they've worked with (the agency says): ${brands}` : ""}\nIdeas you may use or ignore: ${seeds.join("; ")}` }],
+  });
+  const today = new Date(), from = new Date(today - 88 * 864e5);
+  const profile = { from: from.toISOString().slice(0, 10), to: today.toISOString().slice(0, 10), clips: data.clips || clips, sponsored: data.sponsored, rhythm: data.rhythm,
+    topics: data.topics, formats: data.formats, hooks: data.hooks, tone: data.tone, sections: data.sections, phrases: data.phrases, at: now() };
+  await sleep(1500);
+  db.prepare("DELETE FROM tiktok_profiles WHERE talent_id=?").run(talentId);
+  insert("tiktok_profiles", { talent_id: talentId, creator_id: `mock_${talentId}`, username: data.username, display_name: data.display_name, verified: data.verified ? 1 : 0,
+    fans: data.fans, hearts: data.hearts, video_count: data.video_count, captured_on: profile.to, median_views: data.median_views, engagement: data.engagement, clips: profile.clips,
+    topics: JSON.stringify(data.topics.map((x) => ({ value: x.value, share: x.share, n_clips: x.n }))), report_sha: null, profile: JSON.stringify(profile), mock: 1, read_at: now() });
+  db.prepare("UPDATE talents SET handle=COALESCE(handle, ?), updated_at=? WHERE id=?").run(`@${data.username}`, now(), talentId);
+  done(T("add.found", { fans: data.fans ?? 0, videos: data.video_count ?? 0 }));
+  await sleep(1200); done(T("add.watched", { n: profile.clips }));
+  nowStep(T("add.rows"), [T("add.phrases")]); await sleep(1200); done(T("add.rows"));
+  let n = 0;
+  for (const s of Object.keys(SECTIONS)) for (const text of data[`row_${s}`] || []) {
+    insert("dna", { id: newId("dna"), talent_id: talentId, section: s, text, status: "proposed", source: "model", job_id: job.id, created_at: now(), updated_at: now() });
+    n++;
+  }
+  db.prepare("UPDATE talents SET category=COALESCE(NULLIF(category,''), ?), updated_at=? WHERE id=?").run(data.niches || null, now(), talentId);
+  done(T("add.phrases"));
+  return { lines: n, usd, mock: true };
+});

@@ -1039,7 +1039,13 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
       // bought); the click on "Read from TikTok · at most $5" makes the creator and runs the pipeline once (here the fake one,
       // which buys nothing): the held maximum is replaced by the pipeline's own costs, and the profile is read from the package
       const pk = await (await A("GET", "/agency/roster/package", null, cookie)).json();
-      const noHandle = await A("POST", "/agency/roster/add", { handle: "", name: "X" }, cookie);
+      { // the demo: no handle → no scraping; a made-up TikTok profile is written (here Claude is off, so the job fails plainly), the creator is made
+        const mk = await A("POST", "/agency/roster/add", { handle: "", name: "Demo Person", email: "demo@person.test" }, cookie), mj = await mk.json();
+        const { DatabaseSync } = await import("node:sqlite"), mdb = new DatabaseSync(path.join(DATA, "nodd.db"));
+        const mjob = mdb.prepare("SELECT kind FROM jobs WHERE talent_id=?").get(mj.id); mdb.close();
+        check("add a creator with no TikTok handle: no scraping, the creator is made and a made-up profile is asked for (mock_tiktok)", mk.status === 200 && !!mj.id && mjob?.kind === "mock_tiktok", JSON.stringify({ mj, mjob }));
+      }
+      const noHandle = await A("POST", "/agency/roster/add", { handle: "bad handle!", name: "X" }, cookie);
       const noName = await A("POST", "/agency/roster/add", { handle: "someone", name: "" }, cookie);
       const q = await A("POST", "/agency/roster/add", { handle: "@Some.One", name: "Some One", email: "some@one.test" }, cookie), qj = await q.json();
       const rosterAfterQuote = await (await A("GET", "/agency/roster", null, cookie)).json();

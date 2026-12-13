@@ -281,7 +281,7 @@ export const ro: Dict = {
   "ed.answer": "Răspunde-i lui Nodd",
   "ed.send": "Trimite",
 
-  "add.title": "Adaugă un creator", "add.sub": "Ajunge contul lui de TikTok: Nodd îi citește videoclipurile publice și îi propune profilul de stil. Nu avem date din TikTok? Adaugă-l cu numele și emailul.",
+  "add.title": "Adaugă un creator", "add.sub": "Ajunge contul lui de TikTok: Nodd îi citește videoclipurile publice și îi propune profilul de stil.",
   "add.handle": "Cont TikTok", "add.name": "Nume", "add.email": "Email (pentru invitație)", "add.rate": "Tariful obișnuit", "add.ratePh": "ex. 800 € pe videoclip",
   "add.brands": "Branduri cu care a lucrat", "add.brandsPh": "Separate prin virgulă", "add.private": "Se citesc doar datele publice de pe TikTok; nu se caută nimic altceva despre persoană.",
   "add.read": "Citește-i profilul", "add.noPackage": "Pachetul TikTok nu e instalat pe acest server.",
