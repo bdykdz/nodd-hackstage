@@ -67,7 +67,7 @@ function stopOf(r) {
   }
   if (r.status === "stopped" && r.stop === "answer") {
     const ask = r.state.asking;
-    const q = ask?.conversation ? one("SELECT text FROM messages WHERE conversation_id=? AND role='assistant' ORDER BY seq DESC LIMIT 1", ask.conversation)?.text : null;
+    const q = ask?.conversation ? one("SELECT text FROM messages WHERE conversation_id=? AND role='assistant' ORDER BY seq DESC LIMIT 1", ask.conversation)?.text : ask?.what || null; // the producer's own question has no conversation
     return { ...T("v.asks"), detail: String(q || "").replace(/^[ \t]*@@[A-Z]+.*$/gm, "").trim().slice(0, 1500) || null, answer: true };
   }
   if (r.status === "paused") return { ...T("v.paused"), retry: true };
