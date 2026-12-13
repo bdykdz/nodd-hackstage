@@ -93,8 +93,8 @@ export function Creator() {
           </section>
 
           <section className="flex min-w-0 flex-[1_1_520px] flex-col gap-6 p-8">
-            <CreatorInvite id={d.id} name={d.name} />
-            {!d.ready && (
+            {!d.vaulted && <CreatorInvite id={d.id} name={d.name} />}
+            {!d.vaulted && (
               <div className="nd-card flex flex-col gap-4 p-6">
                 <span className="label">{t("creator.setupTitle")}</span>
                 <ol className="m-0 flex list-none flex-col gap-3 p-0">
@@ -112,7 +112,7 @@ export function Creator() {
                 <span className="body-s text-ink-muted">{t("creator.setupNote", { first: first(d.name) })}</span>
               </div>
             )}
-            {d.onboarding && <Onboarding o={d.onboarding} />}
+            {d.vaulted && <>
             <div className="nd-card flex flex-col gap-4 p-6">
               <span className="label">{t("creator.twin")}</span>
               {d.twin ? <div className="flex flex-col gap-2">
@@ -121,7 +121,17 @@ export function Creator() {
                 : d.autoTwin && ["prompt", "drawing"].includes(d.autoTwin.state) ? <span className="body-s flex items-center gap-2"><Spinner />{t(d.autoTwin.state === "prompt" ? "twin.auto.prompt" : "twin.auto.drawing", { first: first(d.name) })}</span>
                 : d.autoTwin?.state === "failed" ? <span className="body-s text-changes">{t("twin.auto.failed", { why: d.autoTwin.why || "—" })}</span>
                 : <span className="body-s text-ink-muted">{t("creator.noTwin")} {d.origin === "real" ? t("twin.auto.when") : ""}</span>}
-              <span className="caption text-ink-muted">{t("creator.looksLater")}</span>
+              {d.looks.length ? <div className="flex flex-col gap-2">
+                <span className="label">{t("creator.looks", { n: d.looks.length })}</span>
+                <div className="flex flex-wrap gap-3">
+                  {d.looks.map((l) => (
+                    <a key={l.photo} href={l.photo} target="_blank" rel="noreferrer" className="flex w-[92px] flex-col gap-1 text-ink no-underline">
+                      <img src={l.photo} alt="" className="h-[122px] w-[92px] rounded-m object-cover bg-surface-sunk" />
+                      <span className="caption truncate">{l.name || t("ob.slot.look")}</span>
+                    </a>
+                  ))}
+                </div>
+              </div> : <span className="caption text-ink-muted">{t("creator.noLooks")}</span>}
             </div>
             <div className="nd-card flex flex-col gap-3 p-6">
               <span className="label">{t("creator.rules")} <span className="caption font-normal text-ink-muted">· {t("creator.rulesBy")}</span></span>
@@ -131,6 +141,7 @@ export function Creator() {
                 [t("creator.exclusive"), d.rules.exclusive.length ? d.rules.exclusive.map((e) => [e.brand, e.category && t("creator.forCat", { cat: e.category }), e.until && t("creator.until", { date: dayMonthYear(e.until) })].filter(Boolean).join(" ")).join("; ") : t("brief.none")],
               ]} />
             </div>
+            </>}
             {!!d.past.length && (
               <div className="nd-card flex flex-col gap-3 p-6">
                 <span className="label">{t("creator.past")}</span>
@@ -143,38 +154,6 @@ export function Creator() {
           </section>
         </div>
       )}
-    </div>
-  );
-}
-
-/** What the creator gave in the creator app (her photos, her recording), and where her twin and her voice are. */
-function Onboarding({ o }: { o: NonNullable<CreatorPage["onboarding"]> }) {
-  const { t, dayMonthYear, time } = useT();
-  const p = o.progress;
-  const failed = !p.ready && (p.face === "failed" || p.sheet === "failed" || !!p.twinWhy);
-  const twin = p.ready ? t("ob.twin.ready") : failed ? t("ob.twin.failed", { why: p.twinWhy === "not_started" ? t("ob.twin.notStarted") : p.twinWhy || "—" })
-    : p.face === "working" || p.sheet === "working" ? t("ob.twin.working", { pct: p.percent }) : t("ob.twin.waiting");
-  const v = o.voice;
-  const voice = v?.state === "done" ? t("ob.voice.done", { name: v.voice || "—" }) : v?.state === "making" ? t("ob.voice.making") : v?.state === "failed" ? t("ob.voice.failed", { why: v.why || "—" }) : t("ob.voice.none");
-  return (
-    <div className="nd-card flex flex-col gap-4 p-6">
-      <span className="label">{t("ob.title")} <span className="caption font-normal text-ink-muted">· {o.done ? t("ob.done", { date: dayMonthYear(o.done), time: time(o.done) }) : t("ob.notDone")}</span></span>
-      {!!o.photos.length && <div className="flex flex-wrap gap-3">
-        {o.photos.map((ph) => (
-          <a key={ph.url} href={ph.url} target="_blank" rel="noreferrer" className="flex w-[92px] flex-col gap-1 text-ink no-underline">
-            <img src={ph.url} alt="" className="h-[122px] w-[92px] rounded-m object-cover bg-surface-sunk" />
-            <span className="caption truncate">{ph.slot === "look" && ph.name ? ph.name : t(`ob.slot.${ph.slot}`)}</span>
-          </a>
-        ))}
-      </div>}
-      <Facts rows={[
-        [t("ob.recording"), o.recording ? <span className="flex flex-col gap-1"><audio controls preload="none" src={o.recording.url} className="h-9 w-full max-w-[320px]" />
-          <span className="caption text-ink-muted">{t(o.recording.from === "upload" ? "ob.rec.upload" : "ob.rec.recorded")}{o.recording.trimmedFrom != null ? ` · ${t("ob.rec.trimmed", { len: Math.round(o.recording.trimmedFrom) })}` : ""}</span></span> : "—"],
-        [t("ob.twin"), <span className={failed ? "text-changes" : ""}>{twin}</span>],
-        [t("ob.voice"), <span className={v?.state === "failed" ? "text-changes" : ""}>{voice}</span>],
-        ...(o.sample ? [[t("ob.sample"), o.sample.url ? <span className="flex flex-col gap-1"><audio controls preload="none" src={o.sample.url} className="h-9 w-full max-w-[320px]" /><span className="caption text-ink-muted">{t("ob.sample.what")}</span></span>
-          : <span className={o.sample.state === "failed" ? "text-changes" : ""}>{o.sample.state === "failed" ? t("ob.sample.failed", { why: o.sample.why || "—" }) : t("ob.sample.making")}</span>] as [string, React.ReactNode]] : []),
-      ]} />
     </div>
   );
 }

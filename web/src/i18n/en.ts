@@ -397,6 +397,7 @@ export const en: Dict = {
   "creator.setupNote": "{first} can't be matched to briefs until Ready. Once invited, they give consent and set their rules in the creator app.",
   "creator.twin": "The twin and looks",
   "creator.noTwin": "No picture yet.",
+  "creator.looks": "Looks · {n}", "creator.noLooks": "No outfits yet: the looks come from the outfits they add in the creator app.",
   "creator.looksLater": "Looks (one per outfit) come with the creator's own app.",
   "creator.rules": "Their rules",
   "creator.rulesBy": "read only",

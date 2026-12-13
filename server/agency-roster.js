@@ -21,7 +21,7 @@ function rowOf(t) {
   const r = readiness(t);
   const tk = one("SELECT * FROM tiktok_profiles WHERE talent_id=?", t.id);
   const own = String(t.past_brands || "").split(",").map((s) => s.trim()).filter(Boolean);
-  return { id: t.id, name: t.name || "", handle: t.handle || null, photo: photo(t), tiktok: tk ? { fans: tk.fans, hearts: tk.hearts, videos: tk.video_count, medianViews: tk.median_views, engagement: tk.engagement, clips: tk.clips, on: tk.captured_on, verified: !!tk.verified } : null, twin: t.avatar_image_id ? `/media/${t.avatar_image_id}` : null, niches: t.category || null, audience: null, followers: tk?.fans ?? null,
+  return { id: t.id, name: t.name || "", handle: t.handle || null, photo: photo(t), tiktok: tk ? { fans: tk.fans, hearts: tk.hearts, videos: tk.video_count, medianViews: tk.median_views, engagement: tk.engagement, clips: tk.clips, on: tk.captured_on, verified: !!tk.verified } : null, twin: t.avatar_image_id ? `/media/${t.avatar_image_id}` : null, niches: t.category || null, audience: t.audience || null, followers: tk?.fans ?? null,
     brands: [...new Set([...pastOf(t).map((a) => a.brand).filter(Boolean), ...own])], ready: r.usable };
 }
 
@@ -32,6 +32,8 @@ function creatorView(t) {
   const consent = t.origin === "real" ? consentsOf(t.id).filter((c) => c.active).map((c) => c.until).sort().at(-1) || null : null;
   return {
     ...rowOf(t), joined: t.created_at, origin: t.origin || null,
+    vaulted: !!t.setup_done_at || r.usable, // the creator finished their setup in the app (or is Ready another way): the page shows the twin, looks and rules instead of invite + setup
+    looks: (onboardingOf(t)?.photos || []).filter((p) => p.slot === "look").map((p) => ({ name: p.name, photo: p.url })),
     style, proposed: lines.filter((l) => l.status !== "confirmed").length,
     autoTwin: autoTwinOf(t.id),
     reading: (() => { const j = readJob(t.id); return j && ["queued", "running"].includes(j.status) ? { status: j.status, paid: !!JSON.parse(j.payload || "{}").pipeline } : null; })(),

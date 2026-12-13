@@ -98,6 +98,7 @@ export type CreatorPage = RosterRow & {
   tiktokProfile: TikTokProfile | null;
   autoTwin: { state: "prompt" | "drawing" | "done" | "failed"; at: string; why: string | null } | null;
   reading: { status: string; paid: boolean } | null; // reading their TikTok (2.05) still going
+  vaulted: boolean; looks: { name: string | null; photo: string }[];
   onboarding: { photos: { slot: string; name: string | null; url: string }[]; recording: { url: string; seconds: number | null; from: "recorded" | "upload"; trimmedFrom: number | null } | null; done: string | null;
     sample: { state: "making" | "done" | "failed"; why: string | null; url: string | null; seconds: number | null; card: string | null } | null;
     voice: { state: "making" | "done" | "failed"; why: string | null; voice?: string | null } | null;

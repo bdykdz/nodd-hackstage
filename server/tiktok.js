@@ -4,9 +4,9 @@
 // Nothing here posts, follows or scrapes. A handle that isn't in the package is read from TikTok by the colleague's pipeline
 // (server/tiktok-pipeline.js), paid, only after the agency's click on its quote; then the same reading follows.
 import { execFile } from "node:child_process";
-import { db, insert, newId, now, one } from "./db.js";
+import { db, insert, newId, now, one, getSetting, setSetting } from "./db.js";
 import { askJSON } from "./claude.js";
-import { registerHandler, setLive } from "./jobs.js";
+import { enqueue, registerHandler, setLive } from "./jobs.js";
 import { SECTIONS } from "./talents.js";
 import { T, LANGS } from "./i18n.js";
 import { fakePackage, fakePipeline, fakeRunsSince, pipelineOf, runPipeline } from "./tiktok-pipeline.js";
@@ -15,6 +15,9 @@ db.exec(`CREATE TABLE IF NOT EXISTS tiktok_profiles(  -- what the package says a
   talent_id TEXT PRIMARY KEY, creator_id TEXT NOT NULL, username TEXT NOT NULL, display_name TEXT, verified INTEGER,
   fans INTEGER, hearts INTEGER, video_count INTEGER, captured_on TEXT, median_views INTEGER, engagement REAL,
   clips INTEGER, topics TEXT, report_sha TEXT, read_at TEXT NOT NULL)`);
+if (!db.prepare("PRAGMA table_info(talents)").all().some((c) => c.name === "audience")) db.exec("ALTER TABLE talents ADD COLUMN audience TEXT"); // who watches them, from the style profile
+const AUDIENCE = "audience: who watches them, in one or two short lines (who it speaks to, what they come for and react to), drawn from the profile; no numbers, ages or places the profile doesn't support.";
+const setAudience = (talentId, a) => { if (a && String(a).trim()) db.prepare("UPDATE talents SET audience=COALESCE(NULLIF(audience,''), ?), updated_at=? WHERE id=?").run(String(a).trim(), now(), talentId); };
 if (!db.prepare("PRAGMA table_info(tiktok_profiles)").all().some((c) => c.name === "profile")) db.exec("ALTER TABLE tiktok_profiles ADD COLUMN profile TEXT"); // the style profile, compacted (profileOf)
 
 const URL_ = () => process.env.CREATORINTEL_URL;
@@ -83,8 +86,8 @@ export function profileOf(p) {
   };
 }
 
-const ROWS_SCHEMA = { type: "object", additionalProperties: false, required: ["niches", ...Object.keys(SECTIONS)], properties: {
-  niches: { type: "string" }, ...Object.fromEntries(Object.keys(SECTIONS).map((k) => [k, { type: "array", items: { type: "string" } }])) } };
+const ROWS_SCHEMA = { type: "object", additionalProperties: false, required: ["niches", "audience", ...Object.keys(SECTIONS)], properties: {
+  niches: { type: "string" }, audience: { type: "string" }, ...Object.fromEntries(Object.keys(SECTIONS).map((k) => [k, { type: "array", items: { type: "string" } }])) } };
 
 /** 2.05: Nodd reads the creator from the package, and Claude proposes the six rows from their style profile. */
 registerHandler("read_tiktok", async ({ talentId, handle, lang, pipeline }, job) => {
@@ -114,7 +117,7 @@ registerHandler("read_tiktok", async ({ talentId, handle, lang, pipeline }, job)
       "An agency is adding a creator to its roster. Below is a style profile written from an analysis of their public TikTok videos.",
       `Propose their style profile for Nodd, in six rows: ${Object.entries(SECTIONS).map(([k, v]) => `${k} = ${v}`).join("; ")}.`,
       "A handful of short, concrete lines per row, each drawn from the profile; nothing the profile doesn't support. Phrases they say stay in their own words and language.",
-      `niches: their niches in a few words. Write in ${L}, except the phrases.`,
+      `niches: their niches in a few words. ${AUDIENCE} Write in ${L}, except the phrases.`,
     ].join("\n"),
     content: [{ type: "text", text: `@${p.username} (${p.display_name || ""})\n\n<<<PROFILE\n${p.content_md.slice(0, 60000)}\nPROFILE>>>` }],
   });
@@ -125,6 +128,7 @@ registerHandler("read_tiktok", async ({ talentId, handle, lang, pipeline }, job)
     n++;
   }
   db.prepare("UPDATE talents SET category=COALESCE(NULLIF(category,''), ?), updated_at=? WHERE id=?").run(data.niches || null, now(), talentId);
+  setAudience(talentId, data.audience);
   done(T("add.phrases"));
   return { lines: n, usd, tiktokUsd: pipeline ? pipelineOf(job.id)?.usd ?? null : null };
 });
@@ -151,7 +155,7 @@ const pick = (n) => [...SEEDS].sort(() => Math.random() - 0.5).slice(0, n);
 const DIST = { type: "array", items: { type: "object", additionalProperties: false, required: ["value", "share", "n"], properties: { value: { type: "string" }, share: { type: "number" }, n: { type: "integer" } } } };
 const SEC_KEYS = ["persona_summary", "content_pillars", "hook_patterns", "structure_patterns", "humor_and_tone", "voice_and_language", "recurring_characters_and_bits", "production_style", "brand_integrations", "what_works_hypotheses", "writing_guidelines_do", "writing_guidelines_avoid", "open_questions"];
 const MOCK_SCHEMA = { type: "object", additionalProperties: false,
-  required: ["username", "display_name", "verified", "fans", "hearts", "video_count", "median_views", "engagement", "clips", "sponsored", "rhythm", "topics", "formats", "hooks", "tone", "sections", "phrases", "niches", ...Object.keys(SECTIONS).map((k) => `row_${k}`)],
+  required: ["username", "display_name", "verified", "fans", "hearts", "video_count", "median_views", "engagement", "clips", "sponsored", "rhythm", "topics", "formats", "hooks", "tone", "sections", "phrases", "niches", "audience", ...Object.keys(SECTIONS).map((k) => `row_${k}`)],
   properties: {
     username: { type: "string" }, display_name: { type: "string" }, verified: { type: "boolean" }, fans: { type: "integer" }, hearts: { type: "integer" }, video_count: { type: "integer" },
     median_views: { type: "integer" }, engagement: { type: "number" }, clips: { type: "integer" }, sponsored: { type: "integer" },
@@ -161,7 +165,7 @@ const MOCK_SCHEMA = { type: "object", additionalProperties: false,
     sections: { type: "array", items: { type: "object", additionalProperties: false, required: ["key", "claims"], properties: { key: { type: "string", enum: SEC_KEYS },
       claims: { type: "array", items: { type: "object", additionalProperties: false, required: ["text", "strength", "n"], properties: { text: { type: "string" }, strength: { type: "string", enum: ["strong", "moderate", "weak"] }, n: { type: "integer" } } } } } } },
     phrases: { type: "array", items: { type: "object", additionalProperties: false, required: ["text", "note", "n"], properties: { text: { type: "string" }, note: { type: "string" }, n: { type: "integer" } } } },
-    niches: { type: "string" }, ...Object.fromEntries(Object.keys(SECTIONS).map((k) => [`row_${k}`, { type: "array", items: { type: "string" } }])),
+    niches: { type: "string" }, audience: { type: "string" }, ...Object.fromEntries(Object.keys(SECTIONS).map((k) => [`row_${k}`, { type: "array", items: { type: "string" } }])),
   } };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -182,7 +186,7 @@ registerHandler("mock_tiktok", async ({ talentId, name, brands, lang }, job) => 
       "topics/formats/hooks/tone: 3–6 values each, short snake_case English labels like the analyser uses (e.g. talking_head, skit, bold_claim, playful).",
       `sections: every key once (${SEC_KEYS.join(", ")}), 2–4 claims each, written in Romanian like the analyser writes, each with a strength and the number of clip moments that back it.`,
       "phrases: 12–20 things they say again and again, in Romanian as they'd say them, each with a short Romanian note and how many clips it appears in.",
-      `Then Nodd's six style rows: ${Object.entries(SECTIONS).map(([k, v]) => `row_${k} = ${v}`).join("; ")}; a handful of short concrete lines each, drawn from the profile you invented, in ${L} (phrases stay in Romanian). niches: a few words, in ${L}.`,
+      `Then Nodd's six style rows: ${Object.entries(SECTIONS).map(([k, v]) => `row_${k} = ${v}`).join("; ")}; a handful of short concrete lines each, drawn from the profile you invented, in ${L} (phrases stay in Romanian). niches: a few words, in ${L}. The ${AUDIENCE.replace("drawn from the profile", "consistent with the creator you invented")} In ${L}.`,
       "username: a believable TikTok handle for them (lowercase, no @). Don't use real public figures.",
     ].join("\n"),
     content: [{ type: "text", text: `Name: ${name}${brands ? `\nBrands they've worked with (the agency says): ${brands}` : ""}\nIdeas you may use or ignore: ${seeds.join("; ")}` }],
@@ -205,6 +209,30 @@ registerHandler("mock_tiktok", async ({ talentId, name, brands, lang }, job) => 
     n++;
   }
   db.prepare("UPDATE talents SET category=COALESCE(NULLIF(category,''), ?), updated_at=? WHERE id=?").run(data.niches || null, now(), talentId);
+  setAudience(talentId, data.audience);
   done(T("add.phrases"));
   return { lines: n, usd, mock: true };
 });
+
+// Creators whose style profile was made before it gave the audience: work it out once from what Nodd already holds (the
+// kept style profile and the six rows); one short Claude call each, made once, never retried by itself.
+const AUD_SCHEMA = { type: "object", additionalProperties: false, required: ["audience"], properties: { audience: { type: "string" } } };
+registerHandler("audience_fill", async ({ talentId, lang }, job) => {
+  const t = one("SELECT name, category FROM talents WHERE id=?", talentId), tp = one("SELECT username, profile FROM tiktok_profiles WHERE talent_id=?", talentId);
+  const rows = db.prepare("SELECT section, text FROM dna WHERE talent_id=? AND status!='removed' ORDER BY section").all(talentId);
+  const { data, usd } = await askJSON({
+    purpose: "audience from the style profile", talentId, jobId: job.id, effort: "low", schema: AUD_SCHEMA,
+    system: `An agency has a creator on its roster with the style profile below (from their TikTok videos). ${AUDIENCE} Write in ${LANGS[lang] || "English"}.`,
+    content: [{ type: "text", text: `${t?.name || ""}${tp?.username ? ` (@${tp.username})` : ""}${t?.category ? ` · ${t.category}` : ""}\n\n${rows.map((r) => `${r.section}: ${r.text}`).join("\n")}\n\n<<<PROFILE\n${(tp?.profile || "").slice(0, 40000)}\nPROFILE>>>` }],
+  });
+  setAudience(talentId, data.audience);
+  return { usd };
+});
+if (!process.env.NODD_NO_CLAUDE && !fakePipeline()) setTimeout(() => {
+  for (const r of db.prepare("SELECT t.id FROM talents t JOIN tiktok_profiles tp ON tp.talent_id=t.id WHERE (t.audience IS NULL OR t.audience='') AND tp.profile IS NOT NULL").all()) {
+    if (getSetting(`audience:${r.id}`)) continue; // once per creator
+    setSetting(`audience:${r.id}`, { at: now() });
+    console.log(`audience: working it out for ${r.id} from the style profile`);
+    enqueue("audience_fill", r.id, { talentId: r.id, lang: "en" });
+  }
+}, 3000).unref();

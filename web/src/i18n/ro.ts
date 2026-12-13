@@ -396,6 +396,7 @@ export const ro: Dict = {
   "creator.setupNote": "{first} nu poate fi potrivit cu briefuri până nu e Ready. După invitație, își dă acordul și își setează regulile în aplicația creatorilor.",
   "creator.twin": "Geamănul și look-urile",
   "creator.noTwin": "Încă nicio poză.",
+  "creator.looks": "Look-uri · {n}", "creator.noLooks": "Încă nicio ținută: look-urile vin din ținutele adăugate în aplicația creatorului.",
   "creator.looksLater": "Look-urile (câte unul pe ținută) vin odată cu aplicația creatorului.",
   "creator.rules": "Regulile lui",
   "creator.rulesBy": "doar citire",
