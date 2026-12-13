@@ -75,7 +75,7 @@ export async function askJSON({ system, content, schema, purpose, talentId, jobI
   const messages = [{ role: "user", content }];
   const tools = notes.length ? [notesTool(notes)] : undefined;
   const opened = [];
-  let total = 0, msg;
+  let total = 0, msg, loose = false;
   for (let turn = 0; turn < 6; turn++) {
     const stream = getClient().beta.messages.stream({
       model: MODEL,
@@ -83,12 +83,17 @@ export async function askJSON({ system, content, schema, purpose, talentId, jobI
       betas: ["server-side-fallback-2026-07-01"],
       fallbacks: "default",
       thinking: { type: "adaptive" },
-      output_config: { effort, format: { type: "json_schema", schema } },
-      system: `Today's date is ${today()}. Anything dated before today has ended.\n\n${system}`,
+      output_config: loose ? { effort } : { effort, format: { type: "json_schema", schema } },
+      system: `Today's date is ${today()}. Anything dated before today has ended.\n\n${system}${loose ? `\n\nAnswer with ONE JSON object only (no prose, no code fences) matching this JSON schema exactly:\n${JSON.stringify(schema)}` : ""}`,
       messages,
       ...(tools ? { tools } : {}),
     });
-    msg = await stream.finalMessage();
+    try { msg = await stream.finalMessage(); }
+    catch (e) {
+      // the API refuses a schema whose compiled grammar is too large (400, nothing billed): ask once more with the schema in the prompt
+      if (!loose && e?.status === 400 && /grammar is too large/i.test(e.message || "")) { loose = true; turn--; continue; }
+      throw e;
+    }
     total += bill(msg, { purpose, talentId, jobId, activationId });
     if (msg.stop_reason === "refusal") throw new Error(`Claude declined (${msg.stop_details?.category || "no category"}): ${msg.stop_details?.explanation || ""}`);
     if (msg.stop_reason === "max_tokens") throw new Error("Claude ran out of output room; try again with a shorter request.");
@@ -100,7 +105,8 @@ export async function askJSON({ system, content, schema, purpose, talentId, jobI
     });
     messages.push({ role: "user", content: results });
   }
-  const text = msg.content.filter((b) => b.type === "text").map((b) => b.text).join("");
+  let text = msg.content.filter((b) => b.type === "text").map((b) => b.text).join("");
+  if (loose) { const a = text.indexOf("{"), b = text.lastIndexOf("}"); if (a >= 0 && b > a) text = text.slice(a, b + 1); }
   return { data: JSON.parse(text), usd: total, model: msg.model, opened };
 }
 
