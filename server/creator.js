@@ -253,6 +253,8 @@ function answerScript(t, a, b) {
     const scripts = scriptsOf(a);
     const sc = scripts?.scripts.find((x) => x.conversation === s.conversation);
     if (sc?.approved?.id !== s.treatment_id) result = { started: false, why: "agency_changed" }; // the agency approved another version since: no video from this one
+    else if (one(`SELECT 1 FROM producer_runs WHERE activation_id=? AND json_extract(state,'$.treatment_conv')=? AND COALESCE(json_extract(options,'$.test'),0)=0`, a.id, s.conversation))
+      result = { started: false, why: "video_exists" }; // this script already has a real video: her approval doesn't buy another; the agency's "Make it again" does
     else { videosApi(a, "POST", `/scripts/${s.conversation}/video`, { test: false, by: "creator" }, () => ({ scripts, who: first(t.name) })); result = { started: true }; }
   } catch (e) { result = { started: false, why: e.key || e.message }; }
   update("creator_answers", row.id, { result: JSON.stringify(result) });
