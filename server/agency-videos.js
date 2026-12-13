@@ -15,6 +15,7 @@ import { committed } from "./clips.js";
 import { liveCode, videoProgress } from "./eta.js";
 import { answerRun, goOn } from "./producer.js";
 import { criticView, markFilm, shelf, startReview } from "./critic.js";
+import { lookPending, sheetFor } from "./looks.js";
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS video_requests(   -- each click on "Make the video" (or a test video), started in order, one at a time per campaign
@@ -40,12 +41,15 @@ function startNext(aid) {
   if (busy(aid)) return null;
   const q = one("SELECT * FROM video_requests WHERE activation_id=? AND run_id IS NULL ORDER BY created_at LIMIT 1", aid);
   if (!q) return null;
+  if (lookPending(q.treatment_id)) return null; // Nodd is still choosing this script's look (server/looks.js): the video starts once it has
   const sr = one("SELECT * FROM script_runs WHERE activation_id=? ORDER BY created_at DESC LIMIT 1", aid);
   const pick = JSON.parse(sr?.state || "{}").picks?.find((p) => p.conversation === q.conversation_id);
   const t = one("SELECT * FROM treatments WHERE id=?", q.treatment_id);
+  const lead = one("SELECT t.* FROM activation_talents x JOIN talents t ON t.id=x.talent_id WHERE x.activation_id=? ORDER BY x.position LIMIT 1", aid);
+  const look = lead ? sheetFor(lead, t.id).look : null; // written down with the run: the look its pictures use
   const run = insert("producer_runs", { id: newId("prod"), activation_id: aid, idea_id: pick?.idea || null, status: "running", phase: "pictures",
     options: JSON.stringify({ storyboard: false, auto: true, allowance: null, test: !!q.test }),
-    state: JSON.stringify({ treatment_conv: q.conversation_id, treatment_id: t.id, scripts: sr?.id || null, request: q.id }), created_at: now(), updated_at: now() });
+    state: JSON.stringify({ treatment_conv: q.conversation_id, treatment_id: t.id, scripts: sr?.id || null, request: q.id, look: look ? { id: look.id, name: look.name } : null }), created_at: now(), updated_at: now() });
   insert("producer_steps", { id: newId("pst"), run_id: run.id, at: now(), step: "start", action: q.test ? "test video" : "make the video",
     why: q.test ? "A test video, by the agency's click: test cards, a made-up film, nothing bought."
       : q.by === "creator" ? `By the creator's approval of this script (version ${t.version}), which the agency had approved and sent (the owner's decision, 2026-12-12): her approval buys this film (the video and her readings), at most the cap${capUsd() != null ? ` ($${capUsd()})` : ""}; the voice allowance still holds.`

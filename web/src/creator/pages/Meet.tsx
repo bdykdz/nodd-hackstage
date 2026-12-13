@@ -51,7 +51,7 @@ export function Meet() {
         {d.voice?.state === "making" && <p className="body-s m-0" style={{ color: "#B9BAC2" }}>{t("c.tw.voiceMaking")}</p>}
         {!!d.looks.length && <>
           <span className="caption" style={{ color: "#B9BAC2" }}>{t("c.mt.looks", { n: d.looks.length })}</span>
-          <div className="flex gap-3">{d.looks.map((l, i) => <img key={l.id} src={l.url} alt={l.name || ""} title={l.name || ""} className="h-14 w-14 rounded-full object-cover" style={{ boxShadow: i === 0 ? "0 0 0 2px #0B0C0E, 0 0 0 4px #fff" : undefined }} />)}</div>
+          <div className="flex gap-3">{d.looks.map((l, i) => <img key={l.id} src={l.url || undefined} alt={l.name || ""} title={l.name || ""} className="h-14 w-14 rounded-full object-cover" style={{ boxShadow: i === 0 ? "0 0 0 2px #0B0C0E, 0 0 0 4px #fff" : undefined }} />)}</div>
         </>}
         <button className="nd-btn nd-btn--block c-btn mt-2" style={{ background: "#F4F3EF", color: "#111214" }} onClick={go}>{t(me.data?.setupDone ? "c.mt.toTwin" : "c.mt.rules")}<CaretRight weight="bold" /></button>
       </div>

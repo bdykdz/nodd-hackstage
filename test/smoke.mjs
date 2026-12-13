@@ -9,7 +9,8 @@ const ROOT = path.resolve(import.meta.dirname, "..");
 const PORT = Number(process.env.SMOKE_PORT) || 4391, B = `http://127.0.0.1:${PORT}`;
 const DATA = path.join(ROOT, ".cache", `test-data-${PORT}`);
 fs.rmSync(DATA, { recursive: true, force: true });
-const srv = spawn("node", ["server/index.js"], { cwd: ROOT, env: { ...process.env, PORT, NODD_DATA: DATA, NODD_VIDEO_MODELS: "test/fixtures/video-models.json", OPENROUTER_API_KEY: "dummy-smoke-never-sent", HIGGSFIELD_API_KEY: "dummy-smoke-never-sent", AGENCY_EMAILS: "as@smoke.test", NODD_NO_EMAIL: "1", NODD_FAKE_OPENROUTER: "1", NODD_NO_CLAUDE: "1", ELEVENLABS_API_KEY: "dummy-smoke-never-sent", NODD_FAKE_ELEVENLABS: "1", CREATORINTEL_URL: "off", NODD_FAKE_CREATORINTEL: "1" }, stdio: ["ignore", "pipe", "inherit"] });
+const srv = spawn("node", ["server/index.js"], { cwd: ROOT, env: { ...process.env, PORT, NODD_DATA: DATA, NODD_VIDEO_MODELS: "test/fixtures/video-models.json", OPENROUTER_API_KEY: "dummy-smoke-never-sent", HIGGSFIELD_API_KEY: "dummy-smoke-never-sent", AGENCY_EMAILS: "as@smoke.test", NODD_NO_EMAIL: "1", NODD_FAKE_OPENROUTER: "1", NODD_NO_CLAUDE: "1", ELEVENLABS_API_KEY: "dummy-smoke-never-sent", NODD_FAKE_ELEVENLABS: "1", CREATORINTEL_URL: "off", NODD_FAKE_CREATORINTEL: "1",
+  NODD_FAKE_CLAUDE: "look sheet prompt,look pick", ...(process.argv.includes("--codex") ? {} : { NODD_FAKE_CODEX: "1" }) }, stdio: ["ignore", "pipe", "inherit"] });
 let srvOut = ""; srv.stdout.on("data", (d) => { srvOut += d; });
 await new Promise((r) => srv.stdout.on("data", (d) => String(d).includes("running") && r()));
 
@@ -1295,6 +1296,100 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
         && page.onboarding?.photos.length === 4 && page.onboarding.recording?.url.startsWith("/audio/") && page.onboarding.voice?.state === "done" && page.onboarding.progress.voice === "done"
         && page.onboarding.sample?.state === "done" && page.onboarding.sample.url?.startsWith("/audio/") && (await fetch(`${B}${page.onboarding.sample.url}`, { headers: { cookie } })).status === 200
         && page.setup && tdb.prepare("SELECT COUNT(*) n FROM voice_cards WHERE talent_id=?").get(cc.id).n === 2, JSON.stringify({ again, meC, ob: page.onboarding }).slice(0, 600));
+
+      // Looks (the owner's decision, 2026-12-13): every outfit becomes a look, the twin in that outfit with its own sheet, made by itself
+      // once her main twin is done (here Claude's bracket fill and Codex's drawing are fakes: NODD_FAKE_CLAUDE / NODD_FAKE_CODEX; nothing is sent)
+      {
+        const { storeImage } = await import(path.join(ROOT, "server/media.js"));
+        const LK = await import(path.join(ROOT, "server/looks.js"));
+        const pic = (c) => media(`look-${c}.png`, ["-f", "lavfi", "-i", `color=c=${c}:s=64x80`, "-frames:v", "1"]);
+        const wait = async (f, n = 80) => { for (let i = 0; i < n; i++) { const v = await f(); if (v) return v; await new Promise((res) => setTimeout(res, 500)); } return null; };
+        check("looks: the backfill at start is said in the log (nothing waiting on fresh data)", /looks: at start, no outfit photo is waiting/.test(srvOut));
+        // her main twin as autotwin leaves it when done: a sheet as her avatar, drawn with her first outfit among its references
+        const at0 = JSON.parse(tdb.prepare("SELECT value FROM settings WHERE key=?").get(`autotwin:${cc.id}`).value);
+        const sheet0 = storeImage(pic("navy"), { talent_id: cc.id, source: "generated", tool: "codex", kind: "sheet", note: "smoke: her main twin" });
+        tdb.prepare("UPDATE talents SET avatar_image_id=? WHERE id=?").run(sheet0.id, cc.id);
+        tdb.prepare("UPDATE settings SET value=? WHERE key=?").run(JSON.stringify({ ...at0, state: "done", why: null }), `autotwin:${cc.id}`);
+        const add1 = await raw("/looks?name=Linen%20shirt", pic("beige"), cC, "image/png"), add1J = await add1.json();
+        const add2 = await (await raw("/looks?name=Grey%20hoodie", pic("gray"), cC, "image/png")).json();
+        const addB = await raw("/looks?name=Nope", pic("red"), cB, "image/png");
+        const ready = await wait(async () => { const r = await (await C("GET", "/looks", null, cC)).json(); return r.looks?.length === 3 && r.looks.every((l) => l.state === "ready") ? r : null; });
+        const ls = ready?.looks || [], [l0, l1, l2] = ls;
+        const rows = tdb.prepare("SELECT * FROM talent_looks WHERE talent_id=? ORDER BY main DESC, created_at").all(cc.id);
+        const sheets = rows.filter((r) => !r.main).map((r) => tdb.prepare("SELECT * FROM images WHERE id=?").get(r.sheet_image_id));
+        const prompts = rows.filter((r) => !r.main).map((r) => tdb.prepare("SELECT * FROM image_prompts WHERE id=?").get(r.prompt_id));
+        const draws = rows.filter((r) => !r.main).map((r) => JSON.parse(tdb.prepare("SELECT payload FROM jobs WHERE id=?").get(r.draw_job).payload));
+        const ups = tdb.prepare("SELECT slot, image_id FROM creator_uploads WHERE talent_id=? AND removed_at IS NULL").all(cc.id);
+        const face = (sl) => ups.find((u) => u.slot === sl)?.image_id;
+        await new Promise((res) => setTimeout(res, 5500)); // one more round of the looks step: nothing more is made by itself
+        const jobsN = (k) => tdb.prepare(`SELECT COUNT(*) n FROM jobs WHERE talent_id=? AND kind=? AND (json_extract(payload,'$.extra.purpose')='look sheet prompt' OR json_extract(payload,'$.instruction') LIKE 'The look “%')`).get(cc.id, k).n;
+        check("looks per outfit: her first outfit is the main twin (its sheet, nothing new made); each added outfit got one sheet (kind 'sheet', Codex) from the owner's sheet prompt filled for that outfit, drawn from her three face photos, the main sheet and the outfit photo; once each",
+          add1.status === 200 && add1J.look?.state === "making" && add2.look && addB.status === 403 && ls.length === 3
+          && l0.main && l0.name === "White tee" && l0.sheet === `/api/creator/media/${sheet0.id}` && !l0.removable && l1.name === "Linen shirt" && l2.name === "Grey hoodie"
+          && sheets.length === 2 && sheets.every((im) => im?.kind === "sheet" && im.tool === "codex" && im.talent_id === cc.id && im.id !== sheet0.id)
+          && prompts.every((pr) => /^Horizontal 3:2 character reference sheet/.test(pr.text) && /A real photograph from a feature-film costume fitting/.test(pr.text) && !!JSON.parse(pr.fills).outfit && pr.face_id === face("face_front"))
+          && draws.every((dr, k) => dr.kind === "sheet" && dr.tool === "codex" && dr.refs.length === 5 && dr.refs[0] === face("face_front") && dr.refs.includes(face("face_left")) && dr.refs.includes(face("face_right")) && dr.refs[3] === sheet0.id && dr.refs[4] === rows.filter((r) => !r.main)[k].outfit_image_id)
+          && jobsN("sheet_fill") === 2 && jobsN("draw") === 2 && tdb.prepare("SELECT COUNT(*) n FROM talent_looks WHERE talent_id=?").get(cc.id).n === 3,
+          JSON.stringify({ a1: add1.status, b: addB.status, ls: ls.map((l) => [l.name, l.state, l.main]), j: [jobsN("sheet_fill"), jobsN("draw")], d: draws.map((x) => x.refs.length) }));
+        const twinL = await (await C("GET", "/twin", null, cC)).json(), pageL = await (await A("GET", `/agency/roster/${cc.id}`, null, cookie)).json();
+        check("…My twin and the agency's creator page show her looks with their sheets and state",
+          twinL.looks.length === 3 && twinL.maxLooks === 6 && twinL.looks.every((l) => l.state === "ready" && l.sheet) && pageL.looks?.length === 3 && pageL.looks[2].sheet === `/media/${rows[2].sheet_image_id}` && pageL.looks.every((l) => l.state === "ready"));
+        // another creator can't see, open or remove her looks
+        const bSee = await C("GET", `/looks/${l1.id}`, null, cB), bDel = await C("DELETE", `/looks/${l1.id}`, null, cB);
+        const bPic = await C("GET", `/media/${rows[1].sheet_image_id}`, null, cB), cPic = await C("GET", `/media/${rows[1].sheet_image_id}`, null, cC);
+        const bList = await (await C("GET", "/looks", null, cB)).json();
+        check("looks are hers only: another creator can't open, see or remove them, nor add one without her own consent",
+          bSee.status === 404 && bDel.status === 404 && bPic.status === 404 && cPic.status === 200 && bList.looks.length === 0 && addB.status === 403
+          && !tdb.prepare("SELECT removed_at FROM talent_looks WHERE id=?").get(l1.id).removed_at, `${bSee.status} ${bDel.status} ${bPic.status} ${cPic.status}`);
+        // Nodd picks the look once a script is written: the author reads her looks in its content (never its system prompt); a short call of its own chooses
+        const T = await import(path.join(ROOT, "server/talents.js")), ACT = await import(path.join(ROOT, "server/activations.js"));
+        const blocks = ACT.talentBlocks([T.loadTalent(cc.id)]).filter((b) => b.type === "text").map((b) => b.text).join("\n");
+        const t1 = tnow();
+        const actL = tin("activations", { id: "act_clooks", brand_id: brand.id, title: "Looks", due: "2099-03-01", created_at: t1, updated_at: t1 });
+        tin("activation_talents", { activation_id: actL.id, talent_id: cc.id, position: 0 });
+        const convL = tin("conversations", { id: "conv_clooks", activation_id: actL.id, kind: "treatment", status: "done", created_at: t1, updated_at: t1 });
+        tin("script_runs", { id: "srun_clooks", activation_id: actL.id, status: "ready", state: JSON.stringify({ picks: [{ conversation: convL.id, idea: null }] }), created_at: t1, updated_at: t1 });
+        const trL = tin("treatments", { id: "trt_clooks1", activation_id: actL.id, version: 1, text: "**A rainy day**\n\nCora walks home in the rain.", source: "author", conversation_id: convL.id, created_at: t1 });
+        await A("GET", `/agency/campaigns/${actL.id}`, null, cookie); // the script card and its look are asked for once the script is written
+        const pickL = await wait(() => { const r = tdb.prepare("SELECT * FROM script_looks WHERE treatment_id=?").get(trL.id); return r?.status === "done" ? r : null; });
+        const campL = await (await A("GET", `/agency/campaigns/${actL.id}`, null, cookie)).json();
+        const vL = campL.scripts?.scripts?.[0]?.latest;
+        check("Nodd picks the look per script version: the author's content lists her looks (names and outfits); one short call chooses one of the three with a line why, recorded on the version and shown on the card",
+          /THEIR LOOKS/.test(blocks) && /“White tee”/.test(blocks) && /“Linen shirt”: \(test\) outfit/.test(blocks) && /“Grey hoodie”/.test(blocks)
+          && pickL?.look_id === l2.id && JSON.parse(pickL.offered).join() === [l0.id, l1.id, l2.id].join() && pickL.why_en && pickL.why_ro
+          && vL?.look?.status === "done" && vL.look.name === "Grey hoodie" && vL.look.sheet === `/media/${rows[2].sheet_image_id}` && vL.look.why === pickL.why_ro /* the agency user chose Romanian above */
+          && tdb.prepare("SELECT COUNT(*) n FROM jobs WHERE kind='look_pick' AND json_extract(payload,'$.treatmentId')=?").get(trL.id).n === 1,
+          JSON.stringify({ pickL, look: vL?.look }).slice(0, 500));
+        // the video made from that version uses that look's sheet (the producer's pictures, the preparer, the film's pictures → Higgsfield)
+        tin("script_answers", { id: "ans_clooks1", activation_id: actL.id, conversation_id: convL.id, treatment_id: trL.id, created_at: tnow() });
+        const mk1 = await A("POST", `/agency/campaigns/${actL.id}/scripts/${convL.id}/video`, { test: true }, cookie);
+        const runL = tdb.prepare("SELECT * FROM producer_runs WHERE activation_id=? ORDER BY created_at DESC").get(actL.id);
+        const given = PX.givenPictures(actL.id, JSON.parse(runL?.state || "{}").treatment_id).find((g) => g.talent?.id === cc.id);
+        const givenMain = PX.givenPictures(actL.id).find((g) => g.talent?.id === cc.id);
+        check("…and the video run from that script uses the chosen look's sheet wherever the twin's sheet goes (recorded on the run; the main twin without a script)",
+          mk1.status === 200 && JSON.parse(runL.state).look?.id === l2.id && given?.image_id === rows[2].sheet_image_id && /look “Grey hoodie”/.test(given.what)
+          && LK.sheetFor(T.loadTalent(cc.id), trL.id).image_id === rows[2].sheet_image_id && givenMain?.image_id === sheet0.id, JSON.stringify({ s: mk1.status, st: runL?.state, g: given?.image_id }));
+        // she removes looks: never chosen again; a script already sent keeps its look; one not sent is asked again among the others
+        const sentL = await A("POST", `/agency/campaigns/${actL.id}/scripts/send`, {}, cookie);
+        const trL2 = tin("treatments", { id: "trt_clooks2", activation_id: actL.id, version: 2, text: "**A rainy day**\n\nCora walks home, slower.", source: "author", conversation_id: convL.id, created_at: tnow() });
+        await A("GET", `/agency/campaigns/${actL.id}`, null, cookie);
+        const pick2 = await wait(() => { const r = tdb.prepare("SELECT * FROM script_looks WHERE treatment_id=?").get(trL2.id); return r?.status === "done" ? r : null; });
+        const rmMain = await C("DELETE", `/looks/${l0.id}`, null, cC);
+        const rm2 = await (await C("DELETE", `/looks/${l2.id}`, null, cC)).json();
+        const trL3 = tin("treatments", { id: "trt_clooks3", activation_id: actL.id, version: 3, text: "**A rainy day**\n\nCora runs home.", source: "author", conversation_id: convL.id, created_at: tnow() });
+        await A("GET", `/agency/campaigns/${actL.id}`, null, cookie);
+        const pick3 = await wait(() => { const r = tdb.prepare("SELECT * FROM script_looks WHERE treatment_id=?").get(trL3.id); return r?.status === "done" ? r : null; });
+        const kept = (await (await A("GET", `/agency/campaigns/${actL.id}/scripts/${convL.id}`, null, cookie)).json()).versions?.find((v) => v.id === trL.id)?.look;
+        const v2look = tdb.prepare("SELECT * FROM script_looks WHERE treatment_id=?").get(trL2.id);
+        const cora = T.loadTalent(cc.id);
+        check("removing a look: never offered again (the author's list, the next pick), a script sent with it keeps it on the card and for its video; an unsent version that had it is asked again; the first look stays",
+          sentL.status === 200 && pick2?.look_id === l2.id && rmMain.status === 409 && rm2.looks.length === 2 && !rm2.looks.some((l) => l.id === l2.id)
+          && !LK.readyLooks(cora).some((l) => l.id === l2.id) && !/Grey hoodie/.test(LK.looksForAuthor(cora) || "")
+          && pick3 && !JSON.parse(pick3.offered).includes(l2.id) && pick3.look_id === l1.id
+          && LK.sheetFor(cora, trL.id).image_id === rows[2].sheet_image_id && kept?.removed === true && kept.used === true && kept.name === "Grey hoodie"
+          && (!v2look || !JSON.parse(v2look.offered).includes(l2.id)) && LK.sheetFor(cora, trL2.id).image_id !== rows[2].sheet_image_id,
+          JSON.stringify({ sent: sentL.status, p2: pick2?.look_id, rm: rmMain.status, p3: pick3 && { o: pick3.offered, l: pick3.look_id }, kept, v2look }).slice(0, 600));
+      }
 
       // her files only: another creator's picture and films not sent to her are refused; the app is served at /c
       const otherPic = await C("GET", `/media/${imgB.id}`, null, cA), film = await C("GET", "/films/exp_000000000000", null, cA);

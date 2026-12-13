@@ -39,7 +39,9 @@ export type Match = { campaign: Campaign; picked: { id: string; name: string } |
   brief: Brief | null;
   job: { id: string; status: "queued" | "running" | "done" | "failed"; steps: Step[]; result: MatchResult | null; error: string | null } | null };
 export type Card = { status: "done" | "running" | "failed"; angle?: string; hook?: string; format?: string; emotion?: string; persona?: string; look?: string; claims?: string[]; product?: string; placement?: string; length?: string };
-export type Version = { id: string; n: number; source: "nodd" | "you"; at: string; title: string; line: string; text?: string; card?: Card | null };
+/** The look Nodd chose for one version (server/looks.js): its name, its sheet, why (in the agency's language). "only": her only look, nothing to choose. */
+export type ScriptLook = { status: "done" | "running" | "failed" | "only"; id?: string | null; name?: string | null; why?: string | null; sheet?: string | null; removed?: boolean; used?: boolean; error?: string | null } | null;
+export type Version = { id: string; n: number; source: "nodd" | "you"; at: string; title: string; line: string; text?: string; card?: Card | null; look?: ScriptLook };
 export type Script = { key: string; conversation: string | null; differs: string; idea: string; status: string; versions: Version[]; latest: (Version & { text: string }) | null; approved: { id: string; n: number } | null };
 /** Older campaigns: one of each; newer: several countries and ages, a gender, groups in the agency's words. */
 export type Audience = { country: string; age: string; gender: string; countries?: string[]; ages?: string[]; groups?: string[]; text?: string };
@@ -97,6 +99,7 @@ export type CreatorPage = RosterRow & {
   past: { id: string; brand: string; title: string }[];
   tiktokProfile: TikTokProfile | null;
   autoTwin: { state: "prompt" | "drawing" | "done" | "failed"; at: string; why: string | null } | null;
+  looks: { id: string; name: string | null; state: "waiting" | "making" | "ready" | "failed"; why: string | null; sheet: string | null; photo: string | null; url: string | null; main: boolean }[];
   reading: { status: string; paid: boolean } | null; // reading their TikTok (2.05) still going
   onboarding: { photos: { slot: string; name: string | null; url: string }[]; recording: { url: string; seconds: number | null; from: "recorded" | "upload"; trimmedFrom: number | null } | null; done: string | null;
     sample: { state: "making" | "done" | "failed"; why: string | null; url: string | null; seconds: number | null; card: string | null } | null;

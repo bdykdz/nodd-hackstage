@@ -17,7 +17,7 @@ type Slot = "face_front" | "face_left" | "face_right" | "look";
 type Bad = { slot: Slot; preview: string; reason: "small" | "dark" | "read"; name?: string };
 
 /** The photo as it will be sent: decoded here (HEIC included on iPhone), at most 2048 px, JPEG; with a first quality check. */
-async function prepare(file: File): Promise<{ blob: Blob; preview: string; problem: "small" | "dark" | null }> {
+export async function preparePhoto(file: File): Promise<{ blob: Blob; preview: string; problem: "small" | "dark" | null }> {
   const preview = URL.createObjectURL(file);
   const img = await new Promise<HTMLImageElement>((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error("read")); i.src = preview; });
   const w = img.naturalWidth, h = img.naturalHeight, k = Math.min(1, 2048 / Math.max(w, h));
@@ -58,7 +58,7 @@ export function Photos() {
     if (!f) return;
     const slot = target.current;
     let p;
-    try { p = await prepare(f); } catch { setBad({ slot, preview: "", reason: "read" }); return; }
+    try { p = await preparePhoto(f); } catch { setBad({ slot, preview: "", reason: "read" }); return; }
     if (p.problem) { setBad({ slot, preview: p.preview, reason: p.problem }); return; }
     if (slot === "look") { setLookName(""); setNaming({ blob: p.blob, preview: p.preview }); return; }
     upload(slot, p.blob, p.preview);

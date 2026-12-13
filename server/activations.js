@@ -9,6 +9,7 @@ import { askJSON, imageBlock } from "./claude.js";
 import { httpError, readVerified, readVerifiedFile, storeFile } from "./media.js";
 import { isPast, today, untilText } from "./dates.js";
 import { assertPictureAllowed, loadTalent, readiness, talentContext } from "./talents.js";
+import { looksForAuthor } from "./looks.js";
 
 const str = (v, max = 4000) => (v == null ? null : String(v).trim().slice(0, max) || null);
 const lines = (v) => (Array.isArray(v) ? v : String(v || "").split("\n")).map((x) => String(x)).filter((x) => x.trim()); // kept exactly as typed
@@ -149,6 +150,8 @@ export function talentBlocks(talents) {
       catch (e) { if (e.status === 409) throw e; /* no consent for Anthropic: text only */ }
     }
     blocks.push({ type: "text", text: `${talents.length > 1 ? `TALENT ${i + 1} OF ${talents.length}` : "THE TALENT"}${t.avatar_image_id ? " (their avatar picture is attached just above)" : ""}:\n${talentContext(t)}` });
+    const looks = looksForAuthor(t); // their looks, when there are two or more (server/looks.js); the look itself is chosen after the script is written
+    if (looks) blocks.push({ type: "text", text: looks });
   });
   return blocks;
 }

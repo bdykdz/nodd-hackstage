@@ -127,7 +127,7 @@ export const creatorEn: Dict = {
 
   "c.tw.title": "My twin", "c.tw.sub": "Made from your photos and voice", "c.tw.made": { one: "Made {n} video for you this week", other: "Made {n} videos for you this week" },
   "c.tw.alt": "{name}'s twin", "c.tw.none": "Your twin isn't ready yet. Your agency is preparing it.",
-  "c.tw.look": "Your twin", "c.tw.lookSub": "One picture for now · looks come later", "c.tw.consent": "Your consent",
+  "c.tw.look": "Your twin", "c.tw.lookSub": "Add an outfit and your twin gets another look", "c.tw.consent": "Your consent",
   "c.tw.lookOf": "Look {i} of {n} · your outfits", "c.tw.voice": "Your voice", "c.tw.voiceReady": "Ready: your twin speaks with it", "c.tw.voiceMaking": "Your voice is being made from your recording…",
   "c.tw.voiceGiven": "Your recording", "c.tw.listen": "Listen",
   "c.tw.voiceSample": "Ready: listen to your twin say hello", "c.tw.sampleMaking": "Ready. A first line in your voice is on its way…",
@@ -201,4 +201,19 @@ export const creatorEn: Dict = {
   "ss.sub": "One request: they answer each script on their phone. Each one moves on by itself; their yes starts its video.",
   "ss.noApp": "{name} doesn't use the creator app, so scripts aren't sent; their video starts from the campaign page.",
   "ss.waiting": "Sent {date} {time}", "ss.open": "Open", "ss.send": { one: "Send {n} script to {name}", other: "Send {n} scripts to {name}" },
+  // looks (C3.01, C3.02, C3.04–C3.06): one twin sheet per outfit, made by itself; Nodd picks the look for each script
+  "c.lk.main": "Your twin", "c.lk.new": "New", "c.lk.newReady": "New look ready", "c.lk.add": "Add a look",
+  "c.lk.ready": "Look {i} of {n} · ready for your scripts", "c.lk.making": "Look {i} of {n} · being made, {pct}%", "c.lk.waiting": "Look {i} of {n} · starts once your twin is ready",
+  "c.lk.failed": "Look {i} of {n} · couldn't be made", "c.lk.failedWhy": "We couldn't make this look. Nothing more is tried by itself; you can remove it and add the photo again.",
+  "c.lk.seeProgress": "See how it's going", "c.lk.remove": "Remove this look", "c.lk.removeTitle": "Remove “{name}”?",
+  "c.lk.removeBody": "Nodd won't pick it for new scripts. A script already sent to you with this look keeps it.", "c.lk.removeGo": "Remove look", "c.lk.keep": "Keep it",
+  "c.lk.mainStays": "This is your twin's first look; it stays.", "c.lk.swipe": "swipe to change",
+  "c.lk.title": "Add a look", "c.lk.sub": "One photo of you in the outfit, waist up, in good light. Your own photo, never a generated outfit.",
+  "c.lk.take": "Take a photo", "c.lk.library": "Choose from library", "c.lk.retake": "Retake", "c.lk.another": "Choose another",
+  "c.lk.good": "Looks good: face and outfit are clear.", "c.lk.nameLabel": "Name this look", "c.lk.namePh": "Linen shirt",
+  "c.lk.nameNote": "Shown to you and your agency, never in videos.", "c.lk.addGo": "Add look", "c.lk.max": "You have {n} looks, the most there can be. Remove one to add another.",
+  "c.lk.prTitle": "Preparing your look", "c.lk.step.photo": "Photo checked", "c.lk.step.match": "Matching to your twin", "c.lk.step.ready": "Ready",
+  "c.lk.leave": "{name}. You can leave this screen; it carries on without you.", "c.lk.waitTwin": "{name}. It starts by itself once your twin is ready.",
+  "c.lk.prFailed": "We couldn't make “{name}”.", "c.lk.back": "Back to My twin", "c.lk.picked": "Look: {name} · picked by Nodd",
+  "c.err.photosFirst": "Finish your photos first.", "c.err.noLook": "That isn't one of your looks.", "c.err.lookMain": "This is your twin's first look; it stays.",
 };

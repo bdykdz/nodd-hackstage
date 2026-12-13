@@ -19,6 +19,8 @@ import { Consent } from "./pages/Consent";
 import { Approvals } from "./pages/Approvals";
 import { Item } from "./pages/Item";
 import { Twin } from "./pages/Twin";
+import { AddLook } from "./pages/AddLook";
+import { LookPreparing } from "./pages/LookPreparing";
 import { MyConsent } from "./pages/MyConsent";
 import { Rules } from "./pages/Rules";
 import { Usage } from "./pages/Usage";
@@ -64,6 +66,8 @@ export function CreatorApp() {
       <Route path="/approvals/:itemId" element={<Signed><Item /></Signed>} />
       <Route path="/twin" element={<Signed><Twin /></Signed>} />
       <Route path="/twin/consent" element={<Signed><MyConsent /></Signed>} />
+      <Route path="/twin/looks/new" element={<Signed><AddLook /></Signed>} />
+      <Route path="/twin/looks/:lookId" element={<Signed><LookPreparing /></Signed>} />
       <Route path="/rules" element={<Signed><Rules /></Signed>} />
       <Route path="/usage" element={<Signed><Usage /></Signed>} />
       <Route path="*" element={<Navigate to="/twin" replace />} />

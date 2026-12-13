@@ -24,6 +24,7 @@ import { readVerified } from "./media.js";
 import { exportFile } from "./edits.js";
 import { inviteEmail, sendMail } from "./mail.js";
 import { isHerUpload, nextStep, progressOf, setupApi, setupView } from "./onboarding.js";
+import { MAX_LOOKS, isHerLookSheet, looksApi, looksView, scriptLookView } from "./looks.js";
 import { autoVoiceOf } from "./voice.js";
 
 db.exec(`
@@ -229,7 +230,8 @@ function itemView(t, id, L) {
     for (const s of list) if (!s.opened_at) db.prepare("UPDATE script_sends SET opened_at=? WHERE conversation_id=? AND treatment_id=? AND opened_at IS NULL").run(now(), s.conversation, s.treatment_id);
     const read = parse(latestBrief(a.id)?.read, {});
     return { id, kind: "scripts", campaign: campaignName(a), brand: brandOf(a).name || "", due: a.due || null, placement: read.placement || "",
-      scripts: list.map((s) => ({ ...s, text: one("SELECT text FROM treatments WHERE id=?", s.treatment_id)?.text || "", card: cardOf(s.treatment_id, L) })) };
+      scripts: list.map((s) => ({ ...s, text: one("SELECT text FROM treatments WHERE id=?", s.treatment_id)?.text || "", card: cardOf(s.treatment_id, L),
+        look: scriptLookView(s.treatment_id, L === "Romanian" ? "ro" : "en", (img) => `/api/creator/media/${img}`) })) };
   }
   if (kind === "vid_") {
     const r = one("SELECT * FROM producer_runs WHERE id=?", rid);
@@ -403,19 +405,21 @@ export async function creatorApi(req, url, body) {
     if (!a) throw E(404, "c.err.noItem", {}, "That isn't waiting for you.");
     return answerVideo(t, a, { ...body, run: r.id });
   }
-  if (p === "/twin" && M === "GET") { // C3.01: her twin's sheet (a still), her outfits, her voice; looks as twins come later
+  if (p === "/twin" && M === "GET") { // C3.01: her twin's sheet (a still), her looks (one sheet per outfit, server/looks.js), her voice
     const r = readiness(t), sv = setupView(t), vo = autoVoiceOf(t.id);
     return { name: first(t.name), sheet: t.avatar_image_id && r.avatar.ok ? `/api/creator/media/${t.avatar_image_id}` : null,
-      looks: sv.looks, front: sv.face.front?.url || null, recording: sv.voice, progress: t.photos_done_at ? progressOf(t) : null,
+      looks: looksView(t, (img) => `/api/creator/media/${img}`), maxLooks: MAX_LOOKS, front: sv.face.front?.url || null, recording: sv.voice, progress: t.photos_done_at ? progressOf(t) : null,
       voice: vo ? { state: vo.state, why: vo.why } : null,
       sample: vo?.sample ? { state: vo.sample.state, url: vo.sample.audio ? "/api/creator/voice-sample" : null, seconds: vo.sample.seconds ?? null } : null, madeThisWeek: all("SELECT created_at FROM creator_answers WHERE talent_id=? AND kind='video' AND answer='approve'", t.id).filter((x) => Date.now() - Date.parse(x.created_at) < 7 * 864e5).length };
   }
   if (p === "/usage" && M === "GET") return usageView(t);
+  const looks = await looksApi(req, t, M, p, url, holdOf(t.id)); // her looks: see, add, remove (C3.01, C3.04–C3.06)
+  if (looks !== undefined) return looks;
   // her own pictures, and the films sent to her (not public URLs: the session is checked on every request)
   m = p.match(/^\/media\/(img_[a-f0-9]+)$/);
   if (m && M === "GET") {
     const img = one("SELECT * FROM images WHERE id=? AND talent_id=?", m[1], t.id);
-    if (!img || (![t.avatar_image_id, t.profile_image_id].includes(img.id) && !isHerUpload(t.id, img.id))) throw E(404, "c.err.noFile", {}, "Not yours.");
+    if (!img || (![t.avatar_image_id, t.profile_image_id].includes(img.id) && !isHerUpload(t.id, img.id) && !isHerLookSheet(t.id, img.id))) throw E(404, "c.err.noFile", {}, "Not yours.");
     const { buf } = readVerified(img);
     return { __image: { mime: img.mime, buf } };
   }

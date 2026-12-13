@@ -10,6 +10,7 @@ import { askJSON } from "./claude.js";
 import { httpError } from "./media.js";
 import { assertCanCreate, briefJSON } from "./activations.js";
 import { startTreatment } from "./craft.js";
+import { lookPending } from "./looks.js";
 
 db.exec(`CREATE TABLE IF NOT EXISTS script_runs(
   id TEXT PRIMARY KEY, activation_id TEXT NOT NULL, status TEXT NOT NULL, state TEXT, error TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);`);
@@ -87,6 +88,7 @@ on("POST", "/api/scripts/:id/generate", ({ params, body }) => {
   if (!p) throw httpError(400, "That isn't one of the three scripts.");
   const t = one("SELECT * FROM treatments WHERE conversation_id=? ORDER BY version DESC LIMIT 1", p.conversation);
   if (!t) throw httpError(409, "That script isn't written yet.");
+  if (lookPending(t.id)) throw httpError(409, "Nodd is still choosing the look for this script (a few seconds); nothing was bought. Press “Generate” again in a moment.");
   if (one("SELECT 1 FROM producer_runs WHERE activation_id=? AND status IN ('running','stopped','paused') AND phase NOT IN ('listening','done')", run.activation_id))
     throw httpError(409, "A film is already being made for this activation.");
   const pr = insert("producer_runs", { id: newId("prod"), activation_id: run.activation_id, idea_id: p.idea, status: "running", phase: "pictures",

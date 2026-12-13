@@ -128,10 +128,12 @@ const HANDLERS = {
   },
 
   // The user's exact sheet prompt; Claude fills only the [brackets], looking at the picked face if there is one.
-  async sheet_fill({ promptId, notes }, job) {
+  // `extra` (a look, server/looks.js): more pictures of the talent with what each is, a line for the instructions, more fields.
+  async sheet_fill({ promptId, notes, extra = null }, job) {
     const row = one("SELECT * FROM image_prompts WHERE id=?", promptId);
     const t = loadTalent(row.talent_id);
     const pics = row.face_id ? talentPictures(t, [row.face_id]) : [];
+    const more = (extra?.pictures || []).flatMap((p) => [{ type: "text", text: p.what }, ...talentPictures(t, [p.id])]);
     const fromFace = !!row.face_id;
     const shape = sheetPrompt({ noun: "[man/woman]", his: "[his/her]", him: "[him/her]", footwear: "[shoes/boots]", fromFace,
       faceFeatures: "[the exact features that make it this face]", hairPaintMarks: "[hair, paint, marks]",
@@ -147,17 +149,19 @@ const HANDLERS = {
       props.face_features = { type: "string", description: "fills [the exact features that make it this face], as seen in the reference picture" };
       props.hair_paint_marks = { type: "string", description: "fills [hair, paint, marks], as seen in the reference picture" };
     }
+    Object.assign(props, extra?.fields || {});
     const { data, usd, opened } = await askJSON({
-      purpose: "sheet prompt", talentId: t.id, jobId: job.id, notes: ["avatars"],
+      purpose: extra?.purpose || "sheet prompt", talentId: t.id, jobId: job.id, notes: ["avatars"],
       schema: { type: "object", additionalProperties: false, required: Object.keys(props), properties: props },
       system: [
         "You fill in the bracketed parts of the user's character-sheet prompt for a talent's avatar. Everything outside the brackets is the user's exact wording and stays as it is; you write only the brackets.",
-        fromFace ? "The attached picture is the face the user picked; the sheet is built from it." : "There is no picked face; the sheet is drawn from the life alone.",
+        fromFace ? (extra ? "The first attached picture is the person's face (their own front photo); the sheet is built from it." : "The attached picture is the face the user picked; the sheet is built from it.") : "There is no picked face; the sheet is drawn from the life alone.",
+        ...(extra?.system ? [extra.system] : []),
         "The user's craft notes are available through open_notes.",
         "The prompt, with its brackets:",
         shape,
       ].join("\n\n"),
-      content: [...pics, { type: "text", text: `${talentContext(t)}${notes ? `\n\nNotes from the user:\n${notes}` : ""}` }],
+      content: [...pics, ...more, { type: "text", text: `${talentContext(t)}${notes ? `\n\nNotes from the user:\n${notes}` : ""}` }],
     });
     const text = sheetPrompt({ noun: data.noun, his: data.his, him: data.him, footwear: data.footwear, fromFace,
       faceFeatures: data.face_features, hairPaintMarks: data.hair_paint_marks, who: data.who });

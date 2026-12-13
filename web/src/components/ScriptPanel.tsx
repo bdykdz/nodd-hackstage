@@ -24,6 +24,8 @@ export function ScriptPanel({ cid, s, creator, approving, onApprove, error, deco
   const idea = ideaSec ? firstSentence(ideaSec.body) : plain(s.idea || "");
   const says = spokenLines(v.text, creator?.name);
   const card = v.card && v.card.status === "done" ? v.card : null;
+  const lk = v.look || null; // the look Nodd chose for this version (server/looks.js); its sheet is what the video uses
+  const lookPic = (lk?.status === "done" || lk?.status === "only") && lk.sheet ? lk.sheet : null;
   const facts = ([["claims", card?.claims?.join(" · ")], ["product", card?.product], ["placement", card?.placement], ["length", card?.length]] as const).filter(([, x]) => x);
   return (
     <motion.div className="flex flex-1 flex-col gap-5" initial={{ opacity: 0, x: 8 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.16 }}>
@@ -41,10 +43,18 @@ export function ScriptPanel({ cid, s, creator, approving, onApprove, error, deco
         </div>
       )}
       <div className="flex flex-wrap gap-6">
-        {creator?.photo && (
-          <div className="flex flex-[0_0_196px] flex-col gap-2">
-            <img src={creator.photo} alt="" className="block h-[261px] w-[196px] object-cover corner-m" style={{ objectPosition: "center 30%" }} />
-            <span className="caption text-ink-muted">{card?.look ? t("sc.lookLine", { look: card.look }) : t("camp.twin", { name: creator.name })}</span>
+        {(creator?.photo || lookPic) && (
+          <div className="flex flex-[0_0_196px] flex-col gap-2" data-look={lk?.status || "none"}>
+            {lookPic ? <a href={lookPic} target="_blank" rel="noreferrer" className="block"><img src={lookPic} alt="" className="block h-[261px] w-[196px] object-cover corner-m bg-surface-sunk" style={{ objectPosition: "22% 18%" }} /></a>
+              : <img src={creator!.photo!} alt="" className="block h-[261px] w-[196px] object-cover corner-m" style={{ objectPosition: "center 30%" }} />}
+            {lk?.status === "done" ? <>
+              <span className="caption font-semibold">{t("sc.lookPicked", { look: lk.name || t("sc.mainTwin") })}</span>
+              {lk.why && <span className="caption text-ink-muted">{lk.why}</span>}
+              {lk.removed && <span className="caption text-changes">{t(lk.used ? "sc.lookRemoved" : "sc.lookGone", { first: who })}</span>}
+            </> : lk?.status === "only" ? <span className="caption text-ink-muted">{t("sc.lookOnly", { look: lk.name || t("sc.mainTwin") })}</span>
+              : lk?.status === "running" ? <span className="caption flex items-center gap-2 text-ink-muted"><Spinner />{t("sc.lookPicking")}</span>
+              : lk?.status === "failed" ? <span className="caption text-changes">{t("sc.lookFailed", { why: lk.error || "—" })}</span>
+              : <span className="caption text-ink-muted">{card?.look ? t("sc.lookLine", { look: card.look }) : t("camp.twin", { name: creator!.name })}</span>}
           </div>
         )}
         <div className="flex min-w-0 flex-[1_1_300px] flex-col gap-4">
