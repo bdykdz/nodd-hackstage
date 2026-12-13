@@ -4,6 +4,7 @@ import path from "node:path";
 import { ALLOWED_ORIGINS, HOST, LOCAL_URL, PORT, PUBLIC_URL, ROOT } from "./env.js";
 import { one } from "./db.js";
 import { handleApi } from "./api.js";
+import "./autotwin.js";
 import "./activations.js";
 import "./craft.js";
 import "./director.js";

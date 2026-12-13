@@ -110,7 +110,9 @@ export function Creator() {
               {d.twin ? <div className="flex flex-col gap-2">
                 <img src={d.twin} alt="" className="block h-[280px] w-full max-w-[498px] object-contain bg-surface-sunk" style={{ borderRadius: "var(--radius-m) var(--radius-m) var(--radius-m) var(--radius-tail)" }} />
                 <span className="caption text-ink-muted">{t("camp.twin", { name: first(d.name) })}</span></div>
-                : <span className="body-s text-ink-muted">{t("creator.noTwin")}</span>}
+                : d.autoTwin && ["prompt", "drawing"].includes(d.autoTwin.state) ? <span className="body-s flex items-center gap-2"><Spinner />{t(d.autoTwin.state === "prompt" ? "twin.auto.prompt" : "twin.auto.drawing", { first: first(d.name) })}</span>
+                : d.autoTwin?.state === "failed" ? <span className="body-s text-changes">{t("twin.auto.failed", { why: d.autoTwin.why || "—" })}</span>
+                : <span className="body-s text-ink-muted">{t("creator.noTwin")} {d.origin === "real" ? t("twin.auto.when") : ""}</span>}
               <span className="caption text-ink-muted">{t("creator.looksLater")}</span>
             </div>
             <div className="nd-card flex flex-col gap-3 p-6">
