@@ -8,7 +8,7 @@ import { sheetPrompt } from "./prompts.js";
 import { imagePath, readVerified, storeImage } from "./media.js";
 import { SECTIONS, assertPictureAllowed, loadTalent, talentContext } from "./talents.js";
 
-const LANES = { claude: 3, codex: 2, agy: 1, video: 4, render: 1, voice: 1 };
+const LANES = { claude: 12, codex: 2, agy: 1, video: 4, render: 1, voice: 1 };
 const active = { claude: 0, codex: 0, agy: 0, video: 0, render: 0, voice: 0 };
 const TOOL = "COALESCE(json_extract(payload,'$.tool'),'codex')";
 const LANE_SQL = {

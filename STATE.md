@@ -37,7 +37,7 @@ They never reach the page or Codex. All data is in `data/` (SQLite `nodd.db` and
   - **History.** Event log (renames, picks, consents, edits…), background jobs, Claude spend for this talent.
   - **Rename / withdraw / reinstate.** Nothing is deleted; pictures and history stay.
 - **Dates.** Every Claude and Codex call gets today's date. Exclusivities and consents dated before today reach the model as "ENDED on …, no longer in force".
-- **Background jobs.** Stored in SQLite: 3 Claude jobs and 2 Codex jobs at a time. A job left running when the server stopped is re-queued at start (tested by killing the server during a DNA proposal).
+- **Background jobs.** Stored in SQLite: 12 Claude jobs (raised from 3 on 2026-12-13, the user: "we have the API") and 2 Codex jobs at a time. A job left running when the server stopped is re-queued at start (tested by killing the server during a DNA proposal).
 - **Costs.**
   - **Claude:** each call goes to the `costs` table (Opus 5.5 at $4 in / $20 out per MTok, thinking counted as output). The header shows the total and today's spend. Piece 1 so far: about $0.11.
   - **Codex:** runs are logged at $0.
