@@ -23,7 +23,7 @@ Paths: server files in `server/`, agency pages in `web/src/pages/`.
 | 1.07 Review · by deadline | done | Review.tsx, agency.js /review | "A" approve straight from the list |
 | 1.08 Review · nothing waiting | done | Review.tsx | |
 | 2.01 Roster | partly | Roster.tsx, agency-roster.js | audience (country · age) isn't in the TikTok package; "Waiting for creator" wording |
-| 2.02 Creator · Ready | partly | Creator.tsx | looks (no looks per creator yet), "Edit profile", past results' performance notes |
+| 2.02 Creator · Ready | partly | Creator.tsx | looks: **done 2026-12-13** ("The twin and looks": each look's sheet, name, state, read only; server/looks.js); past results' performance notes |
 | 2.03 Creator · Waiting | partly | Creator.tsx | Remind / Copy invite link, the creator's own setup steps (built tonight, see "Built tonight") |
 | 2.04 Add creator · 1 | done | AddCreator.tsx, tiktok.js | |
 | 2.05 Add creator · reading | done | AddCreator.tsx, tiktok.js (job read_tiktok) | |
@@ -37,9 +37,9 @@ Paths: server files in `server/`, agency pages in `web/src/pages/`.
 | 4.01 Invite sent, waiting | missing → built tonight (on the match page) | | |
 | 4.02 Declined | missing → built tonight (on the match page) | | |
 | 4.03 Scripts being written | done | Campaign.tsx, scripts.js | progress motion/ETA (another agent tonight) |
-| 4.04 Script review | done | Campaign.tsx, agency-campaign.js (cards) | "Send to Ioana" in the rail (Campaign.tsx: after merge) |
+| 4.04 Script review | done | Campaign.tsx, agency-campaign.js (cards) | "Send to Ioana" in the rail (Campaign.tsx: after merge). **2026-12-13:** the look Nodd picked for the version (its sheet, "Look: … · picked by Nodd", the one-line why), ScriptPanel.tsx |
 | 4.05 Editor · your request | done | ScriptEditor.tsx | reason chips (the request is free text) |
-| 4.06 Editor · swap the look | missing | | needs looks per creator |
+| 4.06 Editor · swap the look | missing | | looks exist now (server/looks.js), but the owner's decision is that Nodd picks the look, not the agency: a swap control isn't built (question) |
 | 4.07 Editor · can't do | partly | ScriptEditor.tsx | the author says so in its own words in the chat; no "Keep v2 / Approve v3" pair |
 | 4.08 All answered, send | missing → built tonight | | |
 | 4.09 Scripts sent, waiting | missing → partly tonight | | shown in the script editor and the send page; the Campaign.tsx rail after merge |
@@ -86,10 +86,10 @@ Before tonight: **nothing** (`/c` and `/c/*` answered 404 "Not here yet"). "Toni
 | C2.08 Request changes, video | missing | done | creator/pages/Item.tsx |
 | C2.09 Video revised | missing | done ("v2 · revised") | creator/pages/Item.tsx |
 | C2.10 All caught up | missing | done | creator/pages/Approvals.tsx |
-| C3.01 My twin | missing | partly → more (2026-12-13): the sheet fills the stage ("Whole sheet" for all of it), her outfits as looks (thumbnails, name, n of N), her voice state + listen (the sample in her new voice), progress while the twin is made; no hello clip, no look twins, no kill switch | creator/pages/Twin.tsx |
-| C3.02 Swiping between looks | missing | missing | no looks |
+| C3.01 My twin | missing | partly → more (2026-12-13): the sheet fills the stage ("Whole sheet" for all of it), **her looks each with its own sheet and state (being made / ready / couldn't be made), "+" to add, remove** (server/looks.js), her voice state + listen (the sample in her new voice), progress while the twin is made; no hello clip, no kill switch | creator/pages/Twin.tsx |
+| C3.02 Swiping between looks | missing | **done 2026-12-13**: thumbnails, a swipe on the stage, ← → keys change look (no colour blend / slide animation) | creator/pages/Twin.tsx |
 | C3.03 Kill switch hold | missing | missing (decision 3 marked "ask Alex") | |
-| C3.04–C3.06 Add a look | missing | missing | |
+| C3.04–C3.06 Add a look | missing | **done 2026-12-13**: photo (camera or library) with the quick check, a name, Add look → its sheet is made by itself (Claude fills the owner's sheet prompt for that outfit, Codex draws one sheet) → live progress (C3.05) → My twin on the new look with "New look ready" (C3.06); remove a look (not the first); failures said plainly. No push notification when ready. | creator/pages/AddLook.tsx, LookPreparing.tsx, Twin.tsx, server/looks.js |
 | C3.07 My consent | missing | done | creator/pages/MyConsent.tsx |
 | C3.08 Rules | missing | done (live) | creator/pages/Rules.tsx |
 | C3.09 Rules · just locked | missing | done (toast + "Refused just now") | creator/pages/Rules.tsx |
@@ -107,7 +107,7 @@ Before tonight: **nothing** (`/c` and `/c/*` answered 404 "Not here yet"). "Toni
 | F Scripts | partly → mostly | agency side done; tonight: send to the creator, her approve / request changes, revised versions, her approval starts the video (within the cap) |
 | G Videos | partly | made, checked, approved by the agency; tonight: the creator's approve / request changes. Video editor (5.03–5.06) missing |
 | H Export and done | done | export still uses the agency's approval alone; her video answer is stored and shown, not yet required for export (question for the owner) |
-| I The vault | missing → partly | My twin (still), consent, rules, usage; looks, kill switch missing |
+| I The vault | missing → partly | My twin (still), consent, rules, usage; looks (a sheet per outfit, add/remove) done 2026-12-13; kill switch missing |
 | J Queues | partly | Review done; creator Approvals built tonight |
 | K Notifications and messages | missing | sign-in code email exists; invite email built (not sent tonight); no push, no request emails |
 
@@ -119,7 +119,7 @@ Before tonight: **nothing** (`/c` and `/c/*` answered 404 "Not here yet"). "Toni
 | 2 | Brief reading | yes | agency.js readBrief (Claude, low effort) |
 | 3 | Matching | yes (rules: plain + Claude; ranking by Claude) | server/match.js |
 | 4 | Script writing and editing | yes (three scripts, the author conversation, readers, card) | scripts.js, craft.js, agency-campaign.js |
-| 5 | Twin and look preparation | partly: the twin is a character sheet, made by itself from her app photos (server/autotwin.js: Claude prompt + 2 Codex sheets) or by the agency; a first photo check on the phone; no look twins, no cut-outs, no idle/hello clips | autotwin.js, onboarding.js, imagecards.js |
+| 5 | Twin and look preparation | partly: the twin is a character sheet, made by itself from her app photos (server/autotwin.js: Claude prompt + 2 Codex sheets) or by the agency; **a sheet per look (outfit), made by itself (server/looks.js: Claude fills the sheet prompt for the outfit + 1 Codex sheet); Nodd picks the look per script and the video uses its sheet**; a first photo check on the phone; no cut-outs, no idle/hello clips | autotwin.js, looks.js, onboarding.js, imagecards.js |
 | 6 | Video generation | yes: Higgsfield (Seedance 2.5) through the producer, voice lines re-read by ElevenLabs, auto edit, export | clips.js, higgsfield.js, producer.js, autoedit.js, edits.js |
 | 7 | Sign-in | agency yes; creators built tonight (same Better Auth, emails on talents.email) | server/auth.js |
 | 8 | Email | sign-in code yes (Resend); invite built tonight (not sent tonight); request messages no | server/mail.js |

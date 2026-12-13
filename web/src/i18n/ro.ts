@@ -655,4 +655,10 @@ export const ro: Dict = {
   "brief.brandNewSub": "Încarcă ce a trimis brandul (logo, imagini de produs, atmosferă): se păstrează cu brandul și ajunge la scripturi și imagini.",
   "err.fileType": "Nodd poate păstra fișiere .png, .jpg, .webp, .pdf, .txt, .md și .csv; {ext} nu e unul dintre ele.", "err.fileData": "Fișierul nu a putut fi citit.", "err.fileSize": "Un fișier poate avea cel mult 25 MB.",
   "err.noBrand2": "Nu există acest brand.", "err.brandName": "Dă-i brandului un nume.", "err.brandExists": "{name} e deja un brand.", "err.noAsset": "Nu există acest fișier.", "err.role": "Alege ce este fișierul.", "err.campaignDone": "Campania e gata.",
+  "sc.lookPicked": "Look: {look} · ales de Nodd", "sc.lookOnly": "Look: {look}", "sc.lookPicking": "Nodd alege look-ul…",
+  "sc.lookFailed": "Nodd n-a putut alege un look ({why}); clipul folosește geamănul principal.", "sc.lookRemoved": "{first} a șters acest look după ce scenariul a fost trimis; rămâne pe acest scenariu.",
+  "sc.lookGone": "{first} a șters acest look; clipul folosește geamănul principal.", "sc.mainTwin": "geamănul principal",
+  "lk.main": "Geamănul principal", "lk.making": "Se face…", "lk.waiting": "Pornește când geamănul e gata", "lk.failed": "Nu s-a putut face: {why}",
+  "lk.none": "Încă niciun look: fiecare ținută pe care {first} o adaugă în aplicația creatorilor devine un look, făcut de la sine.", "lk.readOnly": "adăugate de {first}, doar citire",
+  "lk.note": "Nodd alege look-ul pentru fiecare scenariu.",
 };

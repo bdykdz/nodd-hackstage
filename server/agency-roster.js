@@ -12,6 +12,7 @@ import { packageList, packageReady, readProfile } from "./tiktok.js";
 import { pipelineOf, quoteOf } from "./tiktok-pipeline.js";
 import { autoTwinOf } from "./autotwin.js";
 import { onboardingOf } from "./onboarding.js";
+import { looksView } from "./looks.js";
 
 const photo = facePhoto;
 const pastOf = (t) => all(`SELECT a.id, a.title, b.name brand FROM activation_talents x JOIN activations a ON a.id=x.activation_id
@@ -33,9 +34,9 @@ function creatorView(t) {
   return {
     ...rowOf(t), joined: t.created_at, origin: t.origin || null,
     vaulted: !!t.setup_done_at || r.usable, // the creator finished their setup in the app (or is Ready another way): the page shows the twin, looks and rules instead of invite + setup
-    looks: (onboardingOf(t)?.photos || []).filter((p) => p.slot === "look").map((p) => ({ name: p.name, photo: p.url })),
     style, proposed: lines.filter((l) => l.status !== "confirmed").length,
     autoTwin: autoTwinOf(t.id),
+    looks: looksView(t, (id) => `/media/${id}`), // her looks, one sheet per outfit (server/looks.js), read only here
     reading: (() => { const j = readJob(t.id); return j && ["queued", "running"].includes(j.status) ? { status: j.status, paid: !!JSON.parse(j.payload || "{}").pipeline } : null; })(),
     onboarding: onboardingOf(t), // what the creator gave in the app (photos, recording) and where her twin and voice are
     tiktokProfile: (() => { try { return JSON.parse(one("SELECT profile FROM tiktok_profiles WHERE talent_id=?", t.id)?.profile || "null"); } catch { return null; } })(),

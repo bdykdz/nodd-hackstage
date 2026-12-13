@@ -656,4 +656,11 @@ export const en: Dict = {
   "brief.brandNewSub": "Upload what the brand sent (logo, product pictures, mood): it's kept with the brand and given to the scripts and pictures.",
   "err.fileType": "Nodd can keep .png, .jpg, .webp, .pdf, .txt, .md and .csv files; {ext} isn't one of them.", "err.fileData": "That file couldn't be read.", "err.fileSize": "A file can be up to 25 MB.",
   "err.noBrand2": "No such brand.", "err.brandName": "Give the brand a name.", "err.brandExists": "{name} is already a brand.", "err.noAsset": "No such file.", "err.role": "Pick what the file is.", "err.campaignDone": "This campaign is done.",
+  // looks: one twin sheet per outfit; Nodd picks one per script (server/looks.js)
+  "sc.lookPicked": "Look: {look} · picked by Nodd", "sc.lookOnly": "Look: {look}", "sc.lookPicking": "Nodd is choosing the look…",
+  "sc.lookFailed": "Nodd couldn't choose a look ({why}); the video uses the main twin.", "sc.lookRemoved": "{first} removed this look after the script was sent; it stays on this script.",
+  "sc.lookGone": "{first} removed this look; the video uses the main twin.", "sc.mainTwin": "the main twin",
+  "lk.main": "Main twin", "lk.making": "Being made…", "lk.waiting": "Starts once the twin is ready", "lk.failed": "Couldn't be made: {why}",
+  "lk.none": "No looks yet: each outfit {first} adds in the creator app becomes a look, made by itself.", "lk.readOnly": "added by {first}, read only",
+  "lk.note": "Nodd picks the look for each script.",
 };

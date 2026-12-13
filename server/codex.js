@@ -22,6 +22,15 @@ function cleanEnv() {
 
 /** Returns { files: [absolute paths of generated images], threadId, usage, log } */
 export async function codexDraw({ prompt, refPaths = [], jobId, talentId, onLog }) {
+  if (process.env.NODD_FAKE_CODEX) { // the smoke test only: no Codex run; the "drawing" is a copy of the last reference picture
+    const dir = path.join(CACHE, "codex-runs", jobId), src = refPaths.at(-1);
+    if (!src) throw new Error("Codex (fake, test) needs a reference picture to copy.");
+    fs.mkdirSync(dir, { recursive: true });
+    const out = path.join(dir, `fake${path.extname(src) || ".png"}`);
+    fs.copyFileSync(src, out);
+    onLog?.("fake Codex (test): nothing was sent");
+    return { files: [out], threadId: null, usage: null };
+  }
   const dir = path.join(CACHE, "codex-runs", jobId);
   fs.rmSync(dir, { recursive: true, force: true });
   fs.mkdirSync(dir, { recursive: true }); // empty working folder

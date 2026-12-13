@@ -122,7 +122,7 @@ function picturesBlocks(run) {
   const conv = live("conversations", run.state.prep_conv);
   const pkg = JSON.parse(conv.extra || "{}").package;
   const out = [{ type: "text", text: `STEP DONE: pictures. The video model is ${JSON.parse(conv.extra).model}. For a film made with Seedance, a face drawn by Codex (or edited from a picture) is refused: the talent goes on their own Seedream sheet as it is, and any other person with a face must be a text-only Seedream picture.` }];
-  for (const g of givenPictures(run.activation_id).filter((x) => x.talent)) {
+  for (const g of givenPictures(run.activation_id, run.state.treatment_id).filter((x) => x.talent)) { // the look Nodd chose for this script (server/looks.js)
     assertPictureAllowed(g.talent, "anthropic");
     const { img, buf } = readVerified(g.image_id);
     out.push({ type: "text", text: `“${g.name}”: ${g.what}.` }, { ...imageBlock(buf, img.mime), _ref: { image: img.id, talent: g.talent.id } });
@@ -165,7 +165,7 @@ function setFilmPictures(run) {
   const old = all("SELECT * FROM film_pictures WHERE activation_id=? AND deleted_at IS NULL", a.id);
   for (const p of old) update("film_pictures", p.id, { deleted_at: now() }); // kept; earlier requests still name them
   const added = [];
-  const sheets = givenPictures(a.id).filter((g) => g.talent);
+  const sheets = givenPictures(a.id, run.state.treatment_id).filter((g) => g.talent); // the look Nodd chose for this script (server/looks.js)
   const conv = run.state.prep_conv ? live("conversations", run.state.prep_conv) : null;
   const pkg = conv ? JSON.parse(conv.extra || "{}").package : null;
   const fromPkg = (pkg?.assets || []).filter((x) => x.label);
@@ -360,7 +360,7 @@ async function produce(run, job) {
             log(run, "video", "again", `You said go on after the refusal (${refused[0].error}): a new card of the same request, take ${cards[0].take}.`);
           }
           // A shot that shows the talent carries their sheet, or the video model invents another person.
-          const sheets = givenPictures(a.id).filter((g) => g.talent);
+          const sheets = givenPictures(a.id, S.treatment_id).filter((g) => g.talent); // the look Nodd chose for this script (server/looks.js)
           const bare = cards.filter((c) => { const req = JSON.parse(c.request); const ids = (req.pictures || []).map((x) => x.image_id);
             return sheets.some((g) => new RegExp(`\\b${g.talent.name.split(" ")[0]}\\b`, "i").test(req.prompt || "") && !ids.includes(g.image_id)); });
           if (bare.length) {

@@ -27,6 +27,7 @@ export function Creator() {
     onSuccess: (x) => { qc.setQueryData(["creator", id], x); qc.invalidateQueries({ queryKey: ["roster"] }); },
   });
   const edit = editing || !!d?.proposed;
+  const hasLooks = !!d?.looks && (d.looks.length > 1 || d.looks.some((l) => !l.main)); // her looks (server/looks.js) take the twin's place
   return (
     <div className="nd flex min-h-screen flex-col bg-bg">
       <TopNav review={review.data?.review} />
@@ -115,23 +116,14 @@ export function Creator() {
             {d.vaulted && <>
             <div className="nd-card flex flex-col gap-4 p-6">
               <span className="label">{t("creator.twin")}</span>
+              {hasLooks ? <Looks looks={d.looks} first={first(d.name)} /> : <>
               {d.twin ? <div className="flex flex-col gap-2">
                 <img src={d.twin} alt="" className="block h-[280px] w-full max-w-[498px] object-contain bg-surface-sunk" style={{ borderRadius: "var(--radius-m) var(--radius-m) var(--radius-m) var(--radius-tail)" }} />
                 <span className="caption text-ink-muted">{t("camp.twin", { name: first(d.name) })}</span></div>
                 : d.autoTwin && ["prompt", "drawing"].includes(d.autoTwin.state) ? <span className="body-s flex items-center gap-2"><Spinner />{t(d.autoTwin.state === "prompt" ? "twin.auto.prompt" : "twin.auto.drawing", { first: first(d.name) })}</span>
                 : d.autoTwin?.state === "failed" ? <span className="body-s text-changes">{t("twin.auto.failed", { why: d.autoTwin.why || "—" })}</span>
                 : <span className="body-s text-ink-muted">{t("creator.noTwin")} {d.origin === "real" ? t("twin.auto.when") : ""}</span>}
-              {d.looks.length ? <div className="flex flex-col gap-2">
-                <span className="label">{t("creator.looks", { n: d.looks.length })}</span>
-                <div className="flex flex-wrap gap-3">
-                  {d.looks.map((l) => (
-                    <a key={l.photo} href={l.photo} target="_blank" rel="noreferrer" className="flex w-[92px] flex-col gap-1 text-ink no-underline">
-                      <img src={l.photo} alt="" className="h-[122px] w-[92px] rounded-m object-cover bg-surface-sunk" />
-                      <span className="caption truncate">{l.name || t("ob.slot.look")}</span>
-                    </a>
-                  ))}
-                </div>
-              </div> : <span className="caption text-ink-muted">{t("creator.noLooks")}</span>}
+              <span className="caption text-ink-muted">{d.origin === "real" ? t("lk.none", { first: first(d.name) }) : t("creator.looksLater")}</span></>}
             </div>
             <div className="nd-card flex flex-col gap-3 p-6">
               <span className="label">{t("creator.rules")} <span className="caption font-normal text-ink-muted">· {t("creator.rulesBy")}</span></span>
@@ -154,6 +146,27 @@ export function Creator() {
           </section>
         </div>
       )}
+    </div>
+  );
+}
+
+/** Her looks, read only (2.02 "Her twin and looks"): one sheet per outfit she gave in the creator app, made by itself;
+ *  being made, ready, or couldn't be made (said plainly). Nodd picks one per script; she adds and removes them in her app. */
+function Looks({ looks, first: name }: { looks: CreatorPage["looks"]; first: string }) {
+  const { t } = useT();
+  return (
+    <div className="flex flex-col gap-3" aria-label={t("creator.twin")}>
+      <span className="caption text-ink-muted">{t("lk.readOnly", { first: name })} · {t("lk.note")}</span>
+      <div className="grid grid-cols-3 gap-4">
+        {looks.map((l) => (
+          <div key={l.id} className="flex min-w-0 flex-col gap-1.5" data-look-state={l.state}>
+            {l.url ? <a href={l.sheet || l.url} target="_blank" rel="noreferrer" className="block"><img src={l.url} alt="" className="block aspect-[3/4] w-full rounded-m object-cover bg-surface-sunk" style={{ objectPosition: l.sheet ? "22% 18%" : "center 25%", filter: l.state === "ready" ? undefined : "grayscale(1) opacity(0.6)" }} /></a>
+              : <span className="block aspect-[3/4] w-full rounded-m bg-surface-sunk" />}
+            <span className="caption truncate font-semibold">{l.name || t("lk.main")}</span>
+            {l.state !== "ready" && <span className={`caption ${l.state === "failed" ? "text-changes" : "text-ink-muted"}`}>{l.state === "failed" ? t("lk.failed", { why: l.why || "—" }) : l.state === "making" ? t("lk.making") : t("lk.waiting")}</span>}
+          </div>
+        ))}
+      </div>
     </div>
   );
 }

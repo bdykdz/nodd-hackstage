@@ -46,7 +46,7 @@ export type QItem = { id: string; kind: "invite" | "scripts" | "video"; campaign
 export type Queue = { items: QItem[]; approvedThisMonth: number };
 export type Card = { status: "done" | "running" | "failed"; angle?: string; hook?: string; format?: string; emotion?: string; persona?: string; look?: string; claims?: string[]; product?: string; placement?: string; length?: string } | null;
 export type Answer = { answer: "approve" | "changes"; reasons: string[]; note: string; at: string; result?: { started: boolean; why?: string } | null } | null;
-export type SentScript = { key: string; conversation: string; treatment_id: string; n: number; sent_at: string; opened_at: string | null; revised: boolean; answer: Answer; text: string; card: Card };
+export type SentScript = { key: string; conversation: string; treatment_id: string; n: number; sent_at: string; opened_at: string | null; revised: boolean; answer: Answer; text: string; card: Card; look?: LookPick };
 export type InviteItem = { id: string; kind: "invite"; status: string; campaign: string; brand: string; product: string; category: string; placement: string; due: string | null; scope: number; clashFree: string[] };
 export type ScriptsItem = { id: string; kind: "scripts"; campaign: string; brand: string; due: string | null; placement: string; scripts: SentScript[] };
 export type VideoItem = { id: string; kind: "video"; campaign: string; brand: string; due: string | null; placement: string; key: string; n: number; test: boolean;
@@ -54,7 +54,13 @@ export type VideoItem = { id: string; kind: "video"; campaign: string; brand: st
 export type Item = InviteItem | ScriptsItem | VideoItem;
 export type Rules = { categories: { key: string; refused: boolean; at: string | null }[]; other: { kind: string; text: string }[]; limit: number | null;
   exclusive: { brand: string | null; category: string | null; until: string | null }[]; done: boolean };
-export type Twin = { name: string; sheet: string | null; looks: Photo[]; front: string | null; recording: { url: string; seconds: number | null } | null; progress: Progress | null;
+/** One look: the twin in one outfit, its own sheet made by itself (server/looks.js). "waiting": starts once the twin is done. */
+export type Look = { id: string; name: string | null; state: "waiting" | "making" | "ready" | "failed"; why: string | null; sheet: string | null; photo: string | null; url: string | null;
+  main: boolean; removable: boolean; outfit: string | null; isNew: boolean; at: string; readyAt: string | null;
+  progress: { photo: StepState; match: StepState; ready: boolean; percent: number; minutesLeft: number } };
+export type Looks = { looks: Look[]; max: number };
+export type LookPick = { status: "done" | "running" | "failed" | "only"; id?: string | null; name?: string | null; why?: string | null; sheet?: string | null; removed?: boolean; used?: boolean; error?: string | null } | null;
+export type Twin = { name: string; sheet: string | null; looks: Look[]; maxLooks: number; front: string | null; recording: { url: string; seconds: number | null } | null; progress: Progress | null;
   sample: { state: "making" | "done" | "failed"; url: string | null; seconds: number | null } | null;
   voice: { state: "making" | "done" | "failed"; why: string | null } | null; madeThisWeek: number };
 export type MyConsent = { consent: { at: string; method: string; promises: string[] } | null; photos: number; recordings: number };

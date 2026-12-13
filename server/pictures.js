@@ -18,6 +18,7 @@ import { addMessage, apiMessages, convView, messagesOf, newConversation, touch }
 import { addFilmPicture, filmOf, talentForDirector } from "./director.js";
 import { REDRAWN_FACE, REF_LIMIT, models, sheetAncestor } from "./clips.js";
 import { cardView, makeImageCard, settledHooks } from "./imagecards.js";
+import { isTalentSheet, sheetFor } from "./looks.js";
 
 const NOTES_DIR = "docs/craft/picture-notes";
 const AVATAR_NOTES = "docs/craft/avatars.md";
@@ -53,13 +54,16 @@ export function pictureNoteByTitle(title) {
 }
 
 // ---------- the pictures it is given, by name ----------
-/** The talent's first sheet and the client's own pictures, each under a name it can use in from: and @@SEE. */
-function givenPictures(activationId) {
+/** The talent's sheet and the client's own pictures, each under a name it can use in from: and @@SEE. The talent's sheet is
+ *  the one of the look Nodd chose for this script version (server/looks.js sheetFor), else their first sheet (the main twin). */
+function givenPictures(activationId, treatmentId = null) {
   const out = [];
   for (const t of talentsOf(activationId)) {
     if (!t.avatar_image_id) continue;
     const first = String(t.name || "talent").split(/\s+/)[0].toLowerCase().replace(/[^a-z0-9ăâîșțşţ-]+/g, "");
-    out.push({ name: `${first || "talent"}-sheet`, image_id: t.avatar_image_id, talent: t, what: `${t.name}'s first sheet: their avatar` });
+    const s = sheetFor(t, treatmentId);
+    out.push({ name: `${first || "talent"}-sheet`, image_id: s.image_id, talent: t, look: s.look,
+      what: s.look ? `${t.name}'s sheet in the look “${s.look.name}”: the outfit Nodd chose for this script` : `${t.name}'s first sheet: their avatar` });
   }
   for (const f of all("SELECT * FROM files WHERE activation_id=? AND deleted_at IS NULL ORDER BY created_at", activationId)) {
     if (!/^image\/(png|jpeg|webp)$/.test(f.mime)) continue;
@@ -76,6 +80,8 @@ function givenBlock(g) {
   return { ...imageBlock(buf, img.mime), _ref: { image: img.id, talent: g.talent.id } };
 }
 /** A given picture as an image the drawing tool can take. A client's file is kept once as a picture (never overwritten). */
+/** The script version a picture preparer conversation works from (its talent's sheet follows that version's look). */
+const treatmentOf = (conv) => { try { return JSON.parse(conv.extra || "{}").treatment_id || null; } catch { return null; } };
 function givenImageId(conv, g) {
   if (g.image_id) return g.image_id;
   const ex = JSON.parse(one("SELECT extra FROM conversations WHERE id=?", conv.id).extra || "{}");
@@ -89,7 +95,7 @@ function givenImageId(conv, g) {
 const versionsOf = (convId) => all("SELECT * FROM prep_pictures WHERE conversation_id=? ORDER BY created_at, idx", convId);
 /** A name it used: a given picture, a version (kitchen-2), or a name it made (its latest version). */
 function findPicture(conv, name) {
-  const g = givenPictures(conv.activation_id).find((x) => same(x.name, name));
+  const g = givenPictures(conv.activation_id, treatmentOf(conv)).find((x) => same(x.name, name));
   if (g) return { given: g, label: g.name };
   const vs = versionsOf(conv.id).filter((v) => v.image_id);
   const v = vs.find((x) => same(x.label, name)) || vs.filter((x) => same(x.name, name)).sort((a, b) => b.version - a.version)[0];
@@ -111,11 +117,11 @@ async function openingMessage(a, t, model) {
   blocks.push({ type: "text", text: `THE TREATMENT: ${titleOf(t.text)}\n\n${t.text}` });
   blocks.push({ type: "text", text: `REQUIRED, exactly as the client wrote them:\n${b.required.length ? b.required.map((x) => `- ${x}`).join("\n") : "(none)"}` });
   const talents = talentsOf(a.id);
-  const given = givenPictures(a.id);
+  const given = givenPictures(a.id, t.id);
   talents.forEach((x, i) => {
     blocks.push({ type: "text", text: `${talents.length > 1 ? `THE TALENT, ${i + 1} OF ${talents.length}` : "THE TALENT"}:\n${talentForDirector(x)}` });
     const g = given.find((p) => p.talent?.id === x.id);
-    if (g) blocks.push({ type: "text", text: `Their first sheet, the picture “${g.name}”:` }, givenBlock(g));
+    if (g) blocks.push({ type: "text", text: g.look ? `Their sheet in the look “${g.look.name}” (the outfit Nodd chose for this script), the picture “${g.name}”:` : `Their first sheet, the picture “${g.name}”:` }, givenBlock(g));
     else blocks.push({ type: "text", text: "They have no sheet yet." });
   });
   const client = given.filter((g) => g.file);
@@ -203,7 +209,7 @@ async function prepare({ conversationId }, job) {
       const err = (() => {
         if (!m.name || /[,]/.test(m.name)) return "A @@MAKE needs a short name on its line (no commas).";
         if (/-\d+$/.test(m.name)) return `“${m.name}” ends like a version number; versions are numbered for you (${m.name}-1, …). Give it a name without a number at the end.`;
-        if (givenPictures(conv.activation_id).some((g) => same(g.name, m.name))) return `“${m.name}” is already the name of a picture you were given; choose another.`;
+        if (givenPictures(conv.activation_id, treatmentOf(conv)).some((g) => same(g.name, m.name))) return `“${m.name}” is already the name of a picture you were given; choose another.`;
         if (!m.prompt) return `@@MAKE ${m.name} has no prompt.`;
         if (!["codex", "seedream"].includes(m.tool)) return `@@MAKE ${m.name}: the tool is codex (the default) or seedream, not “${m.tool}”.`;
         if (m.tool === "seedream" && !SEEDREAM_PEOPLE) return `@@MAKE ${m.name} wasn't asked for: the owner has decided that other people aren't drawn for this film; the video model makes them from the director's words. Say who they are in your hand-over.`;
@@ -224,10 +230,10 @@ async function prepare({ conversationId }, job) {
       }
       const refs = [], unknown = [];
       for (const n of m.from) { const f = findPicture(conv, n); if (!f) unknown.push(n); else refs.push({ n, f }); }
-      if (unknown.length) { makes.push({ ...m, idx, error: `@@MAKE ${m.name} wasn't drawn: there's no picture called ${unknown.map((x) => `“${x}”`).join(", ")}. The pictures are: ${[...givenPictures(conv.activation_id).map((g) => g.name), ...versionsOf(conv.id).filter((v) => v.label).map((v) => v.label)].map((x) => `“${x}”`).join(", ")}.` }); continue; }
+      if (unknown.length) { makes.push({ ...m, idx, error: `@@MAKE ${m.name} wasn't drawn: there's no picture called ${unknown.map((x) => `“${x}”`).join(", ")}. The pictures are: ${[...givenPictures(conv.activation_id, treatmentOf(conv)).map((g) => g.name), ...versionsOf(conv.id).filter((v) => v.label).map((v) => v.label)].map((x) => `“${x}”`).join(", ")}.` }); continue; }
       const ids = refs.map((r) => (r.f.given ? givenImageId(conv, r.f.given) : r.f.version.image_id));
       if (/seedance/i.test(ex0.model || "")) { // for a film made with Seedance, Codex never redraws the talent from their sheet
-        const sheetRef = refs.find((r) => r.f.given?.talent || (r.f.version && (sheetAncestor(r.f.version.image_id) || one("SELECT 1 FROM talents WHERE avatar_image_id=?", r.f.version.image_id))));
+        const sheetRef = refs.find((r) => r.f.given?.talent || (r.f.version && (sheetAncestor(r.f.version.image_id) || isTalentSheet(r.f.version.image_id))));
         if (sheetRef) { makes.push({ ...m, idx, error: `@@MAKE ${m.name} wasn't drawn: it works from “${sheetRef.f.label}”, ${sheetRef.f.given ? "the talent's sheet" : "a picture drawn from the talent's sheet"}. ${REDRAWN_FACE}.` }); continue; }
       }
       const j = enqueue("draw", lead(conv.activation_id).id, { prompt: m.prompt, refs: ids, tool: "codex", kind: "free", instruction: `The picture preparer's @@MAKE ${m.name} (${conv.id})` }, conv.activation_id);
@@ -431,7 +437,7 @@ on("GET", "/api/activations/:id/pictures", ({ params }) => {
   const conversations = all("SELECT * FROM conversations WHERE activation_id=? AND kind='pictures' ORDER BY created_at DESC", a.id).map((c) => ({
     ...convView(c), usd: cost(c.id), versions: versionsOf(c.id),
     cards: all("SELECT * FROM image_cards WHERE json_extract(prep,'$.conversation')=? ORDER BY created_at", c.id).map(cardView),
-    given: givenPictures(a.id).map((g) => ({ name: g.name, what: g.what, image_id: g.image_id || JSON.parse(c.extra || "{}").file_images?.[g.file.id] || null, file_id: g.file?.id || null })) }));
+    given: givenPictures(a.id, treatmentOf(c)).map((g) => ({ name: g.name, what: g.what, image_id: g.image_id || JSON.parse(c.extra || "{}").file_images?.[g.file.id] || null, file_id: g.file?.id || null })) }));
   const jobs = all("SELECT * FROM jobs WHERE activation_id=? AND kind='pictures' ORDER BY created_at DESC LIMIT 20", a.id).map(jobView);
   return { conversations, jobs, allowance: DEFAULT_ALLOWANCE, notes: pictureNotes().map((n) => n.title) };
 });

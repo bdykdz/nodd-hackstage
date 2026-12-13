@@ -126,7 +126,7 @@ export const creatorRo: Dict = {
 
   "c.tw.title": "Geamănul meu", "c.tw.sub": "Făcut din pozele și vocea ta", "c.tw.made": { one: "A făcut {n} clip pentru tine săptămâna asta", few: "A făcut {n} clipuri pentru tine săptămâna asta", other: "A făcut {n} de clipuri pentru tine săptămâna asta" },
   "c.tw.alt": "Geamănul lui {name}", "c.tw.none": "Geamănul tău nu e gata încă. Agenția îl pregătește.",
-  "c.tw.look": "Geamănul tău", "c.tw.lookSub": "O imagine deocamdată · look-urile vin mai târziu", "c.tw.consent": "Acordul tău",
+  "c.tw.look": "Geamănul tău", "c.tw.lookSub": "Adaugă o ținută și geamănul tău primește încă un look", "c.tw.consent": "Acordul tău",
   "c.tw.lookOf": "Look {i} din {n} · ținutele tale", "c.tw.voice": "Vocea ta", "c.tw.voiceReady": "Gata: geamănul tău vorbește cu ea", "c.tw.voiceMaking": "Vocea ta se face din înregistrare…",
   "c.tw.voiceGiven": "Înregistrarea ta", "c.tw.listen": "Ascultă",
   "c.tw.voiceSample": "Gata: ascultă-ți geamănul salutând", "c.tw.sampleMaking": "Gata. O primă replică în vocea ta e pe drum…",
@@ -193,4 +193,19 @@ export const creatorRo: Dict = {
   "ss.sub": "O singură cerere: răspunde la fiecare scenariu pe telefon. Fiecare merge mai departe singur; da-ul creatorului pornește clipul.",
   "ss.noApp": "{name} nu folosește aplicația creatorilor, deci scenariile nu se trimit; clipul pornește din pagina campaniei.",
   "ss.waiting": "Trimis {date} {time}", "ss.open": "Deschide", "ss.send": { one: "Trimite {n} scenariu lui {name}", few: "Trimite {n} scenarii lui {name}", other: "Trimite {n} de scenarii lui {name}" },
+  // look-uri (C3.01, C3.02, C3.04–C3.06)
+  "c.lk.main": "Geamănul tău", "c.lk.new": "Nou", "c.lk.newReady": "Look nou gata", "c.lk.add": "Adaugă un look",
+  "c.lk.ready": "Look {i} din {n} · gata pentru scenariile tale", "c.lk.making": "Look {i} din {n} · se face, {pct}%", "c.lk.waiting": "Look {i} din {n} · pornește când geamănul tău e gata",
+  "c.lk.failed": "Look {i} din {n} · nu s-a putut face", "c.lk.failedWhy": "Nu am putut face acest look. Nu se mai încearcă singur; îl poți șterge și poți adăuga poza din nou.",
+  "c.lk.seeProgress": "Vezi cum merge", "c.lk.remove": "Șterge acest look", "c.lk.removeTitle": "Ștergi „{name}”?",
+  "c.lk.removeBody": "Nodd nu-l va mai alege pentru scenarii noi. Un scenariu care ți-a fost deja trimis cu acest look îl păstrează.", "c.lk.removeGo": "Șterge look-ul", "c.lk.keep": "Păstrează-l",
+  "c.lk.mainStays": "Acesta e primul look al geamănului tău; rămâne.", "c.lk.swipe": "glisează ca să schimbi",
+  "c.lk.title": "Adaugă un look", "c.lk.sub": "O poză cu tine în ținută, de la talie în sus, în lumină bună. Poza ta, niciodată o ținută generată.",
+  "c.lk.take": "Fă o poză", "c.lk.library": "Alege din galerie", "c.lk.retake": "Refă poza", "c.lk.another": "Alege alta",
+  "c.lk.good": "Arată bine: fața și ținuta se văd clar.", "c.lk.nameLabel": "Dă un nume look-ului", "c.lk.namePh": "Cămașă de in",
+  "c.lk.nameNote": "Îl vezi tu și agenția ta, niciodată în clipuri.", "c.lk.addGo": "Adaugă look-ul", "c.lk.max": "Ai {n} look-uri, cel mai mult posibil. Șterge unul ca să adaugi altul.",
+  "c.lk.prTitle": "Îți pregătim look-ul", "c.lk.step.photo": "Poză verificată", "c.lk.step.match": "Potrivit cu geamănul tău", "c.lk.step.ready": "Gata",
+  "c.lk.leave": "{name}. Poți ieși de pe ecran; merge mai departe și fără tine.", "c.lk.waitTwin": "{name}. Pornește singur când geamănul tău e gata.",
+  "c.lk.prFailed": "Nu am putut face „{name}”.", "c.lk.back": "Înapoi la Geamănul meu", "c.lk.picked": "Look: {name} · ales de Nodd",
+  "c.err.photosFirst": "Termină întâi pozele.", "c.err.noLook": "Acesta nu e unul dintre look-urile tale.", "c.err.lookMain": "Acesta e primul look al geamănului tău; rămâne.",
 };

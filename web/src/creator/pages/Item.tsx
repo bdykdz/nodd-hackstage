@@ -129,6 +129,7 @@ function Scripts({ d }: { d: ScriptsItem }) {
   const total = d.scripts.length, pos = d.scripts.indexOf(s);
   const c = s.card && s.card.status === "done" ? s.card : null;
   const meta = [d.placement, c?.format, c?.length].filter(Boolean).join(" · ");
+  const lk = s.look?.status === "done" || s.look?.status === "only" ? s.look : null; // the look Nodd chose for this script (its sheet, why)
   return (
     <div className="nd c-app flex h-dvh flex-col bg-bg" style={{ paddingTop: "env(safe-area-inset-top)" }}>
       <Top title={d.campaign} sub={[t("c.it.scriptOf", { key: s.key, i: pos + 1, n: total }), d.due ? t("c.it.dueShort", { day: dayShort(d.due) }) : ""].filter(Boolean).join(" · ")} bars={total} at={pos} />
@@ -144,8 +145,9 @@ function Scripts({ d }: { d: ScriptsItem }) {
           {c?.product && <p className="body-s m-0"><strong>{t("c.it.product")}</strong> {c.product}</p>}
           {s.card?.status === "running" && <p className="caption m-0 flex items-center gap-2 text-ink-muted"><Spinner />{t("c.it.reading")}</p>}
           <div className="nd-card flex items-center gap-4 p-3">
-            {me.data?.photo ? <img src={me.data.photo} alt="" className="h-14 w-14 flex-none rounded-[12px] object-cover" /> : <span className="h-14 w-14 flex-none rounded-[12px] bg-surface-sunk" />}
-            <span className="min-w-0"><strong className="body block">{c?.look || t("c.it.yourTwin")}</strong><span className="caption block text-ink-muted">{meta}</span></span>
+            {lk?.sheet || me.data?.photo ? <img src={lk?.sheet || me.data!.photo!} alt="" className="h-14 w-14 flex-none rounded-[12px] object-cover" style={{ objectPosition: "22% 18%" }} /> : <span className="h-14 w-14 flex-none rounded-[12px] bg-surface-sunk" />}
+            <span className="min-w-0"><strong className="body block">{lk?.name ? (lk.status === "done" ? t("c.lk.picked", { name: lk.name }) : lk.name) : c?.look || t("c.it.yourTwin")}</strong>
+              <span className="caption block text-ink-muted">{lk?.why || meta}</span></span>
           </div>
           {err && <p role="alert" className="body-s m-0 font-semibold text-expired">{err}</p>}
         </div>

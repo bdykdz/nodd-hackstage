@@ -9,6 +9,10 @@ import { startScripts } from "./scripts.js";
 import { enqueue, jobView, registerHandler } from "./jobs.js";
 import { askJSON } from "./claude.js";
 import { liveCode, scriptsProgress } from "./eta.js";
+import { scriptLookView } from "./looks.js";
+
+/** The look Nodd chose for a version (server/looks.js), with its why in the agency's language. */
+const lookOf = (treatmentId, L) => scriptLookView(treatmentId, L === "Romanian" ? "ro" : "en", (id) => `/media/${id}`);
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS script_answers(   -- every approval; the latest per script counts
@@ -98,7 +102,7 @@ export function scriptsOf(a, L = null) {
     const ans = p.conversation && answerOf(p.conversation);
     const approved = ans && !ans.rejected && vs.find((v) => v.id === ans.treatment_id);
     const latest = vs.at(-1);
-    if (L && latest && c?.status !== "running") latest.card = cardOf(latest.id, L);
+    if (L && latest && c?.status !== "running") { latest.card = cardOf(latest.id, L); latest.look = lookOf(latest.id, L); }
     return { key: "ABC"[i] || String(i + 1), conversation: p.conversation || null, differs: p.differs, idea: headOf(one("SELECT text FROM ideas WHERE id=?", p.idea)?.text).line,
       status: c?.status || "queued", versions: vs.map(({ text, ...v }) => v), latest: latest || null, approved: approved ? { id: approved.id, n: approved.n } : null, rejected: !!ans?.rejected };
   });
@@ -127,7 +131,7 @@ export function scriptView(a, convId, L = "English") {
   const c = scriptIn(a, convId);
   const all_ = scriptsOf(a);
   const s = all_.scripts.find((x) => x.conversation === convId);
-  const versions = versionsOf(convId).map((v) => ({ ...v, card: cardOf(v.id, L) }));
+  const versions = versionsOf(convId).map((v) => ({ ...v, card: cardOf(v.id, L), look: lookOf(v.id, L) }));
   const msgs = messagesOf(convId);
   const reqs = all("SELECT * FROM script_requests WHERE conversation_id=? ORDER BY seq", convId);
   const bySeq = new Map(all("SELECT id, json_extract(used,'$.seq') seq FROM treatments WHERE conversation_id=?", convId).map((t) => [t.seq, t.id]));
