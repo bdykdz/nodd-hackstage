@@ -343,4 +343,9 @@ The real UI, built from the agency handoff (46 screens, the build spec, the desi
 - A (approve) on Review: no task can be approved straight from the list yet.
 - Campaigns made before the new brief have no title or deadline (they show the brand only and "No deadline").
 - The brief read has only been tried with a stand-in answer in the browser; the first real one is the first brief typed in.
+- UI/UX from the user's first real brief (ZMEU, 2026-12-13), to fix later:
+  - New brief, step 2: the date picker is the browser's own (native input type=date), out of style with the app; needs a calendar in the DS.
+  - New brief, step 3 (audience): only three fixed choices each; it should allow particular countries, particular groups (e.g. "people who grill at weekends") and particular genders/ages, several at once.
+  - New brief, step 4 (brand rules): should be pre-filled from the brief (the read already sees "Obligatoriu…", "Fără…", mandatory words, duration), with the user only adding more; today they have to paste them again.
+  - Scripts progress (Campaign, "Nodd is writing 3 scripts"): the current step's dot looks static, so you can't tell it's working; it needs visible motion (spinner/pulse) and maybe elapsed time.
 - Language: the rule check (check_brief) writes its stops and notices in English; the scripts' concept lines come in whatever language the author used; the old test app (/) is English only.
