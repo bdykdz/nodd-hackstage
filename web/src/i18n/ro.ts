@@ -233,6 +233,8 @@ export const ro: Dict = {
   "camp.concept": "Conceptul {key}",
   "camp.writeAgain": "Scrie-le din nou",
   "camp.script": "Scriptul {key}",
+  "camp.answerThenSend": "Răspunde la toate {n}, apoi trimite-le lui {name} deodată: {name} aprobă fiecare scenariu în aplicația creatorului, iar aprobarea face videoclipul.", "camp.sendNow": "Toate au răspuns. Trimite-le lui {name}: fiecare videoclip se face când {name} îi aprobă scenariul.", "camp.sentAll": "Trimise lui {name}. Fiecare videoclip se face când {name} îi aprobă scenariul.", "camp.sendTo": "Trimite lui {name}", "camp.seeSent": "Vezi ce s-a trimis",
+  "camp.videoOnHerYes": "Se face când {name} aprobă scenariul",
   "camp.allAnswered": "Toate au răspuns.",
   "camp.answerAll": { one: "Răspunde la script. Aprobă-l aici sau deschide-l în editor ca să-l schimbi.", few: "Răspunde la toate {n}. Aprobă un script aici sau deschide-l în editor ca să-l schimbi.", other: "Răspunde la toate {n}. Aprobă un script aici sau deschide-l în editor ca să-l schimbi." },
   "camp.videosNext": "Aprobă un script și i se poate face videoclipul.",

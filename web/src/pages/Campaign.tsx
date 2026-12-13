@@ -3,7 +3,7 @@
 import { Navigate, Link, useParams, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowLeft, Check, CheckCircle, Clock, DownloadSimple, NotePencil, PencilSimple, Sparkle, Warning } from "@phosphor-icons/react";
+import { ArrowLeft, Check, CheckCircle, Clock, DownloadSimple, NotePencil, PaperPlaneTilt, PencilSimple, Sparkle, Warning } from "@phosphor-icons/react";
 import { useState } from "react";
 import { api, type Asset, type CampaignBrand, type CampaignPage as Data, type ExportPage, type Review, type Role, type Script } from "../api";
 import { Lightbox, Thumb, Uploader, fileChips } from "../components/Assets";
@@ -13,6 +13,7 @@ import { Steps, BriefCard, ProgressLine } from "../components/Bits";
 import { ScriptPanel } from "../components/ScriptPanel";
 import { Inline, plain } from "../components/Markdown";
 import { VideoPanel, useVideoState } from "../components/VideoPanel";
+import { useCreatorStatus } from "../components/CreatorScript";
 import { useT } from "../i18n";
 
 export const first = (n?: string | null) => (n || "").split(" ")[0];
@@ -33,6 +34,8 @@ export function Campaign() {
   const write = useMutation({ mutationFn: () => api("POST", `/campaigns/${id}/scripts`), onSuccess: () => qc.invalidateQueries() });
   const approve = useMutation({ mutationFn: (s: Script) => api("POST", `/campaigns/${id}/scripts/${s.conversation}/approve`, { treatment_id: s.latest!.id }), onSuccess: () => qc.invalidateQueries() });
   const d = q.data;
+  const cst = useCreatorStatus(id); // a creator who uses the app gets the approved scripts in one send (4.08); her approval makes each video
+  const unsent = (d?.scripts?.scripts || []).filter((s) => s.conversation && s.approved && cst.data?.scripts.find((x) => x.conversation === s.conversation)?.treatment_id !== s.approved.id).length;
   if (d && !d.creator) return <Navigate to={`/campaigns/${id}/match`} replace />;
   const who = first(d?.creator?.name), brand = d?.campaign.brand || "";
   const sc = d?.scripts, ready = sc?.status === "ready" ? sc.scripts : [];
@@ -117,7 +120,12 @@ export function Campaign() {
                     </button>
                   ))}
                   <div className="flex flex-wrap items-center justify-between gap-3 px-3 pt-3">
-                    <span className="body-s max-w-[360px] text-ink-muted">{sc.answered === ready.length ? t("camp.allAnswered") : t("camp.answerAll", { n: ready.length })}</span>
+                    <span className="body-s max-w-[360px] text-ink-muted">{cst.data?.app
+                      ? sc.answered === ready.length ? (unsent ? t("camp.sendNow", { n: unsent, name: cst.data.name }) : t("camp.sentAll", { name: cst.data.name })) : t("camp.answerThenSend", { n: ready.length, name: cst.data.name })
+                      : sc.answered === ready.length ? t("camp.allAnswered") : t("camp.answerAll", { n: ready.length })}</span>
+                    {cst.data?.app && (sc.answered === ready.length || (cst.data.scripts || []).length > 0) && (
+                      <Link className={`nd-btn ${unsent && sc.answered === ready.length ? "nd-btn--primary" : "nd-btn--outline"} h-10`} to={`/campaigns/${id}/scripts`}><PaperPlaneTilt />{unsent && sc.answered === ready.length ? t("camp.sendTo", { name: cst.data.name }) : t("camp.seeSent")}</Link>
+                    )}
                   </div>
                 </>
               )}
@@ -132,7 +140,7 @@ export function Campaign() {
                     style={{ gridTemplateColumns: "40px minmax(0,1fr) auto", borderRadius: "var(--radius-m) var(--radius-m) var(--radius-m) var(--radius-tail)",
                       background: on ? "var(--surface)" : "transparent", boxShadow: on ? "var(--shadow-hairline)" : "none" }}>
                     {v.latest?.film?.stills[0] || d.creator?.photo ? <img src={v.latest?.film?.stills[0] || d.creator!.photo!} alt="" className={`block h-[71px] w-10 object-cover ${v.latest?.film ? "" : "opacity-60"}`} style={{ objectPosition: "center 30%", borderRadius: "8px 8px 8px 3px" }} /> : <span />}
-                    <span className="flex min-w-0 flex-col gap-0.5"><span className="label">{t("v.title", { key: v.key })}</span><span className="body-s truncate text-ink-muted">{st.line}</span></span>
+                    <span className="flex min-w-0 flex-col gap-0.5"><span className="label">{t("v.title", { key: v.key })}</span><span className="body-s truncate text-ink-muted">{cst.data?.app && v.scriptApproved && !v.latest && !v.waiting ? t("camp.videoOnHerYes", { name: cst.data.name }) : st.line}</span></span>
                     {st.chip ? <span className={`nd-status nd-status--${st.chip}`}>{st.chip === "approved" ? <Check weight="bold" /> : st.chip === "changes" ? <Warning weight="bold" /> : <Clock weight="bold" />}{st.label}</span> : <span />}
                   </button>
                 );

@@ -234,6 +234,8 @@ export const en: Dict = {
   "camp.concept": "Concept {key}",
   "camp.writeAgain": "Write them again",
   "camp.script": "Script {key}",
+  "camp.answerThenSend": "Answer all {n}, then send them to {name} in one go: {name} approves each script in the creator app, and that approval makes its video.", "camp.sendNow": "All answered. Send them to {name}: each video is made when {name} approves its script.", "camp.sentAll": "Sent to {name}. Each video is made when {name} approves its script.", "camp.sendTo": "Send to {name}", "camp.seeSent": "See what was sent",
+  "camp.videoOnHerYes": "Made when {name} approves the script",
   "camp.allAnswered": "All answered.",
   "camp.answerAll": "Answer all {n}. Approve a script here, or open it in the editor to change it.",
   "camp.videosNext": "Approve a script and its video can be made.",
