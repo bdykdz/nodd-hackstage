@@ -19,7 +19,7 @@ export type Stage = "Brief" | "Match" | "Scripts" | "Videos" | "Export" | "Done"
 export type Campaign = {
   id: string; name: string; brand: string; title: string | null;
   creator: { id: string; name: string; photo: string | null } | null;
-  stage: Stage; detail: Code; status: "draft" | "pick" | "review" | "making" | "done"; task: Code | null;
+  stage: Stage; detail: Code; status: "draft" | "pick" | "review" | "making" | "waiting" | "done"; task: Code | null;
   due: string | null; created_at: string;
 };
 export type Campaigns = { campaigns: Campaign[]; stages: Stage[]; review: number };

@@ -10,6 +10,7 @@ import { TopNav } from "../components/TopNav";
 import { Spinner } from "../components/Spinner";
 import { BriefCard, Steps } from "../components/Bits";
 import { useT } from "../i18n";
+import { Declined, InviteWaiting, type CampaignInviteT } from "../components/CampaignInvite";
 
 const initials = (n: string) => n.split(" ").filter(Boolean).slice(0, 2).map((p) => p[0].toUpperCase()).join("");
 const first = (n: string) => n.split(" ")[0];
@@ -23,7 +24,10 @@ export function Match() {
     refetchInterval: (query) => (["queued", "running"].includes(query.state.data?.job?.status ?? "") ? 1200 : false),
   });
   const again = useMutation({ mutationFn: () => api<Data>("POST", `/campaigns/${id}/match`), onSuccess: (d) => qc.setQueryData(["match", id], d) });
-  const d = q.data, job = d?.job, res = job?.status === "done" ? job.result : null;
+  const d = q.data as (Data & { invite?: CampaignInviteT | null; declined?: string[] }) | undefined, job = d?.job;
+  const res0 = job?.status === "done" ? job.result : null; // a creator who declined this campaign is left out of its shortlist (4.02)
+  const res = res0 && { ...res0, shortlist: res0.shortlist.filter((c) => !d?.declined?.includes(c.id)) };
+  const [hideDeclined, setHideDeclined] = useState(false);
   const brand = d?.campaign.brand || t("brief.theBrand");
 
   if (d?.picked) return <Navigate to="/campaigns" replace />;
@@ -34,16 +38,18 @@ export function Match() {
         <main className="p-8"><p className="body text-changes" role="alert">{te(q.error)}</p></main>
       ) : (
         <div className="flex min-w-0 flex-1 flex-wrap">
+          {d?.invite?.status === "waiting" ? <InviteWaiting campaignId={d.campaign.id} inv={d.invite} brand={brand} title={d.campaign.title} brief={d.brief} /> : <>
+          {d?.invite?.status === "declined" && !hideDeclined && <div className="w-full px-8 pt-8"><Declined inv={d.invite} onBack={() => setHideDeclined(true)} /></div>}
           <AnimatePresence mode="wait" initial={false}>
             <motion.div key={res ? (res.shortlist.length ? "list" : "none") : "finding"} className="flex min-w-0 flex-1 flex-wrap"
               initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }}>
               {!job || job.status !== "done" ? (
                 <Finding d={d!} brand={brand} failed={job?.status === "failed" ? job.error || t("match.stoppedPlain") : !job ? t("match.notStarted") : null} retry={() => again.mutate()} retrying={again.isPending} />
               ) : res && res.shortlist.length ? (
-                <Shortlist d={d!} res={res} brand={brand} onPicked={() => { qc.invalidateQueries(); nav("/campaigns"); }} />
+                <Shortlist d={d!} res={res} brand={brand} onPicked={(r) => { qc.invalidateQueries(); if (!r?.invited) nav("/campaigns"); }} />
               ) : res ? <Nobody d={d!} res={res} brand={brand} retry={() => again.mutate()} retrying={again.isPending} onPicked={() => { qc.invalidateQueries(); nav(`/campaigns/${id}`); }} /> : null}
             </motion.div>
-          </AnimatePresence>
+          </AnimatePresence></>}
         </div>
       )}
     </div>
@@ -79,12 +85,12 @@ function Finding({ d, brand, failed, retry, retrying }: { d: Data; brand: string
   );
 }
 
-function Shortlist({ d, res, brand, onPicked }: { d: Data; res: NonNullable<NonNullable<Data["job"]>["result"]>; brand: string; onPicked: () => void }) {
+function Shortlist({ d, res, brand, onPicked }: { d: Data; res: NonNullable<NonNullable<Data["job"]>["result"]>; brand: string; onPicked: (r?: { invited?: boolean }) => void }) {
   const list = res.shortlist;
   const [sel, setSel] = useState(list[0].id);
   const c = list.find((x) => x.id === sel) ?? list[0];
   const { t, tc, te } = useT();
-  const pick = useMutation({ mutationFn: (talent_id: string) => api("POST", `/campaigns/${d.campaign.id}/pick`, { talent_id }), onSuccess: onPicked });
+  const pick = useMutation({ mutationFn: (talent_id: string) => api<{ invited?: boolean }>("POST", `/campaigns/${d.campaign.id}/pick`, { talent_id }), onSuccess: (r) => onPicked(r) });
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement).closest?.("input, textarea")) return;

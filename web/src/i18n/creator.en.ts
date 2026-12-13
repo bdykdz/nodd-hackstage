@@ -96,4 +96,27 @@ export const creatorEn: Dict = {
   "st.inviteWaiting": "Invite sent, waiting on {name}", "st.declined": "{name} declined", "st.herRequest": "{name} asked for changes", "st.waitingOn": "Waiting on {name}",
   "task.remindInvite": "Remind {name} about the invite", "task.herScript": "{name} asked for changes on Script {key}", "task.herVideo": "{name} asked for changes on Video {key}",
   "setup.invite": "Invite sent", "setup.consent": "Signs in and gives consent", "setup.twinReady": "Twin ready", "setup.rulesSet": "Sets her rules",
+  // 2.07 / 2.03 the invite to join
+  "ci.title": "Invite to Nodd", "ci.lead": "{first} gets this message at {email}, with a personal link to set up her twin on her phone.",
+  "ci.onPhone": "What {first} does on her phone",
+  "ci.s1": "Signs in with a code sent to this email", "ci.s2": "Gives consent (holding one button)", "ci.s3": "Adds photos and her voice", "ci.s4": "Sets her rules",
+  "ci.copy": "Copy invite link", "ci.copied": "Copied", "ci.send": "Send invite to {first}",
+  "ci.sent": "Invite sent on {date} at {time}", "ci.opened": "opened on {date}", "ci.notOpened": "not opened yet", "ci.reminded": { one: "reminded once", other: "reminded {n} times" },
+  "ci.remind": "Remind {first}", "ci.remindAt": "You can remind again from {time}",
+  // 4.01 / 4.02 the campaign invite
+  "kv.over": "Invite", "kv.title": "Invite sent to {first}", "kv.sent": "Sent on {date} at {time}", "kv.opened": "Opened on {date} at {time}", "kv.notOpened": "Not opened yet",
+  "kv.reminded": { one: "reminded once", other: "reminded {n} times" }, "kv.note": "Nothing expires: the invite waits until {first} answers or you pick someone else.",
+  "kv.remind": "Remind {first}", "kv.another": "Pick another creator", "kv.sees": "What {first} sees on her phone",
+  "kv.declined": "{first} declined on {date}", "kv.leftOut": "She's left out of this campaign's shortlist.", "kv.back": "Back to the shortlist",
+  // the creator's side of a script (4.08–4.12)
+  "cs.title": "{name}'s answer", "cs.ready": "All three are approved. Send them to {name} together.", "cs.notYet": "Approve all three scripts, then send them to {name} together.",
+  "cs.goSend": "Send to {name}", "cs.waiting": "v{n} sent to {name} on {date} at {time}, waiting", "cs.opened": "opened", "cs.notOpened": "not opened yet",
+  "cs.both": "v{n} approved by both", "cs.bothShort": "Approved by both", "cs.videoStarted": "{name}'s yes started its video", "cs.videoNot": "its video didn't start (see the campaign)",
+  "cs.asked": "{name} asked for changes on v{n} ({date})", "cs.draft": "Draft a new version from her request", "cs.sendV": "Send v{n} to {name}",
+  "cs.sendNote": "Sending a version counts as your approval of it.", "cs.herWords": "The creator asked for changes:", "cs.herNote": "Her note:",
+  // 4.08 / 4.09
+  "ss.crumb": "Send scripts", "ss.title": { one: "Send {n} script to {name}", other: "Send {n} scripts to {name}" }, "ss.sentTitle": "Scripts sent to {name}",
+  "ss.sub": "One request: she answers each script on her phone. Each one moves on by itself; her yes starts its video.",
+  "ss.noApp": "{name} doesn't use the creator app, so scripts aren't sent; their video starts from the campaign page.",
+  "ss.waiting": "Sent {date} {time}", "ss.open": "Open", "ss.send": { one: "Send {n} script to {name}", other: "Send {n} scripts to {name}" },
 };
