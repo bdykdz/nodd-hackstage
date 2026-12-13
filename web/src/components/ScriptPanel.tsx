@@ -56,7 +56,7 @@ export function ScriptPanel({ cid, s, creator, approving, onApprove, error, deco
           )}
           {!!facts.length && (
             <dl className="body-s m-0 grid gap-x-5 gap-y-2" style={{ gridTemplateColumns: "max-content minmax(0,1fr)" }}>
-              {facts.map(([k, x]) => [<dt key={k + "t"} className="text-ink-muted">{t(`sc.${k}`)}</dt>, <dd key={k} className="m-0">{x}</dd>])}
+              {facts.map(([k, x]) => [<dt key={k + "t"} className="text-ink-muted">{t(`sc.${k}`)}</dt>, <dd key={k} className="m-0"><Inline text={x!} decorate={decorate} /></dd>])}
             </dl>
           )}
         </div>

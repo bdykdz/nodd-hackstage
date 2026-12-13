@@ -127,12 +127,15 @@ export function wishesText(activationId) {
   const ws = all("SELECT * FROM wishes WHERE activation_id=? AND deleted_at IS NULL ORDER BY created_at", activationId);
   return ws.length ? `The user's wishes, in their own words:\n${ws.map((w) => `- ${w.text}`).join("\n")}` : "";
 }
+/** What a brand asset is (its label in the agency app), as the models are told: "logo.png (the logo)". */
+export const ROLE_TEXT = { logo: "the logo", product: "a product picture", context: "context / mood", other: "another brand asset" };
+export const fileLabel = (f) => `${f.name}${f.role && ROLE_TEXT[f.role] ? ` (${ROLE_TEXT[f.role]})` : ""}`;
 /** One uploaded file as content blocks (text inline, PDF as a document, pictures as images); hash checked. */
 export function fileBlock(f) {
   const buf = readVerifiedFile(f);
-  if (f.mime === "application/pdf") return [{ type: "document", source: { type: "base64", media_type: "application/pdf", data: buf.toString("base64") }, title: f.name, _ref: { file: f.id } }];
-  if (/^image\/(png|jpeg|webp|gif)$/.test(f.mime)) return [{ type: "text", text: `File uploaded by the user: ${f.name}` }, { ...imageBlock(buf, f.mime), _ref: { file: f.id } }];
-  return [{ type: "text", text: `File uploaded by the user: ${f.name}\n<<<FILE\n${buf.toString("utf8")}\nFILE>>>` }];
+  if (f.mime === "application/pdf") return [{ type: "document", source: { type: "base64", media_type: "application/pdf", data: buf.toString("base64") }, title: fileLabel(f), _ref: { file: f.id } }];
+  if (/^image\/(png|jpeg|webp|gif)$/.test(f.mime)) return [{ type: "text", text: `File uploaded by the user: ${fileLabel(f)}` }, { ...imageBlock(buf, f.mime), _ref: { file: f.id } }];
+  return [{ type: "text", text: `File uploaded by the user: ${fileLabel(f)}\n<<<FILE\n${buf.toString("utf8")}\nFILE>>>` }];
 }
 export function fileBlocks(activationId) {
   return all("SELECT * FROM files WHERE activation_id=? AND deleted_at IS NULL ORDER BY created_at", activationId).flatMap(fileBlock);

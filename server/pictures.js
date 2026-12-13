@@ -13,7 +13,7 @@ import { httpError, readVerified, readVerifiedFile, storeImage } from "./media.j
 import { today } from "./dates.js";
 import { assertPictureAllowed, loadTalent } from "./talents.js";
 import { PICTURES_SYSTEM } from "./prompts.js";
-import { assertCanCreate, briefView, latestBrief, talentsOf } from "./activations.js";
+import { assertCanCreate, briefView, latestBrief, talentsOf, ROLE_TEXT } from "./activations.js";
 import { addMessage, apiMessages, convView, messagesOf, newConversation, touch } from "./craft.js";
 import { addFilmPicture, filmOf, talentForDirector } from "./director.js";
 import { REDRAWN_FACE, REF_LIMIT, models, sheetAncestor } from "./clips.js";
@@ -63,7 +63,7 @@ function givenPictures(activationId) {
   }
   for (const f of all("SELECT * FROM files WHERE activation_id=? AND deleted_at IS NULL ORDER BY created_at", activationId)) {
     if (!/^image\/(png|jpeg|webp)$/.test(f.mime)) continue;
-    out.push({ name: String(f.name).replace(/[,\n]+/g, " ").trim(), file: f, what: `the client's own picture, uploaded as “${f.name}”` });
+    out.push({ name: String(f.name).replace(/[,\n]+/g, " ").trim(), file: f, what: `the client's own picture, uploaded as “${f.name}”${f.role && ROLE_TEXT[f.role] ? ` (${ROLE_TEXT[f.role]})` : ""}` });
   }
   return out;
 }

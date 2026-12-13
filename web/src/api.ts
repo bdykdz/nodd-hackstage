@@ -48,8 +48,14 @@ export type CampaignPage = {
   campaign: Campaign; brief: Brief | null; creator: { id: string; name: string; handle: string | null; photo: string | null; consent?: Consent } | null;
   check: { status: string; stops?: { talent: string; rule: string; why: string }[]; notices?: { talent: string; rule: string; why: string }[] } | null;
   scripts: { run: string; status: "running" | "ready" | "failed"; error: string | null; steps: Step[]; live: string | null; liveCode: Code | null; progress: Progress | null; scripts: Script[]; answered: number } | null;
-  videos: VideoRow[]; cap: number | null; exported: string[] | null;
+  videos: VideoRow[]; cap: number | null; exported: string[] | null; brand: CampaignBrand | null;
 };
+// ---------- brands and their assets ----------
+export type Role = "logo" | "product" | "context" | "other";
+export type Asset = { id: string; role: Role | null; name: string; mime: string; url: string; image: boolean; asset?: string | null };
+export type CampaignBrand = { id: string; name: string; logo: string | null; files: Asset[]; done: boolean };
+export type BrandRow = { id: string; name: string; category: string | null; products: string | null; logo: string | null; assets: Asset[]; campaigns: number };
+export type BrandPage = BrandRow & { restrictions: string | null; rules: string[]; past: { id: string; title: string | null; at: string; done: boolean }[] };
 /** The creator's consent records, read as pills (never from a script's prose). */
 export type Consent = { synthetic: true } | { synthetic: false; any: boolean; image: boolean; voice: boolean; until: string | null };
 export type Film = { id: string; url: string; at: string; seconds: number | null; label: boolean; required: { line: string; on: boolean }[]; safe: boolean; sound: boolean | null; stills: string[] };

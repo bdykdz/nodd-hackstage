@@ -90,7 +90,9 @@ export function scriptParts(text: string) {
   let cur: Section = { heading: "", body: "" };
   for (; i < lines.length; i++) {
     const t = lines[i].trim();
-    if (isHeadingLine(t) && !/^\*\*[^*]{0,40}\d+([.,]\d+)?\s*(–|-|—)\s*\d/.test(t)) { // a timecode line in bold stays in the body
+    const words = plain(t.replace(/^#{1,6}\s+/, ""));
+    // a timecode line in bold, a quoted line (words on screen) or a long bold sentence stays in the body
+    if (isHeadingLine(t) && !/^\*\*[^*]{0,40}\d+([.,]\d+)?\s*(–|-|—)\s*\d/.test(t) && !/^[„“"'«]/.test(words) && words.length <= 70) {
       if (cur.heading || cur.body.trim()) sections.push(cur);
       cur = { heading: plain(t.replace(/^#{1,6}\s+/, "")).replace(/:$/, ""), body: "" };
     } else cur.body += lines[i] + "\n";

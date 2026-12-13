@@ -18,6 +18,7 @@ import "./scripts.js";
 import { approvalFile, exportExtra, exportFile, uploadVideo, videoFile } from "./edits.js";
 import { audioRefFile, chosenVersionFile, clipFile, pubFile, uploadAudioRef } from "./clips.js";
 import { readVerified } from "./media.js";
+import { fileForServe } from "./agency-brands.js";
 import { sessionOf } from "./auth.js";
 import { startWorker } from "./jobs.js";
 import { agencyApi } from "./agency.js";
@@ -72,7 +73,7 @@ function requestOrigin(req) {
   return { proto, host, secure: proto === "https", origin: `${proto}://${host}` };
 }
 
-const FILES = /^\/(media|clips|audio|videos|exports)\//;
+const FILES = /^\/(media|clips|audio|videos|exports|files)\//;
 const fromTunnel = (req) => !LOOPBACK.has(req.socket.remoteAddress) || !!(req.headers["cf-ray"] || req.headers["cf-connecting-ip"] || req.headers["x-forwarded-for"]);
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://local");
@@ -98,6 +99,12 @@ const server = http.createServer(async (req, res) => {
     if (m) {
       const { img, buf } = readVerified(m[1]); // refuses a picture whose hash changed
       res.writeHead(200, { "content-type": img.mime, "cache-control": "private, max-age=31536000, immutable" });
+      return res.end(buf);
+    }
+    const fm = url.pathname.match(/^\/files\/((?:file|bas)_[a-f0-9]+)$/); // brand assets and campaign files (agency app)
+    if (fm) {
+      const { f, buf } = fileForServe(fm[1]);
+      res.writeHead(200, { "content-type": f.mime, "cache-control": "private, max-age=31536000, immutable", "content-disposition": `inline; filename="${encodeURIComponent(f.name)}"` });
       return res.end(buf);
     }
     // films, hash-checked, with byte ranges so the player can seek

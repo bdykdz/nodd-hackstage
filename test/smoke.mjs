@@ -825,6 +825,31 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
         && JSON.stringify(ra.briefs[0].required) === JSON.stringify(["Arde frumos."]) && /Bulgaria/.test(bj.audience || "") && badAge.status === 400,
         JSON.stringify({ aud, req: ra.briefs?.[0]?.required, bja: bj.audience, bad: badAge.status }));
     }
+    { // brands and their labelled assets: kept with the brand, given to its campaigns as files with their label, served behind the sign-in
+      const br = await (await A("POST", "/agency/brands", { name: "Zmeu Smoke" }, cookie)).json();
+      const dup = await A("POST", "/agency/brands", { name: "zmeu  smoke" }, cookie);
+      const badType = await A("POST", `/agency/brands/${br.id}/assets`, { name: "x.exe", dataUrl, role: "logo" }, cookie);
+      const withLogo = await (await A("POST", `/agency/brands/${br.id}/assets`, { name: "logo.png", dataUrl, role: "logo" }, cookie)).json();
+      const camp = await (await A("POST", "/agency/campaigns", { ...brief, brand_id: br.id, assets: [{ name: "packshot.png", dataUrl, role: "product" }] }, cookie)).json();
+      const cv = await (await A("GET", `/agency/campaigns/${camp.id}`, null, cookie)).json();
+      const logoFile = cv.brand?.files.find((f) => f.name === "logo.png"), served = logoFile && await fetch(`${B}${logoFile.url}`);
+      const tunnel = logoFile && await fetch(`${B}${logoFile.url}`, { headers: { "cf-ray": "x" } });
+      const { DatabaseSync } = await import("node:sqlite"), fdb = new DatabaseSync(path.join(DATA, "nodd.db"));
+      const { fileBlock } = await import(path.join(ROOT, "server/activations.js"));
+      const lf = fdb.prepare("SELECT * FROM files WHERE activation_id=? AND name='logo.png'").get(camp.id), label = fileBlock(lf)[0].text;
+      await A("PATCH", `/agency/brands/${br.id}/assets/${withLogo.asset.id}`, { role: "context" }, cookie);
+      const relabelled = fdb.prepare("SELECT role FROM files WHERE id=?").get(lf.id).role;
+      fdb.prepare("INSERT INTO files(id,activation_id,name,mime,file,sha256,bytes,created_at) SELECT 'file_aaaaaaaaaaaa',activation_id,'food.png',mime,file,sha256,bytes,created_at FROM files WHERE id=?").run(lf.id); // attached by hand, as the old app does
+      const lab = await (await A("PATCH", `/agency/campaigns/${camp.id}/files/file_aaaaaaaaaaaa`, { role: "context" }, cookie)).json();
+      await A("DELETE", `/agency/brands/${br.id}/assets/${withLogo.asset.id}`, null, cookie);
+      const after = await (await A("GET", `/agency/campaigns/${camp.id}`, null, cookie)).json(), bp = await (await A("GET", `/agency/brands/${br.id}`, null, cookie)).json();
+      const list = await (await A("GET", "/agency/brands", null, cookie)).json(); fdb.close();
+      check("brands: made once by name; assets kept with their label and given to the brand's campaigns (uploads in the brief too); a model reads “logo.png (the logo)”; relabelling and removing follow; labelling a hand-attached file keeps it with the brand; files served hash-checked, and only signed in from outside",
+        br.id && dup.status === 409 && badType.status === 400 && cv.brand?.name === "Zmeu Smoke" && cv.brand.files.length === 2 && cv.brand.files.find((f) => f.name === "packshot.png")?.role === "product" && cv.brand.logo
+        && served?.status === 200 && (await served.arrayBuffer()).byteLength === 75 && tunnel?.status === 401 && label === "File uploaded by the user: logo.png (the logo)" && relabelled === "context"
+        && lab.files?.find((f) => f.name === "food.png")?.asset && !after.brand.files.some((f) => f.name === "logo.png") && bp.assets.some((a) => a.name === "food.png") && bp.past.length === 1 && list.brands.some((b) => b.id === br.id),
+        JSON.stringify({ br: br.id, dup: dup.status, bt: badType.status, files: cv.brand?.files, served: served?.status, tunnel: tunnel?.status, label, relabelled, lab: lab.files, after: after.brand?.files, bp: bp.assets }).slice(0, 2000));
+    }
     let mv; for (let i = 0; i < 40; i++) { mv = await (await A("GET", `/agency/campaigns/${made.id}/match`, null, cookie)).json(); if (!["queued", "running"].includes(mv.job?.status)) break; await new Promise((r) => setTimeout(r, 250)); }
     const badPick = await A("POST", `/agency/campaigns/${made.id}/pick`, { talent_id: "tal_nobody" }, cookie);
     check("finding creators starts with the campaign and finishes (shortlist, or stopped where Claude is off here); a pick from outside the shortlist is refused",

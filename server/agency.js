@@ -11,6 +11,7 @@ import { campaignApi, scriptsOf } from "./agency-campaign.js";
 import { rosterApi } from "./agency-roster.js";
 import { videoStage, videosApi, videosOf } from "./agency-videos.js";
 import { httpError } from "./media.js";
+import { addAsset, attachBrandAssets, brandByName, brandsApi, campaignAssetsApi, campaignBrand } from "./agency-brands.js";
 import { sessionOf } from "./auth.js";
 import { E, LANGS, T, langOf, setLang } from "./i18n.js";
 
@@ -78,6 +79,7 @@ export async function agencyApi(req, res, url, body, send) {
   }
   if (p === "/roster" || p.startsWith("/roster/")) { const out = await rosterApi(M, p, body, L, lang); if (out !== undefined) { send(res, 200, out); return true; } }
   if (M === "POST" && p === "/campaigns") { send(res, 200, createCampaign(body || {}, L)); return true; }
+  if (p === "/brands" || p.startsWith("/brands/")) { const out = brandsApi(M, p, body); if (out !== undefined) { send(res, 200, out); return true; } }
   const mm = p.match(/^\/campaigns\/([\w-]+)\/(match|pick)$/);
   if (mm) {
     const a = one("SELECT * FROM activations WHERE id=?", mm[1]);
@@ -93,6 +95,8 @@ export async function agencyApi(req, res, url, body, send) {
     if (M === "GET" && !cm[2]) { send(res, 200, campaignView(a, L)); return true; }
     const v = videosApi(a, M, cm[2] || "", body, () => { const t = one("SELECT t.name FROM activation_talents x JOIN talents t ON t.id=x.talent_id WHERE x.activation_id=? ORDER BY x.position LIMIT 1", a.id); return { scripts: scriptsOf(a), who: t?.name?.split(" ")[0] || "" }; });
     if (v !== undefined) { send(res, 200, v); return true; }
+    const ba = campaignAssetsApi(a, M, cm[2] || "", body);
+    if (ba !== undefined) { send(res, 200, ba); return true; }
     const out = campaignApi(a, M, cm[2] || "", body, L);
     if (out !== undefined) { send(res, 200, out); return true; }
   }
@@ -149,13 +153,14 @@ function createCampaign(b, L) {
   if (!text.trim()) throw E(400, "err.pasteBrief", {}, "Paste the brief first.");
   const r = b.read || {};
   const name = clean(r.brand, 200);
-  if (!name) throw E(400, "err.noBrand", {}, "Nodd couldn't find the brand's name in the brief; add it to the brief.");
+  if (!name && !b.brand_id) throw E(400, "err.noBrand", {}, "Nodd couldn't find the brand's name in the brief; add it to the brief.");
   if (!/^\d{4}-\d{2}-\d{2}$/.test(b.due || "") || b.due < new Date().toISOString().slice(0, 10)) throw E(400, "err.deadline", {}, "Pick a deadline from today on.");
   const aud = audienceOf(b.audience || {});
   const named = b.named_talent_id ? one("SELECT id FROM talents WHERE id=? AND withdrawn_at IS NULL", b.named_talent_id) : null;
   if (b.named_talent_id && !named) throw E(400, "err.notOnRoster", {}, "That creator isn't on your roster.");
-  const key = (x) => x.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
-  let brand = all("SELECT * FROM brands WHERE deleted_at IS NULL").find((x) => key(x.name) === key(name));
+  // the brand picked in the brief (one on file), else found by the name read from the brief, else added
+  let brand = b.brand_id ? one("SELECT * FROM brands WHERE id=? AND deleted_at IS NULL", b.brand_id) : brandByName(name);
+  if (b.brand_id && !brand) throw E(400, "err.noBrand2", {}, "No such brand.");
   if (!brand) brand = insert("brands", { id: newId("brand"), name, category: clean(r.category, 200) || null, products: clean(r.product, 400) || null, restrictions: null, created_at: now(), updated_at: now() });
   const a = insert("activations", { id: newId("act"), brand_id: brand.id, title: clean(r.title, 80) || null, due: b.due,
     audience: JSON.stringify(aud), named_talent_id: named?.id || null, created_at: now(), updated_at: now() });
@@ -164,6 +169,8 @@ function createCampaign(b, L) {
   const required = (Array.isArray(b.required) ? b.required : []).map((x) => clean(x, 500)).filter(Boolean).slice(0, 20);
   newBrief(a.id, { brief: text, brand_rules: rules, required,
     read: { product: clean(r.product), category: clean(r.category), goal: clean(r.goal), placement: clean(r.placement), summary: clean(r.summary) } }, brand);
+  for (const x of (Array.isArray(b.assets) ? b.assets : []).slice(0, 30)) addAsset(brand.id, x); // uploaded in the brief: kept with the brand
+  attachBrandAssets(a);
   startMatch(a, L);
   return { id: a.id };
 }
@@ -190,7 +197,7 @@ function campaignView(a, L) {
   const check = b && { status: b.check_status, ...(b.check_result ? JSON.parse(b.check_result) : {}) };
   const scripts = scriptsOf(a, L);
   return {
-    campaign: campaignOf(a), brief: briefFacts(a), check,
+    campaign: campaignOf(a), brief: briefFacts(a), check, brand: campaignBrand(a),
     creator: t ? { id: t.id, name: t.name, handle: t.handle || null, photo: facePhoto(t), consent: consentPills(t.id) } : null,
     scripts, videos: videosOf(a, scripts, t?.name?.split(" ")[0] || ""), cap: getSetting("video.cap_usd"),
     exported: JSON.parse(one("SELECT exports FROM campaign_exports WHERE activation_id=? ORDER BY created_at DESC LIMIT 1", a.id)?.exports || "null"),

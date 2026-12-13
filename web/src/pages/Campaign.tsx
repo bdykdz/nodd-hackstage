@@ -4,7 +4,9 @@ import { Navigate, Link, useParams, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
 import { ArrowLeft, Check, CheckCircle, Clock, DownloadSimple, NotePencil, PencilSimple, Sparkle, Warning } from "@phosphor-icons/react";
-import { api, type CampaignPage as Data, type ExportPage, type Review, type Script } from "../api";
+import { useState } from "react";
+import { api, type Asset, type CampaignBrand, type CampaignPage as Data, type ExportPage, type Review, type Role, type Script } from "../api";
+import { Lightbox, Thumb, Uploader, fileChips } from "../components/Assets";
 import { TopNav } from "../components/TopNav";
 import { Spinner } from "../components/Spinner";
 import { Steps, BriefCard, ProgressLine } from "../components/Bits";
@@ -19,6 +21,9 @@ export function Campaign() {
   const { id = "" } = useParams(), qc = useQueryClient(), { t, te, dayShort } = useT();
   const [params, setParams] = useSearchParams();
   const vstate = useVideoState();
+  const [open, setOpen] = useState<Asset | null>(null);
+  const label = useMutation({ mutationFn: ({ a, role }: { a: Asset; role: Role }) => api("PATCH", `/campaigns/${id}/files/${a.id}`, { role }), onSuccess: () => qc.invalidateQueries({ queryKey: ["campaign", id] }) });
+  const drop = useMutation({ mutationFn: (a: Asset) => api("DELETE", `/campaigns/${id}/files/${a.id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ["campaign", id] }) });
   const review = useQuery({ queryKey: ["review"], queryFn: () => api<Review>("GET", "/review") });
   const q = useQuery({
     queryKey: ["campaign", id], queryFn: () => api<Data>("GET", `/campaigns/${id}`),
@@ -42,6 +47,8 @@ export function Campaign() {
   return (
     <div className="nd flex min-h-screen flex-col bg-bg">
       <TopNav review={review.data?.review} />
+      <Lightbox a={open} onClose={() => setOpen(null)} onRole={d?.brand && !d.brand.done ? (a, role) => { label.mutate({ a, role }); setOpen({ ...a, role }); } : undefined}
+        onRemove={d?.brand && !d.brand.done ? (a) => drop.mutate(a) : undefined} />
       {q.isPending ? <main className="flex-1" aria-busy="true" /> : q.isError ? <main className="p-8"><p className="body text-changes" role="alert">{te(q.error)}</p></main> : d && (
         <div className="flex min-w-0 flex-1 flex-wrap">
           <section className="flex min-w-0 flex-[1_1_460px] flex-col gap-6 p-8">
@@ -60,6 +67,8 @@ export function Campaign() {
                 <span className="nd-status nd-status--approved"><Check weight="bold" />{t("camp.picked")}</span>
               </div>
             </Block>
+
+            {d.brand && <BrandBlock id={id} brand={d.brand} onOpen={setOpen} />}
 
             <Block label={t("camp.scripts").toUpperCase()} right={ready.length ? t("st.answered", { done: sc!.answered, n: ready.length }) : ""}>
               {!sc ? (
@@ -145,7 +154,7 @@ export function Campaign() {
             {vshow ? <VideoPanel key={vshow.key} cid={id} row={vshow} who={who} photo={d.creator?.photo || null} cap={d.cap} />
             : isDone && !sel ? <DonePanel id={id} />
             : sel && sel.latest ? (
-              <ScriptPanel key={sel.key + sel.latest.id} cid={id} s={sel} creator={d.creator} approving={approve.isPending} onApprove={() => approve.mutate(sel)} error={approve.isError ? te(approve.error) : undefined} />
+              <ScriptPanel key={sel.key + sel.latest.id} cid={id} s={sel} creator={d.creator} decorate={d.brand ? fileChips(d.brand.files, setOpen) : undefined} approving={approve.isPending} onApprove={() => approve.mutate(sel)} error={approve.isError ? te(approve.error) : undefined} />
             ) : d.brief && <BriefCard brief={d.brief} />}
           </section>
         </div>
@@ -180,6 +189,37 @@ function DonePanel({ id }: { id: string }) {
         {out.length < x.videos.length && <Link className="nd-btn nd-btn--outline" to={`/campaigns/${id}/export`}><DownloadSimple />{t("v.exportMore")}</Link>}
       </div>
     </div>
+  );
+}
+
+/** The campaign's brand: its name and logo, every asset as a small picture (opens full size), and adding more. */
+function BrandBlock({ id, brand, onOpen }: { id: string; brand: CampaignBrand; onOpen: (a: Asset) => void }) {
+  const { t, te } = useT(), qc = useQueryClient();
+  const add = useMutation({ mutationFn: async (files: { name: string; dataUrl: string; role: Role }[]) => { for (const f of files) await api("POST", `/campaigns/${id}/assets`, f); },
+    onSettled: () => qc.invalidateQueries({ queryKey: ["campaign", id] }) });
+  return (
+    <Block label={t("camp.brand").toUpperCase()} right={brand.files.length ? t("asset.n", { n: brand.files.length }) : ""}>
+      <div className="flex flex-col gap-3 px-3 py-2">
+        <div className="flex items-center gap-3">
+          {brand.logo ? <img src={brand.logo} alt="" className="h-10 w-10 flex-none rounded-full bg-surface object-contain p-1" style={{ boxShadow: "var(--shadow-hairline)" }} />
+            : <span className="nd-avatar flex-none">{brand.name[0]}</span>}
+          <span className="label min-w-0 flex-1 truncate">{brand.name}</span>
+          <Link to={`/brands/${brand.id}`} className="body-s font-semibold text-ink-muted">{t("camp.brandPage")}</Link>
+        </div>
+        {brand.files.length ? (
+          <div className="flex flex-wrap gap-2.5">
+            {brand.files.map((f) => (
+              <div key={f.id} className="flex w-14 flex-col items-center gap-1">
+                <Thumb a={f} onOpen={onOpen} />
+                <span className="caption w-full truncate text-center text-ink-muted">{f.role ? t(`role.short.${f.role}`) : t("asset.unlabelled")}</span>
+              </div>
+            ))}
+          </div>
+        ) : <span className="body-s text-ink-muted">{t("camp.noAssets")}</span>}
+        {!brand.done && <Uploader compact busy={add.isPending} onAdd={(fs) => add.mutateAsync(fs)} />}
+        {add.isError && <span className="body-s text-changes" role="alert">{te(add.error)}</span>}
+      </div>
+    </Block>
   );
 }
 

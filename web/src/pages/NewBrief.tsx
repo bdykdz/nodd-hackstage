@@ -9,6 +9,8 @@ import { AnimatePresence, motion } from "motion/react";
 import { ArrowRight, CalendarBlank, CaretRight, Check, MagnifyingGlass, Plus, Sparkle, X } from "@phosphor-icons/react";
 import { api, type BriefRead, type Creator, type Review } from "../api";
 import { Calendar } from "../components/Calendar";
+import { Thumb, Lightbox, Uploader } from "../components/Assets";
+import type { Asset, BrandRow, Role } from "../api";
 import { useAudience } from "../components/Bits";
 import { TopNav } from "../components/TopNav";
 import { Spinner } from "../components/Spinner";
@@ -21,6 +23,7 @@ const COUNTRIES = ["Romania", "Moldova"], AGES = ["18–24", "25–34", "35–44
 const KINDS: Rule["kind"][] = ["required", "show", "never", "format", "other"];
 const rulesFromRead = (r?: BriefRead["rules"]): Rule[] => (r ? (["required", "show", "never", "format"] as const).flatMap((k) => (r[k] || []).filter((x) => x.trim()).map((text) => ({ kind: k, text: text.trim() }))) : []);
 
+const norm = (x: string) => x.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const parse = (s: string) => new Date(`${s}T12:00:00`);
 const plusDays = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n, 12);
@@ -50,12 +53,19 @@ export function NewBrief() {
   // 3.04 is filled from the brief's own rules as read; once the agency changes the list, a new read doesn't overwrite it
   const [rulesTouched, setRulesTouched] = useState(false);
   useEffect(() => { if (fresh && !rulesTouched) setValue("rules", rulesFromRead(fresh.rules)); }, [fresh]); // eslint-disable-line react-hooks/exhaustive-deps
-  const brand = fresh?.brand || read?.data.brand || "";
+  // the brand: one on file (its assets come with it) or a new one under the name read from the brief
+  const brandsQ = useQuery({ queryKey: ["brands"], queryFn: () => api<{ brands: BrandRow[] }>("GET", "/brands") });
+  const [brandPick, setBrandPick] = useState<string | null>(null); // null: as read (a brand on file with that name, else new)
+  const [pending, setPending] = useState<{ name: string; dataUrl: string; role: Role }[]>([]);
+  const readName = fresh?.brand || read?.data.brand || "";
+  const known = brandsQ.data?.brands.find((b) => norm(b.name) === norm(readName)) || null;
+  const picked = brandPick === null ? known : brandsQ.data?.brands.find((b) => b.id === brandPick) || null;
+  const brand = picked?.name || readName;
   const who = brand || t("brief.theBrand");
 
   const create = useMutation({
     mutationFn: () => api<{ id: string }>("POST", "/campaigns", {
-      text: f.text, read: fresh, due: f.due, audience: { countries: f.countries, ages: f.ages, gender: f.gender, groups: f.groups },
+      text: f.text, read: fresh, due: f.due, brand_id: picked?.id || null, assets: pending, audience: { countries: f.countries, ages: f.ages, gender: f.gender, groups: f.groups },
       brand_rules: f.rules.filter((r) => r.kind !== "required").map((r) => r.text), required: f.rules.filter((r) => r.kind === "required").map((r) => r.text),
       named_talent_id: f.named === "yes" ? f.creator : null,
     }),
@@ -126,6 +136,7 @@ export function NewBrief() {
                   </div>
                 </Question>
               )}
+              {step === 0 && fresh?.brand && <BrandPick readName={readName} brands={brandsQ.data?.brands || []} picked={picked} pick={(id) => setBrandPick(id)} pending={pending} setPending={setPending} />}
               {step === 1 && (
                 <Question title={t("brief.q1")} sub={t("brief.q1sub")}>
                   <div className="nd-chips flex flex-wrap gap-2">
@@ -159,6 +170,38 @@ export function NewBrief() {
   function readLine(r: BriefRead) {
     return (["product", "category", "goal", "placement"] as const).filter((k) => r[k]).map((k) => `${t(`brief.f.${k}`)} ${r[k]}`).join(", ") || `${t("brief.f.brand")} ${r.brand}`;
   }
+}
+
+/** 3.01, under the read: which brand this is (one on file, whose kept assets come along, or a new one), and its assets. */
+function BrandPick({ readName, brands, picked, pick, pending, setPending }: { readName: string; brands: BrandRow[]; picked: BrandRow | null; pick: (id: string) => void;
+  pending: { name: string; dataUrl: string; role: Role }[]; setPending: (p: { name: string; dataUrl: string; role: Role }[]) => void }) {
+  const { t } = useT();
+  const [open, setOpen] = useState<Asset | null>(null);
+  const preview = pending.map((p, i): Asset => ({ id: `new${i}`, role: p.role, name: p.name, mime: p.dataUrl.slice(5, p.dataUrl.indexOf(";")), url: p.dataUrl, image: p.dataUrl.startsWith("data:image/") }));
+  return (
+    <div className="flex max-w-[820px] flex-col gap-4">
+      <Lightbox a={open} onClose={() => setOpen(null)} />
+      <div className="flex flex-col gap-2.5">
+        <span className="overline text-ink-muted">{t("brief.brand").toUpperCase()}</span>
+        <div className="flex flex-wrap items-center gap-2">
+          {picked ? <span className="nd-chip min-h-11 px-4" aria-pressed="true"><Check />{t("brief.brandOnFile", { name: picked.name })}</span>
+            : <span className="nd-chip min-h-11 px-4" aria-pressed="true"><Check />{t("brief.brandNew", { name: readName })}</span>}
+          <select className="nd-input h-11 pr-8" style={{ width: "auto" }} aria-label={t("brief.brandOther")} value="" onChange={(e) => pick(e.target.value)}>
+            <option value="" disabled>{t("brief.brandOther")}</option>
+            {brands.filter((b) => b.id !== picked?.id).map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+          </select>
+        </div>
+        <span className="body-s text-ink-muted">{picked ? t("brief.brandOnFileSub", { n: picked.assets.length }) : t("brief.brandNewSub")}</span>
+      </div>
+      {(!!picked?.assets.length || !!pending.length) && (
+        <div className="flex flex-wrap gap-2">
+          {picked?.assets.map((a) => <Thumb key={a.id} a={a} onOpen={setOpen} />)}
+          {preview.map((a) => <Thumb key={a.id} a={a} onOpen={setOpen} />)}
+        </div>
+      )}
+      <Uploader compact onAdd={(fs) => setPending([...pending, ...fs])} />
+    </div>
+  );
 }
 
 /** "That gives the creator until Wednesday to answer scripts, and until Thursday for videos." */
@@ -220,7 +263,7 @@ function AddChip({ label, placeholder, onAdd }: { label: string; placeholder: st
   if (draft === null) return <button type="button" className="nd-chip min-h-11 px-4" onClick={() => setDraft("")}><Plus className="!block" />{label}</button>;
   return (
     <span className="inline-flex items-center gap-1.5">
-      <input autoFocus className="nd-input h-11 w-[300px]" placeholder={placeholder} value={draft} aria-label={label}
+      <input autoFocus className="nd-input h-11" style={{ width: 300 }} placeholder={placeholder} value={draft} aria-label={label}
         onChange={(e) => setDraft(e.target.value)} onBlur={() => { if (!draft.trim()) setDraft(null); }}
         onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.metaKey && !e.ctrlKey) { e.preventDefault(); e.stopPropagation(); add(); } if (e.key === "Escape") setDraft(null); }} />
       <button type="button" className="nd-btn nd-btn--outline h-11" disabled={!draft.trim()} onMouseDown={(e) => e.preventDefault()} onClick={add}><Plus />{t("common.add")}</button>
