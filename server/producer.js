@@ -424,7 +424,7 @@ async function produce(run, job) {
         if (j.status !== "done") throw new Error(`The edit failed: ${j.error}`);
         const res = JSON.parse(j.result || "{}");
         S.edit = { version: res.version, export: res.export, problems: res.problems || null }; save(run);
-        if (res.export) for (;;) { const x = one("SELECT * FROM exports WHERE id=?", res.export); if (!["queued", "running"].includes(x.status)) { if (x.status !== "done") throw new Error(`The export failed: ${x.error || x.status}`); break; } if (paused(run)) return { paused: true }; setLive(job.id, "the export is rendering"); await sleep(3000); }
+        if (res.export) for (;;) { const x = one("SELECT * FROM exports WHERE id=?", res.export); if (!["queued", "running", "rendering"].includes(x.status)) { if (x.status !== "done") throw new Error(`The export failed: ${x.error || x.status}`); break; } if (paused(run)) return { paused: true }; setLive(job.id, "the export is rendering"); await sleep(3000); }
         log(run, "edit", "done", res.problems ? `Not exported: ${res.problems.join(" ")}` : null, S.edit);
         save(run, { phase: "listen" });
         break;
@@ -559,7 +559,7 @@ async function produce(run, job) {
         if (j.status !== "done") throw new Error(`The edit failed: ${j.error}`);
         const res = JSON.parse(j.result || "{}");
         S.edit = { version: res.version, export: res.export, problems: res.problems || null }; save(run);
-        if (res.export) for (;;) { const x = one("SELECT * FROM exports WHERE id=?", res.export); if (!["queued", "running"].includes(x.status)) { if (x.status !== "done") throw new Error(`The export failed: ${x.error || x.status}`); break; } if (paused(run)) return { paused: true }; setLive(job.id, "the export is rendering"); await sleep(3000); }
+        if (res.export) for (;;) { const x = one("SELECT * FROM exports WHERE id=?", res.export); if (!["queued", "running", "rendering"].includes(x.status)) { if (x.status !== "done") throw new Error(`The export failed: ${x.error || x.status}`); break; } if (paused(run)) return { paused: true }; setLive(job.id, "the export is rendering"); await sleep(3000); }
         log(run, "done", "the film", res.problems ? `Not exported: ${res.problems.join(" ")}` : "Exported, with “Generat cu AI”.", S.edit);
         save(run, { phase: "done", status: "done", stop: null });
         return { done: true };
