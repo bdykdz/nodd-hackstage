@@ -27,6 +27,8 @@ import { approveVoiceCard, readingCard } from "./voice.js";
 import { startLineFix } from "./linefix.js";
 import { musicOf } from "./music.js";
 import { assertPictureAllowed, loadTalent } from "./talents.js";
+import { like, matchLines, norm } from "./review-numbers.js";
+import { afterDirector, criticBlocksFor, criticView, precardRound, startReview } from "./critic.js";
 
 db.exec(`CREATE TABLE IF NOT EXISTS producer_runs(
   id TEXT PRIMARY KEY, activation_id TEXT NOT NULL, idea_id TEXT, status TEXT NOT NULL, stop TEXT, phase TEXT NOT NULL,
@@ -151,6 +153,7 @@ function directorBlocks(run) {
     { type: "text", text: `SCRIPT:\n${(film.script || []).map((x) => `- ${x.who}: ${x.line}`).join("\n") || "(none)"}\n\nGRAPHICS:\n${(film.graphics || []).map((g) => `- ${graphicLine(g)}`).join("\n") || "(none)"}\n\nDOUBTS:\n${typeof film.doubts === "string" ? film.doubts : JSON.stringify(film.doubts ?? null)}` },
     { type: "text", text: `WHAT THE DRY RUN TOLD THE DIRECTOR (once):\n${JSON.parse(f.issues || "[]").map((x) => `- ${x}`).join("\n") || "(nothing)"}` },
     { type: "text", text: `REQUIRED, exactly as the client wrote them, and where each is:\n${req.map((r) => `- «${r}»: ${[inPrompts(r) ? "in a prompt" : null, inGraphics(r) ? "in the graphics (laid on in editing)" : null].filter(Boolean).join(", ") || "NOWHERE"}`).join("\n") || "(none)"}` },
+    ...criticBlocksFor(run),
     { type: "text", text: "NEXT STEP: the price card. The owner sees everything on one page and decides; nothing is bought by you." },
   ];
 }
@@ -180,46 +183,8 @@ function setFilmPictures(run) {
   return { removed: old.length, added: added.map((p) => ({ id: p.id, name: p.name, image_id: p.image_id, note: p.note })) };
 }
 
-// ---------- listening: what the film says, against the script ----------
-const norm = (s, loose) => { let x = String(s).normalize("NFC").toLowerCase().replace(/[şţ]/g, (c) => ({ "ş": "ș", "ţ": "ț" })[c]); if (loose) x = x.normalize("NFD").replace(/\p{M}/gu, ""); return x.replace(/[^\p{L}\p{N}]+/gu, " ").trim(); };
-function lev(a, b) {
-  const d = Array.from({ length: a.length + 1 }, (_, i) => [i]);
-  for (let j = 1; j <= b.length; j++) d[0][j] = j;
-  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
-  return d[a.length][b.length];
-}
-const like = (a, b) => (Math.max(a.length, b.length) ? 1 - lev(a, b) / Math.max(a.length, b.length) : 1);
-/** Each script line: where it was heard (the best stretch of heard words), what was heard, and whether it came out as written. */
-export function matchLines(lines, words) {
-  // The lines in the script's order, each on its own stretch of heard words, none overlapping; chosen together so the
-  // total likeness is highest (a line may be left unheard). A stretch counts only if it is at least half alike.
-  const wants = lines.map((L) => norm(L.line, true));
-  const heardOf = (i, k) => norm(words.slice(i, i + k).map((w) => w.word).join(" "), true);
-  const memo = new Map();
-  const best = (li, pos) => {
-    if (li === lines.length) return { total: 0, picks: [] };
-    const key = `${li}:${pos}`;
-    if (memo.has(key)) return memo.get(key);
-    const skip = best(li + 1, pos);
-    let out = { total: skip.total, picks: [null, ...skip.picks] };
-    const n = wants[li].split(" ").filter(Boolean).length;
-    for (let i = pos; i < words.length; i++) for (let k = Math.max(1, n - 2); k <= n + 2 && i + k <= words.length; k++) {
-      const sc = like(wants[li], heardOf(i, k));
-      if (sc < 0.5) continue;
-      const rest = best(li + 1, i + k);
-      if (sc + rest.total > out.total + 1e-9) out = { total: sc + rest.total, picks: [{ i, k, sc }, ...rest.picks] };
-    }
-    memo.set(key, out);
-    return out;
-  };
-  const picks = best(0, 0).picks;
-  return lines.map((L, li) => {
-    const p = picks[li];
-    if (!p) return { ...L, verdict: "not heard", heard: null, from: null, to: null, likeness: 0 };
-    const ws = words.slice(p.i, p.i + p.k);
-    return { ...L, verdict: p.sc === 1 ? "as written" : "came out wrong", heard: ws.map((w) => w.word).join(" "), from: ws[0].start, to: ws.at(-1).end, likeness: Math.round(p.sc * 100) / 100 };
-  });
-}
+// ---------- listening: what the film says, against the script (the matching lives in server/review-numbers.js) ----------
+export { matchLines };
 function listen(file, language) {
   return new Promise((res, rej) => execFile("python3", ["-I", path.join(ROOT, "server/listen.py"), STT.pkgs, STT.models, file, language], { maxBuffer: 64 << 20, timeout: 15 * 60000 },
     (e, out, err) => (e ? rej(new Error(`listening failed: ${String(err || e.message).split("\n").filter(Boolean).at(-1)}`)) : res(JSON.parse(out)))));
@@ -328,7 +293,11 @@ async function produce(run, job) {
         if (!f) throw new Error("The director finished without a film.");
         S.film_id = f.id; save(run);
         log(run, "director", "done", null, { film: f.id, usd: convCost([c.id]) });
-        save(run, { phase: "decide:director" });
+        save(run, { phase: afterDirector(run, f, { log, save }) }); // the critic's rounds (server/critic.js), then the producer's call
+        break;
+      }
+      case "critic": { // before any card: the critic reads the requests; up to three rounds with the director, text only
+        save(run, { phase: await precardRound(run, job, { log, save }) });
         break;
       }
       case "decide:director": {
@@ -426,6 +395,7 @@ async function produce(run, job) {
         S.edit = { version: res.version, export: res.export, problems: res.problems || null }; save(run);
         if (res.export) for (;;) { const x = one("SELECT * FROM exports WHERE id=?", res.export); if (!["queued", "running", "rendering"].includes(x.status)) { if (x.status !== "done") throw new Error(`The export failed: ${x.error || x.status}`); break; } if (paused(run)) return { paused: true }; setLive(job.id, "the export is rendering"); await sleep(3000); }
         log(run, "edit", "done", res.problems ? `Not exported: ${res.problems.join(" ")}` : null, S.edit);
+        if (res.export) reviewFilm(run, res.export);
         save(run, { phase: "listen" });
         break;
       }
@@ -560,6 +530,7 @@ async function produce(run, job) {
         const res = JSON.parse(j.result || "{}");
         S.edit = { version: res.version, export: res.export, problems: res.problems || null }; save(run);
         if (res.export) for (;;) { const x = one("SELECT * FROM exports WHERE id=?", res.export); if (!["queued", "running", "rendering"].includes(x.status)) { if (x.status !== "done") throw new Error(`The export failed: ${x.error || x.status}`); break; } if (paused(run)) return { paused: true }; setLive(job.id, "the export is rendering"); await sleep(3000); }
+        if (res.export) reviewFilm(run, res.export);
         log(run, "done", "the film", res.problems ? `Not exported: ${res.problems.join(" ")}` : "Exported, with “Generat cu AI”.", S.edit);
         save(run, { phase: "done", status: "done", stop: null });
         return { done: true };
@@ -568,6 +539,12 @@ async function produce(run, job) {
         return { phase: run.phase };
     }
   }
+}
+
+/** Every film that comes back is reviewed, for free on this machine, then by the critic (server/critic.js); it never holds the run up. */
+function reviewFilm(run, exportId) {
+  try { const j = startReview(exportId, run.id); log(run, "review", "started", "The film is reviewed by itself: frames every 0.5 s, the transcript, the mouths and the lines measured here (free), then the critic watches it. A card it proposes is prepared, never sent.", { export: exportId, job: j.id }); }
+  catch (e) { log(run, "review", "not started", e.message, { export: exportId }); }
 }
 
 // ---------- the price card's watcher: when the film comes back, it goes on by itself ----------
@@ -715,6 +692,7 @@ on("GET", "/api/activations/:id/producer", ({ params }) => {
         earlier: t.parent_id ? one("SELECT version FROM treatments WHERE id=?", t.parent_id)?.version : null };
     }
     if (S.edit?.export) view.export = one("SELECT id, status, file, sha256 FROM exports WHERE id=?", S.edit.export);
+    view.critic = criticView(run.id, S.edit?.export || null); // the critic's rounds before the card, the film's review, the owner's mark
     return view;
   }) };
 });

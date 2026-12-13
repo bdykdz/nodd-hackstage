@@ -12,6 +12,7 @@ import { all, db, getSetting, insert, newId, now, one, update } from "./db.js";
 import { E, T } from "./i18n.js";
 import { enqueue } from "./jobs.js";
 import { answerRun, goOn } from "./producer.js";
+import { criticView, markFilm, shelf, startReview } from "./critic.js";
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS video_requests(   -- each click on "Make the video" (or a test video), started in order, one at a time per campaign
@@ -51,7 +52,7 @@ function startNext(aid) {
 setInterval(() => { for (const r of all("SELECT DISTINCT activation_id FROM video_requests WHERE run_id IS NULL")) startNext(r.activation_id); }, 5000).unref();
 
 // The steps of a video, as the agency sees them (5.01).
-const STEPS = [["v.pictures", ["treatment", "decide:treatment", "pictures", "decide:pictures", "set pictures", "storyboard"]], ["v.shots", ["director", "decide:director"]],
+const STEPS = [["v.pictures", ["treatment", "decide:treatment", "pictures", "decide:pictures", "set pictures", "storyboard"]], ["v.shots", ["director", "critic", "decide:director"]],
   ["v.video", ["price"]], ["v.voice", ["listen", "voice", "fix", "listening"]], ["v.edit", ["edit", "final edit"]]];
 function stepsOf(r, who) {
   let at = STEPS.findIndex(([, ps]) => ps.includes(r.phase));
@@ -142,6 +143,7 @@ function videoDetail(a, r, who) {
     return { who: L.who, line: L.line, verdict: L.verdict, heard: L.heard || null, reread: !!pk?.video, likeness: pk?.likeness != null ? Math.round(pk.likeness * 100) : null };
   });
   return { ...videoView(r, who, n), conversation: r.state.treatment_conv, script: t ? { id: t.id, text: t.text } : null, lines,
+    critic: criticView(r.id, exportOf(r)?.id || null), // the critic's rounds before the card, the film's review, the ★
     versions: runs.map((x, i) => ({ id: x.id, n: i + 1, test: !!x.options.test, ready: !!exportOf(x), at: x.created_at })) };
 }
 
@@ -171,7 +173,7 @@ function auditOf(a) {
 
 /** /campaigns/:id/videos… and the script's "Make the video". Returns undefined when the path isn't the videos'. */
 export function videosApi(a, M, rest, body, ctx) {
-  if (!/^\/(scripts\/[\w-]+\/video|export|videos\/[\w-]+(\/[\w-]+)?)$/.test(rest)) return undefined;
+  if (!/^\/(scripts\/[\w-]+\/video|export|shelf|videos\/[\w-]+(\/[\w-]+)?)$/.test(rest)) return undefined;
   const { scripts, who } = ctx();
   let m = rest.match(/^\/scripts\/([\w-]+)\/video$/);
   if (m && M === "POST") { // "Make the video" (or a test video) on an approved script
@@ -187,6 +189,7 @@ export function videosApi(a, M, rest, body, ctx) {
     return { ok: true };
   }
   if (M === "GET" && rest === "/export") return exportView(a, scripts);
+  if (M === "GET" && rest === "/shelf") return shelf(); // the owner's ★ and ✗ films, across campaigns
   if (M === "POST" && rest === "/export") { // 5.08: the agency's pick; the files are the exports themselves (write-once, hashed)
     const ok = new Set(exportView(a, scripts).videos.map((v) => v.film.id));
     const ids = [...new Set((body?.exports || []).map(String))];
@@ -194,12 +197,16 @@ export function videosApi(a, M, rest, body, ctx) {
     insert("campaign_exports", { id: newId("cex"), activation_id: a.id, exports: JSON.stringify(ids), created_at: now() });
     return exportView(a, scripts);
   }
-  m = rest.match(/^\/videos\/([\w-]+)(?:\/(approve|go-on|answer|end))?$/);
+  m = rest.match(/^\/videos\/([\w-]+)(?:\/(approve|go-on|answer|end|mark|review))?$/);
   if (!m) return undefined;
   const r = runIn(a, m[1]);
   if (M === "GET" && !m[2]) return videoDetail(a, r, who);
   if (M !== "POST") return undefined;
-  if (m[2] === "approve") {
+  if (m[2] === "mark" || m[2] === "review") { // ★ / ✗ with one line on why; the review run again by hand (free, then the critic)
+    const x = exportOf(r);
+    if (!x) throw E(409, "err.noFilm", {}, "That film isn't this video's latest.");
+    if (m[2] === "mark") markFilm(x.id, { mark: body?.mark, line: body?.line }); else startReview(x.id, r.id);
+  } else if (m[2] === "approve") {
     const x = exportOf(r);
     if (!x || String(body?.export_id) !== x.id) throw E(409, "err.noFilm", {}, "That film isn't this video's latest.");
     insert("video_answers", { id: newId("van"), activation_id: a.id, run_id: r.id, export_id: x.id, created_at: now() });

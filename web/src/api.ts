@@ -53,7 +53,17 @@ export type VideoRow = { key: string; conversation: string; title: string; scrip
   waiting: { test: boolean; behind: boolean } | null; latest: Video | null; versions: number };
 export type VideoPage = Video & { conversation: string; script: { id: string; text: string } | null;
   lines: { who: string; line: string; verdict: string; heard: string | null; reread: boolean; likeness: number | null }[];
-  versions: { id: string; n: number; test: boolean; ready: boolean; at: string }[] };
+  versions: { id: string; n: number; test: boolean; ready: boolean; at: string }[]; critic?: Critic };
+/** The critic (docs/craft/critic.md): its rounds with the director before the card, the review of the film, the owner's ★ / ✗. The notes are the critic's own words (English). */
+export type CriticRound = { round: number; status: "done" | "failed"; verdict: "ready" | "another round" | null; notes: string | null; error: string | null;
+  director_said: string | null; changes: { name: string; what: "changed" | "the same" | "new" | "gone"; words_before: number; words_after: number }[] | null; at: string };
+export type ReviewLine = { who: string | null; line: string; words: number; syllables: number; heard: string | null; from: number | null; to: number | null; seconds: number | null;
+  syll_per_s: number | null; needs_s_at_5: number; mouth: { verdict: string; face?: number | null; covered?: number; overhang_s?: number } };
+export type FilmReview = { id: string; status: string; at: string; error: string | null; critic_error: string | null; frames_sent: number | null;
+  numbers: { seconds: number; frames: number; step: number; model: string | null; lines: ReviewLine[] } | null;
+  critic: { works: string; reads_as_ai: string; off_brief: string; proposal: { kind: "post fix" | "new reading" | "new prompt"; what: string; line: string } } | null;
+  prepared: { kind: string; card?: string; film?: string; director_conv?: string; error?: string; note?: string } | null };
+export type Critic = { rounds: CriticRound[]; review: FilmReview | null; reviewing: boolean; mark: { mark: "star" | "reject"; line: string | null; at: string } | null };
 export type ExportPage = { videos: { key: string; title: string; run: string; n: number; test: boolean; film: Film }[];
   done: { at: string; exports: string[] } | null; log: (Code & { at: string })[] };
 export type ChatItem = { who: "you" | "nodd"; text: string; at: string; on?: number | null; version?: number | null; questions?: string | null };
