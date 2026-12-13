@@ -29,6 +29,7 @@ const TERMINAL = ["completed", "failed", "nsfw", "canceled"];
 const sha256 = (b) => crypto.createHash("sha256").update(b).digest("hex");
 
 function authHeader(env = process.env) {
+  if (env.NODD_DEMO === "1") throw Object.assign(new Error("This is the demo: no video is bought here (the finished films show what comes out)."), { status: 400, refused: true });
   let k = (env.HIGGSFIELD_API_KEY || "").trim();
   if (!k) throw Object.assign(new Error("HIGGSFIELD_API_KEY isn't set in .env, so nothing can be sent."), { status: 400 });
   if (!k.includes(":") && env.HIGGSFIELD_API_SECRET) k = `${k}:${env.HIGGSFIELD_API_SECRET.trim()}`;

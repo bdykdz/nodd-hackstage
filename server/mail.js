@@ -94,7 +94,7 @@ export function codeEmail({ to, code, lang }) {
 
 /** Sends one email, once. `tag` names it in the log; the log never holds a code. */
 export function sendMail({ to, subject, html, text, tag }) {
-  if (process.env.NODD_NO_EMAIL || !process.env.RESEND_API_KEY) {
+  if (process.env.NODD_NO_EMAIL || !process.env.RESEND_API_KEY || (process.env.NODD_DEMO === "1" && tag !== "sign-in code")) {
     const dir = path.join(HERE, "..", ".cache", "mail");
     fs.mkdirSync(dir, { recursive: true });
     const file = path.join(dir, `${new Date().toISOString().replace(/[:.]/g, "-")}-${tag}.html`);

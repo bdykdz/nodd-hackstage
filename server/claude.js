@@ -1,6 +1,6 @@
 // Claude Opus 5.5 calls: always dated, structured JSON out, cost written to the ledger.
 import Anthropic from "@anthropic-ai/sdk";
-import { getSetting, insert, newId, now } from "./db.js";
+import { getSetting, insert, newId, now, one } from "./db.js";
 import fs from "node:fs";
 import path from "node:path";
 import { today } from "./dates.js";
@@ -70,8 +70,17 @@ const fakeOn = (purpose) => String(process.env.NODD_FAKE_CLAUDE || "").split(","
   || (!!process.env.NODD_FAKE_CLAUDE && (getSetting("test.fake_claude") || []).includes(purpose));
 const fakeFrom = (schema) => Object.fromEntries(Object.entries(schema?.properties || {}).map(([k, v]) => [k, ["integer", "number"].includes(v.type) ? 1 : v.type === "array" ? [] : v.type === "boolean" ? false : `(test) ${k}`]));
 
+// The demo's daily Claude budget (NODD_CLAUDE_DAILY_USD): past it, calls are refused (nothing sent).
+function demoBudget() {
+  const cap = Number(process.env.NODD_CLAUDE_DAILY_USD || 0);
+  if (!cap) return;
+  const spent = one("SELECT COALESCE(SUM(usd),0) s FROM costs WHERE provider='anthropic' AND at >= ?", [new Date().toISOString().slice(0, 10), process.env.NODD_DEMO_START || ""].sort().at(-1))?.s || 0;
+  if (spent >= cap) throw new Error(`The demo's Claude budget for today ($${cap}) is used up; try again tomorrow.`);
+}
+
 export async function askJSON({ system, content, schema, purpose, talentId, jobId, activationId, effort = "high", notes = [], fake = null }) {
   if (fakeOn(purpose)) return { data: fake ? fake() : fakeFrom(schema), usd: 0, model: "fake (test)", opened: [] };
+  demoBudget();
   const messages = [{ role: "user", content }];
   const tools = notes.length ? [notesTool(notes)] : undefined;
   const opened = [];
@@ -116,6 +125,7 @@ export async function askJSON({ system, content, schema, purpose, talentId, jobI
  * conversation so far, assistant turns passed back unchanged. Returns the message and its cost.
  */
 export async function converse({ system, messages, purpose, talentId, jobId, activationId, conversationId, effort = "high", maxTokens = 32000 }) {
+  demoBudget();
   const stream = getClient().beta.messages.stream({
     model: MODEL,
     max_tokens: maxTokens,

@@ -14,7 +14,7 @@ import { ALLOWED_ORIGINS, DATA, PUBLIC_URL } from "./env.js";
 import { codeEmail, mailLang, sendMail } from "./mail.js";
 import { one } from "./db.js";
 
-export const allowedEmail = (email) => String(process.env.AGENCY_EMAILS || "").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean)
+export const allowedEmail = (email) => (process.env.NODD_DEMO === "1" && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(email || "").trim())) || String(process.env.AGENCY_EMAILS || "").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean)
   .includes(String(email || "").trim().toLowerCase());
 
 /** A creator on the roster who may sign in to the creator app (/c): a real person, not withdrawn, with this email
@@ -47,6 +47,7 @@ const options = {
   session: { expiresIn: 30 * 24 * 3600, updateAge: 24 * 3600 },
   plugins: [emailOTP({
     otpLength: 6, expiresIn: 15 * 60, allowedAttempts: 5, storeOTP: "hashed",
+    ...(process.env.NODD_DEMO === "1" && process.env.NODD_DEMO_CODE ? { generateOTP: () => process.env.NODD_DEMO_CODE } : {}), // the demo: one known code, no email
     async sendVerificationOTP({ email, otp, type }, ctx) {
       if (type !== "sign-in") return;
       const h = ctx?.headers || ctx?.request?.headers; // the sign-in page says which language it's in
