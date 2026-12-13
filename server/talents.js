@@ -109,7 +109,11 @@ export function readiness(t) {
   const rm = [];
   if (!t.consent_level) rm.push("consent level");
   if (!t.approver) rm.push(t.origin === "synthetic" ? "approver on our team" : "who approves clips");
-  const rules = rm.length ? { ok: false, why: `Missing ${rm.join(" and ")}.` } : { ok: true, why: `Level ${t.consent_level} · approved by ${t.approver}` };
+  // a creator who finished setup in the creator app (their consent held there, their rules set, "Finish setup") is in place:
+  // they approve their own scripts and videos in the app, so no level or approver from the agency is needed
+  const inApp = t.setup_done_at && consentsOf(t.id).some((c) => c.method === "hold" && c.active);
+  const rules = inApp ? { ok: true, why: "Set by the creator in the app · they approve their scripts and videos" }
+    : rm.length ? { ok: false, why: `Missing ${rm.join(" and ")}.` } : { ok: true, why: `Level ${t.consent_level} · approved by ${t.approver}` };
 
   const usable = !blocked.length && avatar.ok && dna.ok && rules.ok;
   return { usable, blocked, avatar, dna, rules };
