@@ -3,13 +3,17 @@
 // prepared, never sent), the lines measured against the mouths, and the owner's ★ / ✗. The notes are the critic's words.
 import { useEffect } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ArrowClockwise } from "@phosphor-icons/react";
+import { ArrowClockwise, CaretDown, CheckCircle, Eye } from "@phosphor-icons/react";
+import { Markdown } from "./Markdown";
 import { api, type CriticRound, type VideoPage } from "../api";
 import { FilmStar } from "./FilmStar";
 import { Spinner } from "./Spinner";
 import { useT } from "../i18n";
 
-const Text = ({ children }: { children: string }) => <span className="body-s block whitespace-pre-wrap">{children}</span>;
+// The critic's words, rendered (bold, lists), at a readable width.
+const Text = ({ children }: { children: string }) => <div className="body-s max-w-[72ch] text-ink"><Markdown text={children} compact /></div>;
+/** The first sentence or so, plain, for a one-line preview. */
+const lead = (s: string) => { const p = s.replace(/\*\*|__|^#+\s*/gm, "").trim().split(/\n\s*\n/)[0] || ""; return p.length > 220 ? `${p.slice(0, 217).replace(/\s+\S*$/, "")}…` : p; };
 
 export function CriticNotes({ cid, v }: { cid: string; v: VideoPage }) {
   const { t, te } = useT(), qc = useQueryClient();
@@ -27,8 +31,7 @@ export function CriticNotes({ cid, v }: { cid: string; v: VideoPage }) {
     <section className="flex flex-col gap-4 border-t border-line pt-5" aria-label={t("cr.title")}>
       {last && (
         <div className="flex flex-col gap-2">
-          <span className="overline text-ink-muted">{t("cr.before", { n: c.rounds.length })}</span>
-          <Round r={last} open />
+          <Round r={last} title={t("cr.before", { n: c.rounds.length })} card />
           {c.rounds.length > 1 && (
             <details className="body-s"><summary className="cursor-pointer">{t("cr.rounds", { n: c.rounds.length })}</summary>
               <div className="mt-2 flex flex-col gap-3">{c.rounds.map((r) => <Round key={r.round} r={r} />)}</div></details>
@@ -89,12 +92,34 @@ export function CriticNotes({ cid, v }: { cid: string; v: VideoPage }) {
   );
 }
 
-function Round({ r, open }: { r: CriticRound; open?: boolean }) {
+function Round({ r, title, card }: { r: CriticRound; title?: string; card?: boolean }) {
   const { t } = useT();
+  if (card) { // the latest round: a card with the verdict and the first lines; the full notes open on demand
+    const ready = r.status !== "failed" && r.verdict === "ready";
+    return (
+      <details className="nd-card group flex flex-col p-5 [&_summary::-webkit-details-marker]:hidden">
+        <summary className="flex cursor-pointer list-none flex-col gap-2">
+          <span className="flex flex-wrap items-center gap-3">
+            <Eye weight="bold" className="text-ink-muted" />
+            <span className="label flex-1">{title}</span>
+            <span className={`nd-status ${r.status === "failed" ? "nd-status--changes" : ready ? "nd-status--approved" : "nd-status--waiting"}`}>{ready && <CheckCircle weight="fill" />}{r.status === "failed" ? t("cr.notRead") : t(ready ? "cr.ready" : "cr.another")}</span>
+            <CaretDown weight="bold" className="text-ink-muted transition-transform group-open:rotate-180" />
+          </span>
+          {r.status === "failed" ? <span className="body-s text-changes">{r.error}</span>
+            : <span className="body-s max-w-[72ch] text-ink-muted group-open:hidden">{lead(r.notes || "")}</span>}
+        </summary>
+        {r.status !== "failed" && <div className="mt-4 flex flex-col gap-3 border-t border-line pt-4">
+          <Text>{r.notes || ""}</Text>
+          {r.changes && <span className="caption text-ink-muted">{t("cr.changed")}: {r.changes.map((x) => `“${x.name}” ${t(`cr.what.${x.what.replace(" ", "_")}`)}${x.what === "changed" ? ` (${x.words_before} → ${x.words_after})` : ""}`).join("; ")}</span>}
+          {r.director_said && <details><summary className="cursor-pointer caption">{t("cr.director")}</summary><Text>{r.director_said}</Text></details>}
+        </div>}
+      </details>
+    );
+  }
   return (
     <div className="flex flex-col gap-1">
       <span className="caption text-ink-muted">{t("cr.round", { n: r.round })} · {r.status === "failed" ? t("cr.notRead") : t(r.verdict === "ready" ? "cr.ready" : "cr.another")}</span>
-      {r.status === "failed" ? <span className="body-s text-changes">{r.error}</span> : open ? <Text>{r.notes || ""}</Text>
+      {r.status === "failed" ? <span className="body-s text-changes">{r.error}</span>
         : <details><summary className="cursor-pointer caption">{t("cr.notes")}</summary><Text>{r.notes || ""}</Text></details>}
       {r.changes && <span className="caption">{t("cr.changed")}: {r.changes.map((x) => `“${x.name}” ${t(`cr.what.${x.what.replace(" ", "_")}`)}${x.what === "changed" ? ` (${x.words_before} → ${x.words_after})` : ""}`).join("; ")}</span>}
       {r.director_said && <details><summary className="cursor-pointer caption">{t("cr.director")}</summary><Text>{r.director_said}</Text></details>}
