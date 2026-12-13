@@ -6,6 +6,8 @@ import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { capi, type CMe } from "./capi";
+import { inv, useLiveUpdates, type LiveEvent } from "../live";
+import type { QueryClient } from "@tanstack/react-query";
 import { installKind, needsInstall } from "./platform";
 import { Photos } from "./pages/Photos";
 import { Notify } from "./pages/Notify";
@@ -50,8 +52,27 @@ function Signed({ children, setup }: { children: React.ReactNode; setup?: SetupS
   return <>{children}</>;
 }
 
+/** What each live event refreshes. The server sends her only her own talent and her campaigns (server/live.js). */
+function onLive(evs: LiveEvent[], qc: QueryClient) {
+  const keys = new Set<string>();
+  for (const e of evs) {
+    if (e.t === "campaign" || e.t === "run") ["queue", "item", "cme", "usage"].forEach((k) => keys.add(k));
+    else if (e.t === "talent" || e.t === "job") ["twin", "setup", "look", "cme", "consent", "rules", "usage", "queue"].forEach((k) => keys.add(k));
+    if (e.t === "job" && e.activation) ["queue", "item"].forEach((k) => keys.add(k));
+  }
+  for (const k of keys) inv(qc, [k]);
+}
+/** Her live stream, open while she is signed in. */
+function Live() {
+  const me = useCMe();
+  useLiveUpdates(me.data ? "/api/creator/events" : null, onLive, (qc) => inv(qc, ["cme"]));
+  return null;
+}
+
 export function CreatorApp() {
   return (
+    <>
+    <Live />
     <Routes>
       <Route path="/i/:code" element={<Invite />} />
       <Route path="/install" element={<Install />} />
@@ -72,5 +93,6 @@ export function CreatorApp() {
       <Route path="/usage" element={<Signed><Usage /></Signed>} />
       <Route path="*" element={<Navigate to="/twin" replace />} />
     </Routes>
+    </>
   );
 }

@@ -39,7 +39,7 @@ export function VideoPanel({ cid, row, who, photo, cap }: { cid: string; row: Vi
   const run = pick || row.latest?.id || null;
   const q = useQuery({
     queryKey: ["video", cid, run], enabled: !!run, queryFn: () => api<VideoPage>("GET", `/campaigns/${cid}/videos/${run}`),
-    refetchInterval: (x) => { const v = x.state.data; return v && !v.film && !v.stop ? 3000 : false; },
+    refetchInterval: (x) => { const v = x.state.data; return v && !v.film && !v.stop ? 5000 : false; },
   });
   const done = () => qc.invalidateQueries();
   const make = useMutation({ mutationFn: (test: boolean) => api("POST", `/campaigns/${cid}/scripts/${row.conversation}/video`, { test }), onSuccess: () => { setPick(null); done(); } });

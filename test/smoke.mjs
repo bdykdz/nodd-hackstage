@@ -9,7 +9,7 @@ const ROOT = path.resolve(import.meta.dirname, "..");
 const PORT = Number(process.env.SMOKE_PORT) || 4391, B = `http://127.0.0.1:${PORT}`;
 const DATA = path.join(ROOT, ".cache", `test-data-${PORT}`);
 fs.rmSync(DATA, { recursive: true, force: true });
-const srv = spawn("node", ["server/index.js"], { cwd: ROOT, env: { ...process.env, PORT, NODD_DATA: DATA, NODD_VIDEO_MODELS: "test/fixtures/video-models.json", OPENROUTER_API_KEY: "dummy-smoke-never-sent", HIGGSFIELD_API_KEY: "dummy-smoke-never-sent", AGENCY_EMAILS: "as@smoke.test", NODD_NO_EMAIL: "1", NODD_FAKE_OPENROUTER: "1", NODD_NO_CLAUDE: "1", ELEVENLABS_API_KEY: "dummy-smoke-never-sent", NODD_FAKE_ELEVENLABS: "1", CREATORINTEL_URL: "off", NODD_FAKE_CREATORINTEL: "1",
+const srv = spawn("node", ["server/index.js"], { cwd: ROOT, env: { ...process.env, PORT, NODD_DATA: DATA, NODD_VIDEO_MODELS: "test/fixtures/video-models.json", OPENROUTER_API_KEY: "dummy-smoke-never-sent", HIGGSFIELD_API_KEY: "dummy-smoke-never-sent", AGENCY_EMAILS: "as@smoke.test", NODD_NO_EMAIL: "1", NODD_FAKE_OPENROUTER: "1", NODD_NO_CLAUDE: "1", ELEVENLABS_API_KEY: "dummy-smoke-never-sent", NODD_FAKE_ELEVENLABS: "1", CREATORINTEL_URL: "off", NODD_FAKE_CREATORINTEL: "1", NODD_LIVE_HEARTBEAT_MS: "1500",
   NODD_FAKE_CLAUDE: "look sheet prompt,look pick", ...(process.argv.includes("--codex") ? {} : { NODD_FAKE_CODEX: "1" }) }, stdio: ["ignore", "pipe", "inherit"] });
 let srvOut = ""; srv.stdout.on("data", (d) => { srvOut += d; });
 await new Promise((r) => srv.stdout.on("data", (d) => String(d).includes("running") && r()));
@@ -1185,9 +1185,39 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
       check("4.08 → C2.01 / C2.04: the agency-approved scripts go to her in one request; only she sees them, as one item",
         notYet.status === 409 && sent.sent === 1 && qA.items.length === 1 && qA.items[0].id === `scr_${act.id}` && qA.items[0].n === 1 && qB.items.length === 0 && peek.status === 404
         && item.scripts[0].text.includes("Hello there.") && item.scripts[0].n === 1, JSON.stringify({ sent, qA, item }).slice(0, 500));
+      // live updates (server/live.js): streams open before her answer; the agency hears it, she hears her own, Bea hears nothing of Ana's
+      const sse = async (p, ck) => {
+        const ac = new AbortController(), r = await fetch(B + p, { headers: ck ? { cookie: ck } : {}, signal: ac.signal });
+        const s = { status: r.status, type: r.headers.get("content-type") || "", cache: r.headers.get("cache-control") || "", events: [], pings: 0, hello: false, close: () => ac.abort() };
+        if (r.ok) (async () => { let buf = ""; const dec = new TextDecoder(); try { for await (const c of r.body) { buf += dec.decode(c, { stream: true }); let i;
+          while ((i = buf.indexOf("\n\n")) >= 0) { const block = buf.slice(0, i); buf = buf.slice(i + 2);
+            if (block.startsWith(": ping")) s.pings++; if (block.includes("event: hello")) s.hello = true;
+            const d = block.split("\n").find((l) => l.startsWith("data: ")); if (d && !block.includes("event:")) s.events.push(...JSON.parse(d.slice(6)).map((e) => ({ ...e, at: Date.now() }))); } } } catch { /* closed */ } })();
+        else await r.body?.cancel();
+        return s;
+      };
+      const until = async (f, ms) => { const end = Date.now() + ms; while (Date.now() < end && !f()) await new Promise((res) => setTimeout(res, 50)); return f(); };
+      const sAg = await sse("/api/events", cookie), sA = await sse("/api/creator/events", cA), sB = await sse("/api/creator/events", cB);
+      const noAuth = await sse("/api/events"), noAuthC = await sse("/api/creator/events"), creatorAsAgency = await sse("/api/events", cA);
+      noAuth.close(); noAuthC.close(); creatorAsAgency.close();
+      check("live: an unsigned request (agency or creator stream) is refused, and a creator's session doesn't open the agency's stream",
+        noAuth.status === 401 && noAuthC.status === 401 && creatorAsAgency.status === 401 && sAg.status === 200 && sA.status === 200 && sB.status === 200, `${noAuth.status} ${noAuthC.status} ${creatorAsAgency.status}`);
+      await until(() => sAg.hello && sA.hello && sB.hello, 2000);
+      check("live: streams are text/event-stream, not cached, and say hello", /text\/event-stream/.test(sAg.type) && /no-cache/.test(sAg.cache) && sAg.hello && sA.hello && sB.hello);
       const ch0 = await C("POST", `/approvals/scr_${act.id}/answer`, { conversation: conv.id, treatment_id: tr1.id, answer: "changes" }, cA);
       const ch = await C("POST", `/approvals/scr_${act.id}/answer`, { conversation: conv.id, treatment_id: tr1.id, answer: "changes", reasons: ["salesy", "nonsense"], note: "Slower." }, cA);
       const twice = await C("POST", `/approvals/scr_${act.id}/answer`, { conversation: conv.id, treatment_id: tr1.id, answer: "approve" }, cA);
+      const answeredAt = Date.now();
+      const heard = await until(() => sAg.events.some((e) => e.t === "campaign" && e.id === act.id), 2000);
+      const lag = heard ? sAg.events.find((e) => e.t === "campaign" && e.id === act.id).at - answeredAt : null;
+      await until(() => sA.events.some((e) => e.t === "campaign" && e.id === act.id), 1000);
+      check("live: her answer reaches the agency's stream as a campaign event within 2 s (and her own stream)",
+        heard && sA.events.some((e) => e.t === "campaign" && e.id === act.id) && sAg.events.some((e) => e.t === "talent" && e.id === ca.id), JSON.stringify({ lag, ag: sAg.events.slice(-6), a: sA.events.slice(-4) }));
+      await until(() => sB.pings > 0 && sAg.pings > 0, 4000);
+      check("live: another creator's stream hears nothing of hers (campaign, talent, jobs, runs)",
+        !sB.events.some((e) => e.id === act.id || e.activation === act.id || e.id === ca.id || e.talent === ca.id), JSON.stringify(sB.events));
+      check("live: a heartbeat (comment) arrives on the streams", sB.pings > 0 && sAg.pings > 0 && sA.pings > 0, `${sAg.pings} ${sA.pings} ${sB.pings}`);
+      sAg.close(); sA.close(); sB.close();
       const st = await (await A("GET", `/agency/campaigns/${act.id}/creator`, null, cookie)).json();
       const row = (await (await A("GET", "/agency/campaigns", null, cookie)).json()).campaigns.find((c) => c.id === act.id);
       check("C2.05 → 4.10: her request (reasons from the fixed list, her note) reaches the agency, and Review gets the task; she can't answer the same version twice",

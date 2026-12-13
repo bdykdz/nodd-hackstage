@@ -18,7 +18,7 @@ export function Twin() {
   const { t, te } = useT(), qc = useQueryClient();
   const [sp] = useSearchParams();
   const q = useQuery({ queryKey: ["twin"], queryFn: () => capi<TwinT>("GET", "/twin"), refetchInterval: (x) => { const d = x.state.data;
-    return d && ((!d.sheet && d.progress) || d.voice?.state === "making" || d.sample?.state === "making" || d.looks.some((l) => l.state === "making" || (l.state === "waiting" && !!d.sheet))) ? 5000 : false; } });
+    return d && ((!d.sheet && d.progress) || d.voice?.state === "making" || d.sample?.state === "making" || d.looks.some((l) => l.state === "making" || (l.state === "waiting" && !!d.sheet))) ? 10000 : false; } });
   const d = q.data, looks = d?.looks || [];
   const wanted = sp.get("look");
   const [pick, setPick] = useState(0);

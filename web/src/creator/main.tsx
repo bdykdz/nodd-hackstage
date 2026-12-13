@@ -9,7 +9,7 @@ import "./creator.css";
 declare global { interface Window { __nodd_bip?: Event & { prompt: () => Promise<void> } } }
 window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); window.__nodd_bip = e as Window["__nodd_bip"]; });
 
-const queries = new QueryClient({ defaultOptions: { queries: { retry: (n, e: any) => e?.status !== 401 && e?.status !== 404 && n < 2, refetchOnWindowFocus: true } } });
+const queries = new QueryClient({ defaultOptions: { queries: { retry: (n, e: any) => e?.status !== 401 && e?.status !== 404 && n < 2, refetchOnWindowFocus: true, refetchOnReconnect: true } } });
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
