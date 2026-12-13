@@ -23,7 +23,8 @@ export function AddCreator() {
   const [id, setId] = useState<string | null>(null);
   const free = (pkg.data?.creators || []).filter((c) => !c.talent);
   const pick = (h: string) => { const c = free.find((x) => x.handle.toLowerCase() === h.replace(/^@/, "").toLowerCase()); setF((o) => ({ ...o, handle: h, name: o.name || (c?.name ?? "") })); };
-  const add = useMutation({ mutationFn: () => api<{ id: string }>("POST", "/roster/add", f), onSuccess: (r) => { setId(r.id); qc.invalidateQueries({ queryKey: ["roster"] }); } });
+  const add = useMutation({ mutationFn: (without: boolean) => api<{ id: string; job: unknown }>("POST", "/roster/add", { ...f, without }),
+    onSuccess: (r) => { qc.invalidateQueries({ queryKey: ["roster"] }); if (r.job) setId(r.id); else nav(`/roster/${r.id}`); } });
   const reading = useQuery({ queryKey: ["reading", id], enabled: !!id, queryFn: () => api<Reading>("GET", `/roster/${id}/reading`),
     refetchInterval: (q) => (q.state.data?.job && ["done", "failed"].includes(q.state.data.job.status) ? false : 1500) });
   const j = reading.data?.job;
@@ -42,7 +43,7 @@ export function AddCreator() {
           <span className="body-s text-ink-muted">{t("add.sub")}</span>
         </div>
         {!id ? (
-          <form className="nd-card flex flex-col gap-4 p-6" onSubmit={(e) => { e.preventDefault(); if (f.handle && f.name && !add.isPending) add.mutate(); }}>
+          <form className="nd-card flex flex-col gap-4 p-6" onSubmit={(e) => { e.preventDefault(); if (f.handle && f.name && !add.isPending) add.mutate(false); }}>
             {field("handle", t("add.handle"), "@")}
             <datalist id="pkg">{free.map((c) => <option key={c.handle} value={c.handle}>{c.name}{c.fans != null ? ` · ${compact(c.fans, lang)}` : ""}</option>)}</datalist>
             {pkg.data && !pkg.data.ready && <span className="caption text-ink-muted">{t("add.noPackage")}</span>}
@@ -55,7 +56,10 @@ export function AddCreator() {
             {add.isError && <div className="nd-alert nd-alert--error"><span className="nd-alert__text">{te(add.error)}</span></div>}
             <div className="flex items-center justify-between gap-3">
               <span className="caption text-ink-muted">{t("add.private")}</span>
-              <button className="nd-btn nd-btn--primary h-10" disabled={!f.handle || !f.name || add.isPending}>{add.isPending ? <Spinner /> : <ArrowRight />}{t("add.read")}</button>
+              <span className="flex flex-wrap justify-end gap-2">
+                <button type="button" className="nd-btn nd-btn--ghost h-10" disabled={!f.name || add.isPending} onClick={() => add.mutate(true)} title={t("add.withoutHint")}>{t("add.without")}</button>
+                <button className="nd-btn nd-btn--primary h-10" disabled={!f.handle || !f.name || add.isPending}>{add.isPending ? <Spinner /> : <ArrowRight />}{t("add.read")}</button>
+              </span>
             </div>
           </form>
         ) : (

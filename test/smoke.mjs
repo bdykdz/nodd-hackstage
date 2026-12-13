@@ -904,9 +904,9 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
       const { briefJSON } = await import(path.join(ROOT, "server/activations.js"));
       const { DatabaseSync } = await import("node:sqlite"), bdb = new DatabaseSync(path.join(DATA, "nodd.db"));
       const bj = JSON.parse(briefJSON(bdb.prepare("SELECT * FROM briefs WHERE activation_id=?").get(rich.id))); bdb.close();
-      check("new brief: several countries, ages and groups are kept (with a one-line text the pipeline reads, and the old country/age fields), the models get the audience, required words go to REQUIRED; a bad age is refused",
+      check("new brief: several countries, ages and groups are kept (with a one-line text the pipeline reads, and the old country/age fields), the models don't get the audience, required words go to REQUIRED; a bad age is refused",
         aud.countries.join() === "Romania,Bulgaria" && aud.ages.length === 2 && aud.groups[0] === "people who grill at weekends" && aud.country === "Romania, Bulgaria" && /grill/.test(aud.text)
-        && JSON.stringify(ra.briefs[0].required) === JSON.stringify(["Arde frumos."]) && /Bulgaria/.test(bj.audience || "") && badAge.status === 400,
+        && JSON.stringify(ra.briefs[0].required) === JSON.stringify(["Arde frumos."]) && bj.audience === undefined && badAge.status === 400,
         JSON.stringify({ aud, req: ra.briefs?.[0]?.required, bja: bj.audience, bad: badAge.status }));
     }
     { // brands and their labelled assets: kept with the brand, given to its campaigns as files with their label, served behind the sign-in
@@ -1122,9 +1122,9 @@ print(round(d[m].mean(), 2), round(d[~m].mean(), 2))`, PYP, wrongFile, path.join
       const con = await (await C("POST", "/consent", {}, cA)).json();
       const tA = (await call("GET", `/api/talents/${ca.id}`)).body;
       const meA2 = await (await C("GET", "/me", null, cA)).json();
-      check("C1.08: holding records consent with the date, method 'hold' and no provider; C3.07 shows it",
-        con.ok && tA.consents?.length === 1 && tA.consents[0].providers.length === 0 && tA.consents[0].method === "hold" && !!meA2.consent
-        && (await (await C("GET", "/consent", null, cA)).json()).consent?.promises?.length === 3, JSON.stringify(tA.consents));
+      check("C1.08: holding records consent with the date, method 'hold' and the default providers (anthropic, openai, higgsfield, named on the screen); C3.07 shows it",
+        con.ok && tA.consents?.length === 1 && tA.consents[0].providers.join() === "anthropic,openai,higgsfield" && tA.consents[0].method === "hold" && !!meA2.consent
+        && (await (await C("GET", "/consent", null, cA)).json()).consent?.promises?.length === 4, JSON.stringify(tA.consents));
 
       // C3.08 rules: her switch is a banned topic the matching reads; Bea doesn't see Ana's
       const r1 = await (await C("PUT", "/rules/category", { key: "Alcohol", refused: true }, cA)).json();

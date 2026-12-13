@@ -14,6 +14,7 @@ import { first } from "./Campaign";
 import { compact } from "./AddCreator";
 import { useT } from "../i18n";
 import { CreatorInvite } from "../components/CreatorInvite";
+import { TikTokProfile } from "../components/TikTokProfile";
 
 export function Creator() {
   const { id = "" } = useParams(), qc = useQueryClient(), { t, te, dayMonth, dayMonthYear, lang } = useT();
@@ -81,6 +82,7 @@ export function Creator() {
               </div>
               {act.isError && <span className="body-s text-changes" role="alert">{te(act.error)}</span>}
             </div>
+            {d.tiktokProfile && <TikTokProfile p={d.tiktokProfile} />}
           </section>
 
           <section className="flex min-w-0 flex-[1_1_520px] flex-col gap-6 p-8">

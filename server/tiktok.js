@@ -13,6 +13,7 @@ db.exec(`CREATE TABLE IF NOT EXISTS tiktok_profiles(  -- what the package says a
   talent_id TEXT PRIMARY KEY, creator_id TEXT NOT NULL, username TEXT NOT NULL, display_name TEXT, verified INTEGER,
   fans INTEGER, hearts INTEGER, video_count INTEGER, captured_on TEXT, median_views INTEGER, engagement REAL,
   clips INTEGER, topics TEXT, report_sha TEXT, read_at TEXT NOT NULL)`);
+if (!db.prepare("PRAGMA table_info(tiktok_profiles)").all().some((c) => c.name === "profile")) db.exec("ALTER TABLE tiktok_profiles ADD COLUMN profile TEXT"); // the style profile, compacted (profileOf)
 
 const URL_ = () => process.env.CREATORINTEL_URL;
 export const packageReady = () => /^postgres(ql)?:\/\//.test(URL_() || ""); // the smoke test sets it to "off"
@@ -45,11 +46,29 @@ export async function readProfile(handle) {
   return q(`SELECT row_to_json(x) FROM (
     SELECT c.creator_id, c.username, c.display_name, c.verified, s.fans, s.hearts, s.video_count, s.captured_on,
       r.content_md, r.content_sha, r.n_clips, r.content_json->'stats'->'sample' sample, r.content_json->'stats'->'topics' topics,
+      r.content_json->'stats' stats, r.content_json->'synthesis' synthesis, r.content_json->'signature_phrases' phrases, r.generated_at,
       (SELECT count(*) FROM videos v WHERE v.creator_id=c.creator_id) videos
     FROM creators c
     LEFT JOIN LATERAL (SELECT * FROM creator_snapshots WHERE creator_id=c.creator_id ORDER BY captured_on DESC LIMIT 1) s ON true
     LEFT JOIN LATERAL (SELECT * FROM creator_reports WHERE creator_id=c.creator_id AND kind='style_profile' ORDER BY generated_at DESC LIMIT 1) r ON true
     WHERE lower(c.username) = :'a1') x`, clean(handle));
+}
+
+/** What Nodd keeps of the package's style profile for the creator page: the numbers, the claims with their strength and how many
+ *  clip moments back each, the phrases they say. No clip ids or quotes from clips (the package is minimised; linking clips is an open question). */
+export function profileOf(p) {
+  const st = p?.stats || {}, rh = st.rhythm || {}, med = (k) => rh[k]?.median ?? null;
+  const dist = (xs) => (Array.isArray(xs) ? xs : []).map((x) => ({ value: x.value, share: x.share, n: x.n_clips }));
+  const syn = p?.synthesis || {};
+  return {
+    from: st.sample?.date_from || null, to: st.sample?.date_to || null, clips: st.sample?.n_clips ?? p?.n_clips ?? null, sponsored: st.sample?.n_sponsored ?? null,
+    rhythm: { duration_s: med("duration_s"), wpm: med("creator_wpm"), cuts_per_10s: med("cuts_per_10s"), shot_s: med("shot_median_s"), first_word_s: med("first_word_s"),
+      own_words: med("creator_share_of_words"), speak_first_second: rh.clips_speaking_in_first_second ?? null, with_speech: rh.clips_with_speech ?? null },
+    topics: dist(st.topics), formats: dist(st.formats), hooks: dist(st.hook_types), tone: dist(st.primary_tone),
+    sections: Object.entries(syn).filter(([, v]) => Array.isArray(v)).map(([key, v]) => ({ key, claims: v.map((c) => ({ text: String(c.claim || ""), strength: c.strength || null, n: (c.evidence || []).length })) })),
+    phrases: (Array.isArray(p?.phrases) ? p.phrases : []).map((x) => ({ text: x.canonical, note: x.note || null, n: x.n_clips ?? null })).filter((x) => x.text),
+    at: p?.generated_at || null,
+  };
 }
 
 const ROWS_SCHEMA = { type: "object", additionalProperties: false, required: ["niches", ...Object.keys(SECTIONS)], properties: {
@@ -67,7 +86,7 @@ registerHandler("read_tiktok", async ({ talentId, handle, lang }, job) => {
   db.prepare("DELETE FROM tiktok_profiles WHERE talent_id=?").run(talentId); // a job resumed after a restart reads again
   insert("tiktok_profiles", { talent_id: talentId, creator_id: p.creator_id, username: p.username, display_name: p.display_name, verified: p.verified ? 1 : 0,
     fans: p.fans, hearts: p.hearts, video_count: p.video_count, captured_on: p.captured_on, median_views: p.sample?.median_views_non_pinned ?? null,
-    engagement: p.sample?.median_engagement_rate ?? null, clips: p.n_clips, topics: JSON.stringify(p.topics || []), report_sha: p.content_sha, read_at: now() });
+    engagement: p.sample?.median_engagement_rate ?? null, clips: p.n_clips, topics: JSON.stringify(p.topics || []), report_sha: p.content_sha, profile: JSON.stringify(profileOf(p)), read_at: now() });
   done(T("add.found", { fans: p.fans ?? 0, videos: p.video_count ?? 0 }));
   if (!p.content_md) throw new Error(`The package has no style profile for @${handle} yet.`);
   done(T("add.watched", { n: p.n_clips || 0 }));
@@ -92,3 +111,11 @@ registerHandler("read_tiktok", async ({ talentId, handle, lang }, job) => {
   done(T("add.phrases"));
   return { lines: n, usd };
 });
+
+// Creators read before the profile was kept: fill it in once from the package (free; a read, nothing posted).
+if (packageReady()) setTimeout(async () => {
+  for (const r of db.prepare("SELECT talent_id, username FROM tiktok_profiles WHERE profile IS NULL").all()) {
+    try { const p = await readProfile(r.username); if (p) db.prepare("UPDATE tiktok_profiles SET profile=? WHERE talent_id=?").run(JSON.stringify(profileOf(p)), r.talent_id); }
+    catch (e) { console.error(`TikTok profile for @${r.username}: ${e.message}`); }
+  }
+}, 2000).unref();

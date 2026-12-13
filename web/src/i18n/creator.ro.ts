@@ -35,6 +35,7 @@ export const creatorRo: Dict = {
   "c.con.p1": "Fața și vocea ta", "c.con.p1d": "Folosite doar pentru clipurile pe care le aprobi, unul câte unul.",
   "c.con.p2": "Regulile tale, mereu", "c.con.p2d": "Categoriile refuzate, limitele de utilizare și exclusivitatea sunt limite ferme. Nimeni nu le poate schimba în afară de tine.",
   "c.con.p3": "Oprit oricând vrei", "c.con.p3d": "Ții apăsat un buton și geamănul tău se oprește. Nu ai nevoie de permisiunea nimănui.",
+  "c.con.p4": "Cine îl face", "c.con.p4d": "Pozele și vocea ta ajung doar la uneltele care îți fac twin-ul și videoclipurile: Claude (Anthropic), Codex (OpenAI) și Higgsfield.",
   "c.con.hold": "Ține apăsat ca să-ți dai acordul", "c.con.given": "Acord dat", "c.con.keep": "Ține apăsat · se păstrează în seiful tău pe {date}",
 
   "c.ap.title": "Aprobări", "c.ap.sub": { one: "{n} așteaptă · cel mai apropiat termen primul", few: "{n} așteaptă · cel mai apropiat termen primul", other: "{n} așteaptă · cel mai apropiat termen primul" },

@@ -37,6 +37,7 @@ export const creatorEn: Dict = {
   "c.con.p1": "Your face and voice", "c.con.p1d": "Used only for videos you approve, one by one.",
   "c.con.p2": "Your rules, always", "c.con.p2d": "Refused categories, usage limits and exclusivity are hard limits. Nobody can change them but you.",
   "c.con.p3": "Off whenever you want", "c.con.p3d": "Hold one button to switch your twin off. You don't need anyone's permission.",
+  "c.con.p4": "Who makes it", "c.con.p4d": "Your photos and voice go only to the tools that make your twin and videos: Claude (Anthropic), Codex (OpenAI) and Higgsfield.",
   "c.con.hold": "Hold to give consent", "c.con.given": "Consent given", "c.con.keep": "Keep holding · recorded in your vault on {date}",
 
   "c.ap.title": "Approvals", "c.ap.sub": { one: "{n} waiting · soonest deadline first", other: "{n} waiting · soonest deadline first" },

@@ -95,4 +95,13 @@ export type CreatorPage = RosterRow & {
   rules: { refused: string[]; exclusive: { brand: string | null; category: string | null; until: string | null }[]; until: string | null; synthetic: boolean };
   setup: { k: string; done: boolean }[];
   past: { id: string; brand: string; title: string }[];
+  tiktokProfile: TikTokProfile | null;
+};
+export type Dist = { value: string; share: number; n: number }[];
+export type TikTokProfile = {
+  from: string | null; to: string | null; clips: number | null; sponsored: number | null; at: string | null;
+  rhythm: { duration_s: number | null; wpm: number | null; cuts_per_10s: number | null; shot_s: number | null; first_word_s: number | null; own_words: number | null; speak_first_second: number | null; with_speech: number | null };
+  topics: Dist; formats: Dist; hooks: Dist; tone: Dist;
+  sections: { key: string; claims: { text: string; strength: "strong" | "moderate" | "weak" | null; n: number }[] }[];
+  phrases: { text: string; note: string | null; n: number | null }[];
 };

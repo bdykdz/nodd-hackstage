@@ -390,3 +390,13 @@ The owner's rubric is `docs/craft/critic.md`, saved as written; the critic (clau
 - **Money:** her approval of a script (sent, and still the version the agency approved) starts its video through `videosApi` "Make the video" (`video_requests.by='creator'`): it **buys** within the cap; the voice allowance holds. Nothing else in the creator app buys anything.
 - **Tables:** creator_invites, campaign_invites, script_sends, creator_answers; columns consents.method/promises, talents.usage_limit/setup_done_at, video_requests.by.
 - **Smoke: 256 checks** (12 new: the creator gate, invites, consent, rules, scripts round trip, her approval starting the video, campaign invites, her files only). Screenshots at 390×844 on throwaway data matched the design closely. Gaps and questions: design-handover/GAP.md, design-handover/QUESTIONS.md.
+
+## Owner's answers, 2026-12-13 morning (applied)
+- Creator consent hold grants the default providers (anthropic, openai, higgsfield), named on the consent screen as a 4th promise.
+- A creator's approval buys a real video (not a test), but never a second one for a script that already has a real video.
+- Accepting a campaign invite starts the scripts (Claude) if none were started. Export doesn't need the creator's approval. "Email not found" may reveal roster membership.
+- Agency name (setting `agency.name`): "Local Records". Spend vs cap stays visible (to know an ad's cost end to end). Brands pages stay. Required words from the brief go to REQUIRED.
+- The audience the agency picks is NOT given to the models (kept in Nodd only).
+- Add a creator without TikTok: "Add without TikTok" (name + email; style profile written by hand). An email already on the roster is refused.
+- Creator page: "From TikTok" card (web/src/components/TikTokProfile.tsx) from `tiktok_profiles.profile` (profileOf in server/tiktok.js: numbers, distributions, the 13 claim sections with strength and evidence count, phrases; no clip ids). Rows read before this were filled once at startup.
+- Consent records (owner's word: image rights until the end of the year) for Costi, Denis and Selly, until 2026-12-31, default providers; rights_held set. Selly's 3 photos uploaded; profile photo = the front close-up (img_7694403738b9). His twin sheet isn't made yet (the owner's click).

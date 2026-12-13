@@ -30,6 +30,7 @@ function creatorView(t) {
   return {
     ...rowOf(t), joined: t.created_at, origin: t.origin || null,
     style, proposed: lines.filter((l) => l.status !== "confirmed").length,
+    tiktokProfile: (() => { try { return JSON.parse(one("SELECT profile FROM tiktok_profiles WHERE talent_id=?", t.id)?.profile || "null"); } catch { return null; } })(),
     rules: {
       refused: all("SELECT kind, text FROM banned WHERE talent_id=? AND deleted_at IS NULL ORDER BY created_at", t.id).map((b) => b.text),
       exclusive: all("SELECT brand, category, until FROM exclusivities WHERE talent_id=? AND deleted_at IS NULL ORDER BY created_at", t.id),
@@ -62,18 +63,24 @@ const readJob = (tid) => one("SELECT * FROM jobs WHERE talent_id=? AND kind='rea
 async function addCreator(b, lang) {
   const handle = String(b?.handle || "").trim().replace(/^@/, "");
   const name = String(b?.name || "").trim().slice(0, 200);
-  if (!/^[\w.]{2,40}$/.test(handle)) throw E(400, "err.handle", {}, "Write their TikTok handle.");
+  const without = !!b?.without; // the owner (2026-12-13): a creator can join without TikTok data; their style profile is written by hand
+  if (!(without && !handle) && !/^[\w.]{2,40}$/.test(handle)) throw E(400, "err.handle", {}, "Write their TikTok handle.");
   if (!name) throw E(400, "err.name", {}, "Write their name.");
   const email = String(b?.email || "").trim().slice(0, 200);
   if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw E(400, "err.email", {}, "That email doesn't look right.");
-  if (!packageReady()) throw E(409, "err.noPackage", {}, "The TikTok package isn't set up.");
-  if (one("SELECT 1 FROM tiktok_profiles WHERE lower(username)=lower(?)", handle) || one("SELECT 1 FROM talents WHERE lower(handle)=lower(?) AND withdrawn_at IS NULL", `@${handle}`))
+  if (handle && (one("SELECT 1 FROM tiktok_profiles WHERE lower(username)=lower(?)", handle) || one("SELECT 1 FROM talents WHERE lower(handle)=lower(?) AND withdrawn_at IS NULL", `@${handle}`)))
     throw E(409, "err.onRoster", { handle }, `@${handle} is on your roster already.`);
-  const p = await readProfile(handle);
-  if (!p) throw E(404, "err.notInPackage", { handle }, `Nodd has no TikTok data for @${handle} yet.`);
+  if (email && one("SELECT 1 FROM talents WHERE lower(email)=lower(?) AND withdrawn_at IS NULL", email)) throw E(409, "err.emailOnRoster", { email }, `${email} is on your roster already.`);
+  let p = null;
+  if (!without) {
+    if (!packageReady()) throw E(409, "err.noPackage", {}, "The TikTok package isn't set up.");
+    p = await readProfile(handle);
+    if (!p) throw E(404, "err.notInPackage", { handle }, `Nodd has no TikTok data for @${handle} yet.`);
+  }
   // a real person: their consent, photos and voice come from them (the invite); until then they aren't Ready
-  const t = insert("talents", { id: newId("tal"), name, handle: `@${p.username}`, kind: "creator", origin: "real", email: email || null,
+  const t = insert("talents", { id: newId("tal"), name, handle: p ? `@${p.username}` : handle ? `@${handle}` : null, kind: "creator", origin: "real", email: email || null,
     rate: String(b?.rate || "").trim().slice(0, 100) || null, past_brands: String(b?.brands || "").trim().slice(0, 500) || null, created_at: now(), updated_at: now() });
+  if (!p) return { id: t.id, job: null };
   const job = enqueue("read_tiktok", t.id, { talentId: t.id, handle: p.username, lang });
   return { id: t.id, job: jobView(job) };
 }

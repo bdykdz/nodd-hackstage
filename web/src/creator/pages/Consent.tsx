@@ -8,7 +8,7 @@ import { capi } from "../capi";
 import { useT } from "../../i18n";
 import { Bottom, Hold, Screen } from "../bits";
 
-export const PROMISES = [["c.con.p1", "c.con.p1d"], ["c.con.p2", "c.con.p2d"], ["c.con.p3", "c.con.p3d"]];
+export const PROMISES = [["c.con.p1", "c.con.p1d"], ["c.con.p2", "c.con.p2d"], ["c.con.p3", "c.con.p3d"], ["c.con.p4", "c.con.p4d"]];
 
 export function Consent() {
   const { t, te, dayMonthYear } = useT(), nav = useNavigate(), qc = useQueryClient();

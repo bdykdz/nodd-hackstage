@@ -110,7 +110,7 @@ export function briefText(b) {
     "ALLOWED — may be said, needn't be:", list(bv.allowed), "",
     "NOT TO BE CLAIMED — this limits claims, not imagination:", list(bv.not_claimed),
     ...(bv.brand_rules.length ? ["", "THE BRAND'S RULES, as the agency typed them:", list(bv.brand_rules)] : []),
-    ...(audienceText(b.activation_id) ? ["", `THE AUDIENCE, as the agency picked it: ${audienceText(b.activation_id)}`] : []),
+    // the audience the agency picked stays in Nodd: the owner (2026-12-13) doesn't want it given to the models
   ].join("\n");
 }
 /**
@@ -121,7 +121,7 @@ export function briefJSON(b) {
   const v = briefView(b);
   return JSON.stringify({ brief: v.text, required: v.required, allowed: v.allowed, notToClaim: v.not_claimed,
     language: v.language, lengthS: v.length_s, assumed: v.assumed, ...(v.brand_rules.length ? { brandRules: v.brand_rules } : {}),
-    ...(audienceText(v.activation_id) ? { audience: audienceText(v.activation_id) } : {}) }, null, 2);
+ }, null, 2);
 }
 export function wishesText(activationId) {
   const ws = all("SELECT * FROM wishes WHERE activation_id=? AND deleted_at IS NULL ORDER BY created_at", activationId);

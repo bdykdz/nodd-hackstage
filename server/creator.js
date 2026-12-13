@@ -15,8 +15,9 @@ import { all, db, getSetting, insert, logEvent, newId, now, one, setSetting, upd
 import { E, LANGS, T } from "./i18n.js";
 import { auth, creatorByEmail, creatorSessionOf } from "./auth.js";
 import { PUBLIC_URL } from "./env.js";
-import { consentsOf, facePhoto, readiness } from "./talents.js";
+import { consentsOf, facePhoto, readiness, DEFAULT_CONSENT_PROVIDERS } from "./talents.js";
 import { latestBrief, startCheck } from "./activations.js";
+import { startScripts } from "./scripts.js";
 import { cardOf, scriptsOf } from "./agency-campaign.js";
 import { exportOf, videosApi } from "./agency-videos.js";
 import { readVerified } from "./media.js";
@@ -57,6 +58,7 @@ const PROMISES = [
   "Your face and voice: used only for videos you approve, one by one.",
   "Your rules, always: refused categories, usage limits and exclusivity are hard limits. Nobody can change them but you.",
   "Off whenever you want: hold one button to switch your twin off. You don't need anyone's permission.",
+  "Who makes it: your photos and voice go only to the tools that make your twin and videos: Claude (Anthropic), Codex (OpenAI) and Higgsfield.",
 ];
 
 const first = (n) => String(n || "").split(" ")[0];
@@ -126,6 +128,10 @@ function accept(a, inv) {
   db.prepare("UPDATE activations SET updated_at=? WHERE id=?").run(now(), a.id);
   const b = latestBrief(a.id);
   if (b) startCheck(b); // the brief's rule check runs again with her, as for a pick
+  // the owner (2026-12-13): her yes starts the scripts, as the agency's "Write scripts" would (Claude, no video bought)
+  if (!one("SELECT 1 FROM script_runs WHERE activation_id=?", a.id)) {
+    try { startScripts(a.id); } catch (e) { logEvent(inv.talent_id, "scripts.not_started", { activation: a.id, why: e.key || e.message }); }
+  }
 }
 
 // ---------- scripts sent to her, and her answers ----------
@@ -324,9 +330,9 @@ export async function creatorApi(req, url, body) {
   }
   if (p === "/consent" && M === "POST") { // C1.08: held to the end; recorded with the date, the method and what the screen said
     if (consentsOf(t.id).some((c) => c.method === "hold" && c.active)) return { ok: true, already: true };
-    const c = insert("consents", { id: newId("con"), talent_id: t.id, granted_by: `${t.name} (in the Nodd app)`, purpose: PROMISES.join(" "), providers: "[]", until: null,
+    const c = insert("consents", { id: newId("con"), talent_id: t.id, granted_by: `${t.name} (in the Nodd app)`, purpose: PROMISES.join(" "), providers: JSON.stringify(DEFAULT_CONSENT_PROVIDERS), until: null,
       document: null, created_at: now(), method: "hold", promises: JSON.stringify(PROMISES) });
-    logEvent(t.id, "consent.hold", { id: c.id, providers: [] });
+    logEvent(t.id, "consent.hold", { id: c.id, providers: DEFAULT_CONSENT_PROVIDERS }); // the owner (2026-12-13): the hold grants the default providers, named on the screen
     return { ok: true, at: c.created_at };
   }
   if (p === "/consent" && M === "GET") { // C3.07
