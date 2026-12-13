@@ -1,0 +1,17 @@
+/* The creator app: the same design system and Tailwind theme as the agency app, at phone size. */
+@import "../index.css";
+@source "../";
+
+html, body, #root { min-height: 100%; }
+body { overscroll-behavior: none; -webkit-tap-highlight-color: transparent; }
+/* inputs at 16 px so iPhone doesn't zoom */
+.c-app input, .c-app textarea { font-size: 16px; }
+.c-screen { min-height: 100dvh; display: flex; flex-direction: column; padding: max(env(safe-area-inset-top), 16px) 0 0; box-sizing: border-box; }
+.c-pad { padding-left: var(--space-6); padding-right: var(--space-6); }
+.c-bottom { padding: var(--space-4) var(--space-6) calc(env(safe-area-inset-bottom) + 24px); }
+.c-btn { height: 56px; }
+.c-tabbar-wrap { position: sticky; bottom: 0; padding: 8px 16px calc(env(safe-area-inset-bottom) + 20px); }
+.c-dark .nd-tabbar { background: #1C1D21; box-shadow: none; }
+.c-dark .nd-tab { color: #B9BAC2; }
+.c-dark .nd-tab[aria-current="page"] { background: #2A2C31; color: #FFFFFF; }
+.c-stage-panel { background: #0B0C0E; color: #FFFFFF; border-radius: 32px 32px 0 0; }

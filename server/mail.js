@@ -115,3 +115,42 @@ export function sendMail({ to, subject, html, text, tag }) {
     return { ok: r.ok };
   }).catch((e) => { console.log(`[mail] couldn't reach Resend for ${to}: ${e.message}`); return { ok: false }; });
 }
+
+// The invite to join (2.07, docs/10-messages.md): the words of the design, her personal link, and what she'll do on her phone.
+const INVITE = {
+  en: {
+    who: (by, agency) => (agency ? `${by} from ${agency}` : by),
+    subject: (w, r) => (r ? `A reminder: your Nodd invite is still waiting` : `${w} invited you to Nodd`),
+    over: (r) => (r ? "A reminder" : "Your invite"),
+    title: (name) => `Hi ${name}, let's make your twin`,
+    lead: (w) => `${w} invited you to Nodd. Set up your AI twin, choose your rules, and approve every ad before it goes out.`,
+    remind: (w) => `A reminder from ${w}: your Nodd invite is still waiting.`,
+    button: "Open your invite",
+    after: "On your phone, you'll sign in with a code, give consent, add photos and your voice, and set your rules.",
+    why: (email) => `You're getting this because your agency added ${email} to Nodd.`,
+  },
+  ro: {
+    who: (by, agency) => (agency ? `${by} de la ${agency}` : by),
+    subject: (w, r) => (r ? `Un memento: invitația ta în Nodd te așteaptă` : `${w} te-a invitat în Nodd`),
+    over: (r) => (r ? "Un memento" : "Invitația ta"),
+    title: (name) => `Salut, ${name}, hai să-ți facem geamănul`,
+    lead: (w) => `${w} te-a invitat în Nodd. Îți faci geamănul AI, îți alegi regulile și aprobi fiecare reclamă înainte să iasă.`,
+    remind: (w) => `Un memento de la ${w}: invitația ta în Nodd încă te așteaptă.`,
+    button: "Deschide invitația",
+    after: "Pe telefon intri cu un cod, îți dai acordul, adaugi poze și vocea ta și îți setezi regulile.",
+    why: (email) => `Primești acest email pentru că agenția ta a adăugat ${email} în Nodd.`,
+  },
+};
+/** The creator's invite (or its reminder). Built here; sent only by the agency's "Send invite" / "Remind" click. */
+export function inviteEmail({ to, name, by, agency, link, lang, reminder = false }) {
+  const l = mailLang(lang), w = INVITE[l], who = w.who(by, agency);
+  const p = (s, extra = "") => `<p style="margin:0 0 16px;font:400 16px/1.55 ${SANS};color:${C.ink};${extra}">${esc(s)}</p>`;
+  const body = `${reminder ? p(w.remind(who)) : ""}${p(w.lead(who))}
+      <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 20px"><tr>
+        <td style="background:${C.accent};border-radius:999px"><a href="${esc(link)}" style="display:inline-block;padding:16px 28px;font:600 16px/1 ${SANS};color:#FFFFFF;text-decoration:none">${esc(w.button)}</a></td>
+      </tr></table>
+      <p style="margin:0 0 20px;font:400 13px/1.5 ${MONO};color:${C.muted};word-break:break-all">${esc(link)}</p>
+      ${p(w.after, `color:${C.muted};font-size:15px`)}`;
+  const html = layout({ lang: l, pre: w.lead(who), over: w.over(reminder), title: w.title(name), body, to }).replace(esc(WORDS[l].why(to)), esc(w.why(to)));
+  return { subject: w.subject(who, reminder), html, text: `${w.title(name)}\n\n${reminder ? `${w.remind(who)}\n\n` : ""}${w.lead(who)}\n\n${link}\n\n${w.after}\n\n— Nodd` };
+}

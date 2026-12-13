@@ -12,9 +12,18 @@ import { getMigrations } from "better-auth/db/migration";
 import { fromNodeHeaders, toNodeHandler } from "better-auth/node";
 import { ALLOWED_ORIGINS, DATA, PUBLIC_URL } from "./env.js";
 import { codeEmail, mailLang, sendMail } from "./mail.js";
+import { one } from "./db.js";
 
 export const allowedEmail = (email) => String(process.env.AGENCY_EMAILS || "").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean)
   .includes(String(email || "").trim().toLowerCase());
+
+/** A creator on the roster who may sign in to the creator app (/c): a real person, not withdrawn, with this email
+ * (talents.email, kept by the agency). Creators never pass sessionOf(): the agency API stays the agency's alone. */
+export const creatorByEmail = (email) => {
+  const e = String(email || "").trim().toLowerCase();
+  return e ? one("SELECT * FROM talents WHERE lower(trim(email))=? AND origin='real' AND withdrawn_at IS NULL ORDER BY created_at LIMIT 1", e) || null : null;
+};
+const mayHaveCode = (email) => allowedEmail(email) || !!creatorByEmail(email);
 
 /** The code goes by email through Resend (RESEND_API_KEY, RESEND_FROM in .env), in the design system and in the language the
  * sign-in page was in (server/mail.js). Never awaited by the sign-in, and the code itself is never logged once email is set
@@ -42,12 +51,12 @@ const options = {
       if (type !== "sign-in") return;
       const h = ctx?.headers || ctx?.request?.headers; // the sign-in page says which language it's in
       const lang = mailLang(h?.get?.("x-nodd-lang") || (/^ro\b/i.test(h?.get?.("accept-language") || "") ? "ro" : "en"));
-      if (allowedEmail(email)) sendCode(email, otp, lang);
-      else console.log(`[sign-in] ${email} isn't in AGENCY_EMAILS; no code sent`);
+      if (mayHaveCode(email)) sendCode(email, otp, lang);
+      else console.log(`[sign-in] ${email} isn't in AGENCY_EMAILS or a creator's email; no code sent`);
     },
   })],
   databaseHooks: { // a code alone never makes an account for someone outside the list
-    user: { create: { before: async (user) => (allowedEmail(user.email) ? { data: user } : false) } },
+    user: { create: { before: async (user) => (mayHaveCode(user.email) ? { data: user } : false) } },
   },
 };
 
@@ -61,4 +70,11 @@ export const authHandler = toNodeHandler(auth);
 export async function sessionOf(req) {
   const s = await auth.api.getSession({ headers: fromNodeHeaders(req.headers) });
   return s && allowedEmail(s.user.email) ? s : null;
+}
+
+/** The signed-in creator for this request ({ session, talent }), or null. Only her own talent, found by her session's email. */
+export async function creatorSessionOf(req) {
+  const s = await auth.api.getSession({ headers: fromNodeHeaders(req.headers) });
+  const talent = s && creatorByEmail(s.user.email);
+  return talent ? { session: s, talent } : null;
 }
