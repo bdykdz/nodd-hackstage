@@ -48,7 +48,7 @@ export function BriefCard({ brief }: { brief: Brief }) {
 
 /** 4.04: the fields beside a script, read from that version. "top": angle, hook, format, emotion, persona and the look;
  * "bottom": the claims on screen, the product moment, placement and length. Empty fields aren't shown. */
-export function ScriptCard({ card, part }: { card?: Card | null; part: "top" | "bottom" }) {
+export function ScriptCard({ card, part, noLook = false }: { card?: Card | null; part: "top" | "bottom"; noLook?: boolean }) {
   const { t } = useT();
   if (!card || card.status === "failed") return null;
   if (card.status === "running") return part === "top" ? <span className="caption flex items-center gap-2 text-ink-muted"><Spinner />{t("sc.reading")}</span> : null;
@@ -56,10 +56,10 @@ export function ScriptCard({ card, part }: { card?: Card | null; part: "top" | "
     const dna = (["angle", "hook", "format", "emotion", "persona"] as const).filter((k) => card[k]);
     return (
       <div className="flex flex-col gap-3">
-        {!!dna.length && <dl className="m-0 grid gap-3" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(130px, 1fr))" }}>
-          {dna.map((k) => <div key={k} className="flex flex-col gap-0.5"><dt className="caption text-ink-muted">{t(`sc.${k}`)}</dt><dd className="label m-0">{card[k]}</dd></div>)}
-        </dl>}
-        {card.look && <span className="body-s"><span className="text-ink-muted">{t("sc.look")}</span> {card.look}</span>}
+        {!!dna.length && <ul className="nd-tags m-0 list-none p-0" aria-label={t("sc.dna")}>
+          {dna.map((k) => <li key={k} className="nd-tag h-auto min-h-[26px] py-1"><b>{t(`sc.${k}`)}</b>{card[k]}</li>)}
+        </ul>}
+        {card.look && !noLook && <span className="body-s"><span className="text-ink-muted">{t("sc.look")}</span> {card.look}</span>}
       </div>
     );
   }

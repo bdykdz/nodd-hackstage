@@ -9,6 +9,7 @@ import { api, type VideoPage, type VideoRow } from "../api";
 import { Steps } from "./Bits";
 import { Spinner } from "./Spinner";
 import { ScriptText } from "./ScriptText";
+import { Markdown } from "./Markdown";
 import { useT } from "../i18n";
 
 const shape = { borderRadius: "var(--radius-m) var(--radius-m) var(--radius-m) var(--radius-tail)" };
@@ -124,7 +125,7 @@ export function VideoPanel({ cid, row, who, photo, cap }: { cid: string; row: Vi
             {v.stop?.ended ? (<><span className="body-s text-ink-muted">{tc(v.stop)}</span>{v.id === row.latest?.id && !row.waiting && start(true)}</>) : v.stop ? (
               <div className="nd-alert" role="alert">
                 <span className="nd-alert__icon"><Warning /></span>
-                <span className="nd-alert__text"><strong>{tc(v.stop)}</strong>{v.stop.detail ? <span className="mt-1 block whitespace-pre-wrap">{v.stop.detail}</span> : null}{v.stop.more ? <details className="mt-2"><summary className="cursor-pointer">{t("v.more")}</summary><span className="mt-1 block whitespace-pre-wrap">{v.stop.more}</span></details> : null}</span>
+                <span className="nd-alert__text"><strong>{tc(v.stop)}</strong>{v.stop.detail ? <Markdown text={v.stop.detail} compact className="mt-1.5" /> : null}{v.stop.more ? <details className="mt-2"><summary className="cursor-pointer">{t("v.more")}</summary><Markdown text={v.stop.more} compact className="mt-1.5" /></details> : null}</span>
               </div>
             ) : <span className="body-s text-ink-muted">{v.test ? t("v.testMaking") : t("v.making", { name: who })} {t("v.since", { when: when(v.at) })}</span>}
             {v.stop?.answer && (

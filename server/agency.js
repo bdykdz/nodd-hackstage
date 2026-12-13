@@ -4,7 +4,7 @@ import { all, db, getSetting, insert, newId, now, one } from "./db.js";
 import { askJSON } from "./claude.js";
 import { latestBrief, newBrief, startCheck } from "./activations.js";
 import { enqueue, jobView } from "./jobs.js";
-import { readiness, loadTalent, facePhoto } from "./talents.js";
+import { readiness, loadTalent, facePhoto, consentsOf } from "./talents.js";
 import "./match.js";
 import "./tiktok.js";
 import { campaignApi, scriptsOf } from "./agency-campaign.js";
@@ -168,10 +168,20 @@ function campaignView(a, L) {
   const scripts = scriptsOf(a, L);
   return {
     campaign: campaignOf(a), brief: briefFacts(a), check,
-    creator: t ? { id: t.id, name: t.name, handle: t.handle || null, photo: facePhoto(t) } : null,
+    creator: t ? { id: t.id, name: t.name, handle: t.handle || null, photo: facePhoto(t), consent: consentPills(t.id) } : null,
     scripts, videos: videosOf(a, scripts, t?.name?.split(" ")[0] || ""), cap: getSetting("video.cap_usd"),
     exported: JSON.parse(one("SELECT exports FROM campaign_exports WHERE activation_id=? ORDER BY created_at DESC LIMIT 1", a.id)?.exports || "null"),
   };
+}
+/** The creator's consent as the script card shows it (pills), from the consent records, never from a script's prose:
+ * picture and voice covered or not, until when, and whether there's anything to watch. */
+function consentPills(talentId) {
+  const t = loadTalent(talentId);
+  if (t.origin !== "real") return { synthetic: true };
+  const on = consentsOf(t.id).filter((c) => c.active);
+  const providers = new Set(on.flatMap((c) => c.providers));
+  const until = on.some((c) => !c.until) ? null : on.map((c) => c.until).sort().at(-1) || null;
+  return { synthetic: false, any: on.length > 0, image: ["higgsfield", "openai", "google", "openrouter"].some((p) => providers.has(p)), voice: providers.has("elevenlabs"), until };
 }
 function matchView(a) {
   const m = matchJob(a.id), j = m && jobView(m);

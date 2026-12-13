@@ -25,7 +25,14 @@ const clean = (l) => l.replace(/\*\*|__|^#+\s*/g, "").replace(/^\*(.*)\*$/, "$1"
 function headOf(text) {
   const ls = String(text || "").split("\n").map((l) => l.trim()).filter(Boolean);
   const title = clean(ls[0] || "");
-  const prose = ls.slice(1).find((l) => !/^\*\*[^*]+\*\*$/.test(l) && !/^-{3,}$/.test(l) && l.length > 40 && !/^\d+\s*(s|sec|secunde|seconds)\b/i.test(l)) || "";
+  // the first line of prose: not a heading, a rule, the length line, or a rights/consent section the author put on top
+  const body = [], skip = { on: false };
+  for (const l of ls.slice(1)) {
+    const head = /^#{1,6}\s/.test(l) || /^\*\*[^*]+\*\*:?$/.test(l);
+    if (head) { skip.on = /cons[iî]m[tț][aă]m|consent|acordul|drepturi|rights/i.test(l); continue; }
+    if (!skip.on) body.push(l);
+  }
+  const prose = body.find((l) => !/^-{3,}$/.test(l) && l.length > 40 && !/^[>*-]/.test(l) && !/^\d+\s*(s|sec|secunde|seconds)\b/i.test(l)) || "";
   return { title, line: clean(prose) };
 }
 
