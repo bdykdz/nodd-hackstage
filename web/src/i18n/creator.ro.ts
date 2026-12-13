@@ -153,7 +153,7 @@ export const creatorRo: Dict = {
   "c.err.inviteWaiting": "O invitație pentru această campanie așteaptă deja.", "c.err.declined": "{name} a refuzat această campanie.",
   "c.err.noEmail": "{name} are nevoie mai întâi de un email în listă.", "c.err.sent": "Invitația a fost deja trimisă; trimite un memento.", "c.err.notSent": "Trimite mai întâi invitația.",
   "c.err.remindLater": "Poți trimite din nou un memento la 24 de ore după ultimul.", "c.err.noInviteWaiting": "Nicio invitație nu așteaptă.",
-  "c.err.noCreatorApp": "Acest creator nu folosește aplicația creatorilor.", "c.err.answerAll": "Aprobă mai întâi fiecare scenariu.", "c.err.alreadySent": "Trimis deja.",
+  "c.err.noCreatorApp": "Acest creator nu folosește aplicația creatorilor.", "c.err.answerAll": "Aprobă mai întâi un scenariu.", "c.err.alreadySent": "Trimis deja.",
   "c.err.tooBig": "Fișierul e prea mare.", "c.err.consentFirst": "Dă-ți mai întâi acordul.", "c.err.setupDone": "Geamănul tău se face deja din pozele tale.",
   "c.err.slot": "Nu există poza asta.", "c.err.looksMax": "Cel mult {n} ținute.", "c.err.notPhoto": "Nu e o poză pe care o putem folosi (PNG, JPEG sau WebP).",
   "c.err.notAudio": "Înregistrarea nu se aude. Înregistrează din nou.", "c.err.voiceShort": "Cel puțin {s} secunde din vocea ta, te rugăm. Cam 2 minute fac cea mai bună voce.", "c.err.voiceLong": "Înregistrarea e prea lungă. Ține-o la cam 2 minute.",

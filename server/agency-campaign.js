@@ -79,6 +79,7 @@ registerHandler("script_card", async ({ treatmentId, L }, job) => {
   }
 });
 
+if (!db.prepare("PRAGMA table_info(script_answers)").all().some((c) => c.name === "rejected")) db.exec("ALTER TABLE script_answers ADD COLUMN rejected INTEGER"); // the agency dropped the script (the owner, 2026-12-13); a later approval brings it back
 const answerOf = (convId) => one("SELECT * FROM script_answers WHERE conversation_id=? ORDER BY created_at DESC LIMIT 1", convId);
 
 /** The scripts of a campaign. With a language, each finished script carries the card of its latest version. */
@@ -95,11 +96,11 @@ export function scriptsOf(a, L = null) {
     const c = p.conversation ? one("SELECT status FROM conversations WHERE id=?", p.conversation) : null;
     const vs = p.conversation ? versionsOf(p.conversation) : [];
     const ans = p.conversation && answerOf(p.conversation);
-    const approved = ans && vs.find((v) => v.id === ans.treatment_id);
+    const approved = ans && !ans.rejected && vs.find((v) => v.id === ans.treatment_id);
     const latest = vs.at(-1);
     if (L && latest && c?.status !== "running") latest.card = cardOf(latest.id, L);
     return { key: "ABC"[i] || String(i + 1), conversation: p.conversation || null, differs: p.differs, idea: headOf(one("SELECT text FROM ideas WHERE id=?", p.idea)?.text).line,
-      status: c?.status || "queued", versions: vs.map(({ text, ...v }) => v), latest: latest || null, approved: approved ? { id: approved.id, n: approved.n } : null };
+      status: c?.status || "queued", versions: vs.map(({ text, ...v }) => v), latest: latest || null, approved: approved ? { id: approved.id, n: approved.n } : null, rejected: !!ans?.rejected };
   });
   const written = r.status === "ready";
   const steps = [
@@ -110,7 +111,7 @@ export function scriptsOf(a, L = null) {
   ];
   const live = job ? jobView(job).live : null;
   return { run: r.id, status: r.status, error: r.error, steps, live, liveCode: liveCode(live), progress: scriptsProgress(r), scripts,
-    answered: scripts.filter((s) => s.approved).length };
+    answered: scripts.filter((s) => s.approved || s.rejected).length };
 }
 
 function scriptIn(a, convId) {
@@ -151,7 +152,7 @@ export function scriptView(a, convId, L = "English") {
 
 export function campaignApi(a, M, rest, body, L = "English") {
   if (M === "POST" && rest === "/scripts") { if (!one("SELECT 1 FROM activation_talents WHERE activation_id=?", a.id)) throw E(409, "err.pickFirst", {}, "Pick a creator first."); return startScripts(a.id); }
-  const m = rest.match(/^\/scripts\/([\w-]+)(?:\/(approve|change|edit))?$/);
+  const m = rest.match(/^\/scripts\/([\w-]+)(?:\/(approve|reject|change|edit))?$/);
   if (!m) return undefined;
   const c = scriptIn(a, m[1]);
   if (M === "GET" && !m[2]) return scriptView(a, c.id, L);
@@ -162,6 +163,13 @@ export function campaignApi(a, M, rest, body, L = "English") {
     if (!v) throw E(400, "err.noVersion", {}, "That isn't a version of this script.");
     insert("script_answers", { id: newId("ans"), activation_id: a.id, conversation_id: c.id, treatment_id: v.id, created_at: now() });
     return { ok: true, approved: v.n };
+  }
+  if (m[2] === "reject") { // dropped: never sent, no video; a script already sent to the creator stays with them
+    if (one("SELECT 1 FROM script_sends WHERE conversation_id=?", c.id)) throw E(409, "err.rejectSent", {}, "This script was already sent to the creator.");
+    const v = vs.at(-1);
+    if (!v) throw E(409, "err.working", {}, "Nodd is still working on this script.");
+    insert("script_answers", { id: newId("ans"), activation_id: a.id, conversation_id: c.id, treatment_id: v.id, rejected: 1, created_at: now() });
+    return { ok: true, rejected: true };
   }
   if (m[2] === "change") {
     const text = typeof body?.text === "string" ? body.text.trim() : "";

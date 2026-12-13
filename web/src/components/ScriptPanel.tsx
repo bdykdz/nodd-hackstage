@@ -5,16 +5,16 @@
 // section the author put in the script is left out of the body: the pills say it from the records.
 import { Link } from "react-router-dom";
 import { motion } from "motion/react";
-import { CaretRight, Check, CheckCircle, PencilSimple, ShieldCheck, Warning, Microphone, ImageSquare, CalendarBlank, Sparkle } from "@phosphor-icons/react";
+import { CaretRight, Check, CheckCircle, PencilSimple, ShieldCheck, Warning, Microphone, ImageSquare, CalendarBlank, Sparkle, X } from "@phosphor-icons/react";
 import type { Consent, Script } from "../api";
 import { ScriptCard } from "./Bits";
 import { Spinner } from "./Spinner";
 import { Inline, Markdown, firstSentence, isConsentHeading, isIdeaHeading, plain, scriptParts, spokenLines, type Decorate } from "./Markdown";
 import { useT } from "../i18n";
 
-export function ScriptPanel({ cid, s, creator, approving, onApprove, error, decorate }: {
+export function ScriptPanel({ cid, s, creator, approving, onApprove, rejecting, onReject, error, decorate }: {
   cid: string; s: Script; creator: { name: string; photo: string | null; consent?: Consent } | null;
-  approving: boolean; onApprove: () => void; error?: string; decorate?: Decorate;
+  approving: boolean; onApprove: () => void; rejecting?: boolean; onReject?: () => void; error?: string; decorate?: Decorate;
 }) {
   const { t } = useT();
   const v = s.latest!, who = (creator?.name || "").split(" ")[0];
@@ -77,6 +77,8 @@ export function ScriptPanel({ cid, s, creator, approving, onApprove, error, deco
       <div className="mt-auto flex flex-wrap items-center gap-3 border-t border-line pt-5">
         <span className="body-s flex-[1_1_220px] text-ink-muted">{t("camp.inEditor")}</span>
         <Link className="nd-btn nd-btn--outline" to={`/campaigns/${cid}/scripts/${s.conversation}`}><PencilSimple />{t("camp.openEditor")}</Link>
+        {s.rejected ? <span className="nd-status nd-status--changes"><X weight="bold" />{t("camp.rejected")}</span>
+          : onReject && <button className="nd-btn nd-btn--ghost" disabled={rejecting || approving || s.status === "running"} onClick={onReject}>{rejecting ? <Spinner /> : <X />}{t("camp.reject")}</button>}
         {s.approved?.id === v.id ? <span className="nd-status nd-status--approved"><CheckCircle weight="fill" />{t("camp.approvedV", { n: s.approved.n })}</span> : (
           <button className="nd-btn nd-btn--primary" disabled={approving || s.status === "running"} onClick={onApprove}>{approving ? <Spinner /> : <Check />}{s.approved ? t("camp.approveV", { n: v.n }) : t("camp.approve")}</button>
         )}

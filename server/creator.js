@@ -490,8 +490,9 @@ export function campaignCreatorApi(a, M, rest, body) {
     const t = creatorOf(a);
     if (!canSignIn(t)) throw E(409, "c.err.noCreatorApp", {}, "This creator doesn't use the creator app.");
     const sc = scriptsOf(a);
-    const list = (sc?.scripts || []).filter((s) => s.conversation);
-    if (!list.length || list.some((s) => !s.approved)) throw E(409, "c.err.answerAll", {}, "Approve every script first.");
+    // the owner (2026-12-13): each approved script can go to the creator without waiting for the others; rejected ones never go
+    const list = (sc?.scripts || []).filter((s) => s.conversation && s.approved);
+    if (!list.length) throw E(409, "c.err.answerAll", {}, "Approve a script first.");
     let n = 0;
     for (const s of list) {
       const last = lastSend(s.conversation);

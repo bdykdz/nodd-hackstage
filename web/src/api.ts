@@ -40,7 +40,7 @@ export type Match = { campaign: Campaign; picked: { id: string; name: string } |
   job: { id: string; status: "queued" | "running" | "done" | "failed"; steps: Step[]; result: MatchResult | null; error: string | null } | null };
 export type Card = { status: "done" | "running" | "failed"; angle?: string; hook?: string; format?: string; emotion?: string; persona?: string; look?: string; claims?: string[]; product?: string; placement?: string; length?: string };
 export type Version = { id: string; n: number; source: "nodd" | "you"; at: string; title: string; line: string; text?: string; card?: Card | null };
-export type Script = { key: string; conversation: string | null; differs: string; idea: string; status: string; versions: Version[]; latest: (Version & { text: string }) | null; approved: { id: string; n: number } | null };
+export type Script = { key: string; conversation: string | null; differs: string; idea: string; status: string; versions: Version[]; latest: (Version & { text: string }) | null; approved: { id: string; n: number } | null; rejected?: boolean };
 /** Older campaigns: one of each; newer: several countries and ages, a gender, groups in the agency's words. */
 export type Audience = { country: string; age: string; gender: string; countries?: string[]; ages?: string[]; groups?: string[]; text?: string };
 export type Brief = { summary: string; product: string; goal: string; placement: string; audience: Audience | null; rules: string[]; due: string | null; text?: string };

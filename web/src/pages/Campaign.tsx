@@ -32,6 +32,7 @@ export function Campaign() {
       : d?.videos?.some((v) => v.waiting || (v.latest && !v.latest.film && !v.latest.stop)) ? 4000 : false; },
   });
   const write = useMutation({ mutationFn: () => api("POST", `/campaigns/${id}/scripts`), onSuccess: () => qc.invalidateQueries() });
+  const reject = useMutation({ mutationFn: (s: Script) => api("POST", `/campaigns/${id}/scripts/${s.conversation}/reject`, {}), onSuccess: () => qc.invalidateQueries() });
   const approve = useMutation({ mutationFn: (s: Script) => api("POST", `/campaigns/${id}/scripts/${s.conversation}/approve`, { treatment_id: s.latest!.id }), onSuccess: () => qc.invalidateQueries() });
   const d = q.data;
   const cst = useCreatorStatus(id); // a creator who uses the app gets the approved scripts in one send (4.08); her approval makes each video
@@ -121,10 +122,10 @@ export function Campaign() {
                   ))}
                   <div className="flex flex-wrap items-center justify-between gap-3 px-3 pt-3">
                     <span className="body-s max-w-[360px] text-ink-muted">{cst.data?.app
-                      ? sc.answered === ready.length ? (unsent ? t("camp.sendNow", { n: unsent, name: cst.data.name }) : t("camp.sentAll", { name: cst.data.name })) : t("camp.answerThenSend", { n: ready.length, name: cst.data.name })
+                      ? unsent ? t("camp.sendNow", { name: cst.data.name }) : (cst.data.scripts || []).length ? t("camp.sentAll", { name: cst.data.name }) : t("camp.answerThenSend", { name: cst.data.name })
                       : sc.answered === ready.length ? t("camp.allAnswered") : t("camp.answerAll", { n: ready.length })}</span>
-                    {cst.data?.app && (sc.answered === ready.length || (cst.data.scripts || []).length > 0) && (
-                      <Link className={`nd-btn ${unsent && sc.answered === ready.length ? "nd-btn--primary" : "nd-btn--outline"} h-10`} to={`/campaigns/${id}/scripts`}><PaperPlaneTilt />{unsent && sc.answered === ready.length ? t("camp.sendTo", { name: cst.data.name }) : t("camp.seeSent")}</Link>
+                    {cst.data?.app && (unsent > 0 || (cst.data.scripts || []).length > 0) && (
+                      <Link className={`nd-btn ${unsent ? "nd-btn--primary" : "nd-btn--outline"} h-10`} to={`/campaigns/${id}/scripts`}><PaperPlaneTilt />{unsent ? t("camp.sendTo", { name: cst.data.name }) : t("camp.seeSent")}</Link>
                     )}
                   </div>
                 </>
@@ -162,7 +163,7 @@ export function Campaign() {
             {vshow ? <VideoPanel key={vshow.key} cid={id} row={vshow} who={who} photo={d.creator?.photo || null} cap={d.cap} />
             : isDone && !sel ? <DonePanel id={id} />
             : sel && sel.latest ? (
-              <ScriptPanel key={sel.key + sel.latest.id} cid={id} s={sel} creator={d.creator} decorate={d.brand ? fileChips(d.brand.files, setOpen) : undefined} approving={approve.isPending} onApprove={() => approve.mutate(sel)} error={approve.isError ? te(approve.error) : undefined} />
+              <ScriptPanel key={sel.key + sel.latest.id} cid={id} s={sel} creator={d.creator} decorate={d.brand ? fileChips(d.brand.files, setOpen) : undefined} approving={approve.isPending} onApprove={() => approve.mutate(sel)} rejecting={reject.isPending} onReject={() => reject.mutate(sel)} error={approve.isError ? te(approve.error) : reject.isError ? te(reject.error) : undefined} />
             ) : d.brief && <BriefCard brief={d.brief} />}
           </section>
         </div>
@@ -243,6 +244,7 @@ function Block({ label, right = "", children }: { label: string; right?: string;
 export function ScriptStatus({ s }: { s: Script }) {
   const { t } = useT();
   if (s.status === "running") return <span className="nd-status nd-status--waiting"><Spinner />{t("camp.working")}</span>;
+  if (s.rejected) return <span className="nd-status nd-status--changes"><Warning weight="bold" />{t("camp.rejected")}</span>;
   if (s.approved && s.latest && s.approved.id === s.latest.id) return <span className="nd-status nd-status--approved"><Check weight="bold" />{t("camp.approved")}</span>;
   if (s.approved) return <span className="nd-status nd-status--waiting"><Clock weight="bold" />{t("camp.toReviewV", { n: s.latest?.n })}</span>;
   return <span className="nd-status nd-status--waiting"><Clock weight="bold" />{t("status.review")}</span>;

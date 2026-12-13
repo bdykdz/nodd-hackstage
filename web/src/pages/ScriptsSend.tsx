@@ -17,7 +17,6 @@ export function ScriptsSend() {
   const send = useMutation({ mutationFn: () => api("POST", `/campaigns/${id}/scripts/send`, {}), onSuccess: () => qc.invalidateQueries() });
   const scripts = camp.data?.scripts?.scripts.filter((s) => s.conversation) || [];
   const who = st.data?.name || "";
-  const all = scripts.length > 0 && scripts.every((s) => s.approved);
   const unsent = scripts.filter((s) => s.approved && st.data?.scripts.find((x) => x.conversation === s.conversation)?.treatment_id !== s.approved.id);
   return (
     <div className="nd flex min-h-screen flex-col bg-bg">
@@ -39,7 +38,8 @@ export function ScriptsSend() {
                   <span className="body-s truncate text-ink-muted">{s.latest?.line}</span>
                 </span>
                 <span className="flex flex-none items-center gap-3">
-                  {!s.approved ? <span className="nd-status nd-status--waiting">{t("status.review")}</span>
+                  {s.rejected ? <span className="nd-status nd-status--changes">{t("camp.rejected")}</span>
+                    : !s.approved ? <span className="nd-status nd-status--waiting">{t("status.review")}</span>
                     : !sent ? <span className="nd-status nd-status--approved"><CheckCircle weight="fill" />{t("camp.approvedV", { n: s.approved.n })}</span>
                     : sent.answer?.answer === "approve" ? <span className="nd-status nd-status--approved"><CheckCircle weight="fill" />{t("cs.bothShort")}</span>
                     : sent.answer ? <span className="nd-status nd-status--changes">{t("st.herRequest", { name: who })}</span>
@@ -53,8 +53,7 @@ export function ScriptsSend() {
         {send.isError && <span className="body-s text-changes" role="alert">{te(send.error)}</span>}
         {st.data?.app && !!unsent.length && (
           <div className="flex flex-wrap items-center justify-end gap-3">
-            {!all && <span className="body-s text-ink-muted">{t("cs.notYet", { name: who })}</span>}
-            <button className="nd-btn nd-btn--primary" disabled={!all || send.isPending} onClick={() => send.mutate()}>{send.isPending ? <Spinner /> : <PaperPlaneTilt />}{t("ss.send", { n: unsent.length, name: who })}</button>
+            <button className="nd-btn nd-btn--primary" disabled={send.isPending} onClick={() => send.mutate()}>{send.isPending ? <Spinner /> : <PaperPlaneTilt />}{t("ss.send", { n: unsent.length, name: who })}</button>
           </div>
         )}
       </main>

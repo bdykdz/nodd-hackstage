@@ -155,7 +155,7 @@ export const creatorEn: Dict = {
   "c.err.inviteWaiting": "An invite for this campaign is already waiting.", "c.err.declined": "{name} declined this campaign.",
   "c.err.noEmail": "{name} needs an email on the roster first.", "c.err.sent": "The invite was already sent; remind them instead.", "c.err.notSent": "Send the invite first.",
   "c.err.remindLater": "You can remind them again 24 hours after the last time.", "c.err.noInviteWaiting": "No invite is waiting.",
-  "c.err.noCreatorApp": "This creator doesn't use the creator app.", "c.err.answerAll": "Approve every script first.", "c.err.alreadySent": "Already sent.",
+  "c.err.noCreatorApp": "This creator doesn't use the creator app.", "c.err.answerAll": "Approve a script first.", "c.err.alreadySent": "Already sent.",
   "c.err.tooBig": "That file is too big.", "c.err.consentFirst": "Give your consent first.", "c.err.setupDone": "Your twin is already being made from your photos.",
   "c.err.slot": "No such photo.", "c.err.looksMax": "At most {n} outfits.", "c.err.notPhoto": "That isn't a photo we can use (PNG, JPEG or WebP).",
   "c.err.notAudio": "That recording doesn't play. Record again.", "c.err.voiceShort": "At least {s} seconds of your voice, please. About 2 minutes makes the best voice.", "c.err.voiceLong": "That recording is too long. Keep it to about 2 minutes.",

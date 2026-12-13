@@ -143,7 +143,7 @@ function spentOf(r, a) {
 
 /** The videos of a campaign, per approved script: its versions (each a run), a click waiting in line, and what can be done. */
 export function videosOf(a, scripts, who) {
-  return (scripts?.scripts || []).filter((s) => s.conversation).map((s) => {
+  return (scripts?.scripts || []).filter((s) => s.conversation && !s.rejected).map((s) => { // a rejected script has no video
     const runs = runsOf(a.id, s.conversation);
     const waiting = one("SELECT id, test, created_at FROM video_requests WHERE activation_id=? AND conversation_id=? AND run_id IS NULL ORDER BY created_at LIMIT 1", a.id, s.conversation);
     const latest = runs.at(-1);
